@@ -1,3 +1,4 @@
+import { budgetMeaning } from './chat-meaning.js';
 import { balanceTravel, travelLimitChecks } from './travel-balance.js';
 import type { TravelContext } from './travel-balance.js';
 import { workKey } from './adjustments.js';
@@ -39,7 +40,7 @@ export function evaluateEvents(events: ScheduledEvent[], area: PlaceArea, query:
     if (!budgets.length) check('budget', 'needs-checking', 'No reviewed spending limit. Unknown is not zero or unlimited.');
     for (const b of budgets) {
       if (!settled(b) || !attributed(b, summary) || b.strength === 'unknown') check('budget', 'needs-checking', 'Budget is unreviewed, unconfirmed, conflicting, tentative or unattributed.');
-      else if (b.strength === 'firm') checks.push(budgetCheck({ price }, b, 'budget', true));
+      else if (b.strength === 'firm') checks.push(budgetCheck({ price }, budgetMeaning(b, summary), 'budget', true));
     }
     if (event.price.kind !== 'total' || event.price.fees !== 'included' || price.amount === null || price.currency === null || price.basis !== 'per-person') check('budget', 'needs-checking', 'Listed starting prices are not a total. Verify fees, ticket tier and total per-person cost; unavailable prices stay unknown.');
     if (privateSpending.length) {

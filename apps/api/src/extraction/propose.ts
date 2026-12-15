@@ -14,7 +14,7 @@ export interface ProposalOptions {
   verify?: VerifyOrganizer; store?: () => PlaceContextStore;
   choose?: (input: { candidates: { id: string; name: string; category: string }[]; window: ReturnType<typeof commonWindow> }, signal: AbortSignal) => Promise<{ id: string; metrics: PlanProposalResponse['metrics'] }>;
 }
-async function choose(input: Parameters<NonNullable<ProposalOptions['choose']>>[0], signal: AbortSignal) {
+export async function choose(input: Parameters<NonNullable<ProposalOptions['choose']>>[0], signal: AbortSignal) {
   const config = ensureAIConfigured();
   if (config.provider !== 'gemini') throw new ExtractionError(503, 'proposal_provider', 'Plan suggestions require the selected Gemini provider. No OpenAI or paid fallback was called.');
   const output = z.strictObject({ id: z.string() });

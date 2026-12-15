@@ -44,3 +44,4 @@ export * from './planning-ideas.js';
 
 export { newRecordId } from './record-id.js';
 export * from './proposed-plan.js';
+export * from './chat-meaning.js';

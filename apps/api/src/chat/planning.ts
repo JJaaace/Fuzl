@@ -1,5 +1,7 @@
+import { selectSuggestion } from './suggestion.js';
+import {makeConversationPlan} from '../extraction/planner.js';
 import { PlaceStore } from '../places/store.js';
-import { analysisResponseSchema, answerRecordedPlan, assessIdeaOptions, chatPlanResultSchema, emptySummary, ideaChoices, manualPlaces, savedSummarySchema, summaryReferencesValid } from '@fuzl/planning';
+import { normalizeNativeMeaning, analysisResponseSchema, answerRecordedPlan, assessIdeaOptions, chatPlanResultSchema, emptySummary, ideaChoices, manualPlaces, savedSummarySchema, summaryReferencesValid } from '@fuzl/planning';
 import type { AnalysisRequest, AnalysisResponse, PlanningSummary, PlanningFact, ChatRequestInput } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import { extractConversation } from '../extraction/provider.js';
@@ -45,20 +47,20 @@ export function bindNativeSummary(summary:PlanningSummary,snapshot:ChatSnapshot,
     return{...f,id:prefix('cf',f.id),subject,sourceIds:f.sourceIds.map(id=>sourceIds.get(id)!),...(f.extraction?{extraction:{...f.extraction,reviewed:false,supersedes:f.extraction.supersedes.map(id=>prefix('cf',id))}}:{})};
   });
   const value:PlanningSummary={...emptySummary(),participants:[...new Map([...personMap.values()].map(id=>{const member=snapshot.thread.members.find(m=>(m.planningParticipantId??m.id)===id)!;return[id,{id,name:member.displayName}];})).values()],speakers:[...new Map(summary.speakers.map(s=>[speakerMap.get(s.id)!,{id:speakerMap.get(s.id)!,label:s.label,participantId:s.participantId?personMap.get(s.participantId)??null:null}])).values()],sources,facts,questions:summary.questions.map(q=>({...q,id:prefix('cq',q.id),relatedFactIds:q.relatedFactIds.map(id=>prefix('cf',id)),resolution:null}))};
-  const parsed=savedSummarySchema.safeParse(value);if(!parsed.success||!summaryReferencesValid(value))throw new ExtractionError(502,'chat_source_invalid','The native proposal could not preserve valid participant and source references.');return{summary:parsed.data,sourceMap};
+  const parsed=savedSummarySchema.safeParse(value);if(!parsed.success||!summaryReferencesValid(value))throw new ExtractionError(502,'chat_source_invalid','The native proposal could not preserve valid participant and source references.');return{summary:normalizeNativeMeaning(parsed.data,snapshot.thread.members),sourceMap};
 }
 export class ChatPlanner{
   private running=new Map<string,AbortController>();
   private attempts:{at:number;member:string}[]=[];
   private total=0;
-  constructor(private store:ChatStore,private extract:ChatExtractor=extractConversation,private check=ensureAIConfigured,private now=Date.now){}
+  constructor(private store:ChatStore,private extract:ChatExtractor=extractConversation,private check=ensureAIConfigured,private now=Date.now,private select?:typeof import('../extraction/propose.js').choose){}
   async run(actor:ChatActor,id:string,input:ChatRequestInput,outer:AbortSignal){
     const snapshot=await this.store.begin(actor,id,input);
     if(snapshot.existing)return this.store.requestDTO(snapshot.job,snapshot.thread);
-    const controller=new AbortController(),abort=()=>controller.abort();outer.addEventListener('abort',abort,{once:true});this.running.set(input.requestId,controller);
+    const controller=new AbortController(),signal=AbortSignal.any([controller.signal,outer,AbortSignal.timeout(50000)]),abort=()=>controller.abort();outer.addEventListener('abort',abort,{once:true});this.running.set(input.requestId,controller);
     try{
       if(input.kind==='question'){
-        const shared=savedSummarySchema.parse(snapshot.thread.sharedSummary),answer=answerRecordedPlan(shared,input.question!,input.participantId);
+        const shared=savedSummarySchema.parse(snapshot.thread.sharedSummary),answer=answerRecordedPlan(normalizeNativeMeaning(shared,snapshot.thread.members),input.question!,input.participantId);
         return await this.store.finish(actor,id,input.requestId,{answer},snapshot.thread.sharedSources as Record<string,string>);
       }
       const time=this.now();this.attempts=this.attempts.filter(a=>time-a.at<60000);
@@ -68,19 +70,32 @@ export class ChatPlanner{
       const baseline=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,{summary:privateSummary,sessionRevision:snapshot.sessionRevision});
       const context=nativeContext(snapshot);await this.store.db.chatRequest.update({where:{id:input.requestId},data:{contextHash:baseline.version,sourceVersions:context.lines.map(line=>({id:line.messageId,version:snapshot.messages.find(m=>m.id===line.messageId)!.changeVersion}))}});if(!context.lines.length)throw new ExtractionError(422,'chat_messages_needed','Add an outing message first. Questions and Fuzl responses are not extracted as new claims.');
       this.total++;this.attempts.push({at:time,member:snapshot.me.id});
-      const response=analysisResponseSchema.parse(await this.extract({conversation:context.conversation,expectedProvider:'gemini',referenceDate:input.referenceDate??null},AbortSignal.any([controller.signal,AbortSignal.timeout(50000)])));
-      // Operational evidence only: no message, participant, private constraint,
-      // authorization header or provider response body enters logs.
-      if(process.env.NODE_ENV==='production')console.info(JSON.stringify({event:'chat_plan_provider_completed',requestId:input.requestId,metrics:response.metrics}));
-      if(controller.signal.aborted)throw new DOMException('Cancelled','AbortError');
+      let response=analysisResponseSchema.parse(await this.extract({conversation:context.conversation,expectedProvider:'gemini',referenceDate:input.referenceDate??null},signal));
       const bound=bindNativeSummary(response.summary,snapshot,context),shared=mergeNativeSummary(savedSummarySchema.parse(snapshot.thread.sharedSummary),bound.summary);
-      const candidates=manualPlaces(ideaChoices(shared,undefined,0).map(c=>c.candidate),new Date(this.now()).toISOString());
+      const ideas=ideaChoices(shared,undefined,0).map(({candidate})=>({
+        ...candidate,name:candidate.name.slice(0,160)
+      }));
+      const candidates=manualPlaces(ideas,new Date(this.now()).toISOString());
+      const publicOptions=assessIdeaOptions(candidates,shared);
+      // Extraction supplies facts only. Select by ID, never ask for free-form prices.
+      if(response.proposal)throw new ExtractionError(502,'invalid_proposal','Unexpected suggestion in the extraction stage. No plan was applied.');
+      if(publicOptions.some(option=>option.status!=='does-not-fit')){
+        const extraction={...response,summary:bound.summary};
+        response=await makeConversationPlan(
+          {conversation:context.conversation,referenceDate:input.referenceDate??null,expectedProvider:'gemini'},
+          signal,async()=>extraction,{
+            noPriceEvidence:true,
+            generate:(_,active)=>selectSuggestion(shared,publicOptions,active,this.select),
+          });
+      }
+      if(process.env.NODE_ENV==='production')console.info(JSON.stringify({event:'chat_plan_provider_completed',requestId:input.requestId,metrics:response.metrics}));
+      signal.throwIfAborted();
       const checking=mergeNativeSummary(privateSummary,bound.summary),owned=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,{summary:checking,sessionRevision:snapshot.sessionRevision});
       const checked=assessIdeaOptions(candidates,owned.checkingSummary??checking,{privateSpending:owned.privateSpending,memories:owned.memories,history:owned.visitHistory,participation:owned.participation,travel:owned.travel});
-      const publicOptions=assessIdeaOptions(candidates,shared);
-      const suggestions=checked.map(privateResult=>{const publicOption=publicOptions.find(c=>c.candidate.id===privateResult.candidate.id)!;return privateResult?.status==='does-not-fit'?{...publicOption,status:'does-not-fit' as const,checks:[{kind:'constraint' as const,status:'does-not-fit' as const,detail:'This option cannot be treated as a fit. Ask the organizer to review the current constraints.'}]}:publicOption;});
+      const suggestions=publicOptions.map(publicOption=>{const privateResult=checked.find(c=>c.candidate.id===publicOption.candidate.id);return privateResult?.status==='does-not-fit'?{...publicOption,status:'does-not-fit' as const,checks:[{kind:'constraint' as const,status:'does-not-fit' as const,detail:'This option cannot be treated as a fit. Ask the organizer to review the current constraints.'}]}:publicOption;});
       const latest=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,{summary:privateSummary,sessionRevision:snapshot.sessionRevision});if(latest.version!==baseline.version)throw new ExtractionError(409,'chat_private_context_stale','Planning constraints changed during generation. No current proposal was accepted.');
-      const plan=chatPlanResultSchema.parse({summary:shared,suggestions,followUp:shared.questions.find(q=>q.resolution===null)?.text??'Choose an idea, then check its venue, cost, timing and travel before agreeing.',usedMessages:context.lines.length});
+      const plan=chatPlanResultSchema.parse({...(response.proposal?{proposal:{...response.proposal,fit:response.proposal.fit==='does-not-fit'||suggestions.find(c=>c.candidate.name===response.proposal?.activityType)?.status==='does-not-fit'?'does-not-fit':'needs-checking'}}:{}),summary:shared,suggestions,followUp:shared.questions.find(q=>q.resolution===null)?.text??'Choose an idea, then check its venue, cost, timing and travel before agreeing.',usedMessages:context.lines.length});
+      signal.throwIfAborted();
       return await this.store.finish(actor,id,input.requestId,{plan},{...snapshot.thread.sharedSources as Record<string,string>,...bound.sourceMap});
     }catch(error){await this.store.fail(actor,id,input.requestId,controller.signal.aborted).catch(()=>{});if(error instanceof ExtractionError)throw error;if(controller.signal.aborted)throw new ExtractionError(499,'chat_cancelled','Request cancelled; already-started AI may use quota. Your messages and plan were kept.');throw new ExtractionError(502,'chat_generation_failed','Fuzl could not verify a response. Your messages and plan were kept; retry deliberately.');}
     finally{if(process.env.NODE_ENV==='production')await this.store.db.aiRequestLease.updateMany({where:{id:input.requestId},data:{expiresAt:new Date(this.now())}}).catch(()=>{});outer.removeEventListener('abort',abort);this.running.delete(input.requestId);}

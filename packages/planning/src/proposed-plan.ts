@@ -1,3 +1,4 @@
+import { budgetMeaning } from './chat-meaning.js';
 import { z } from 'zod';
 import type { PlanningSummary } from './model.js';
 const text=z.string().trim().min(1).max(600);
@@ -15,10 +16,11 @@ export const outingProposalSchema=proposedPlanSchema.extend({questions:z.array(z
 export type OutingProposal=z.infer<typeof outingProposalSchema>;
 export function proposalKey(summary:PlanningSummary){return JSON.stringify(summary);}
 export function planningBudget(summary:PlanningSummary){
- const budgets=summary.facts.filter(f=>f.kind==='budget'&&f.extraction?.scope!=='historical'&&f.status!=='conflicting');
- const known=budgets.filter(f=>f.kind==='budget'&&f.amount!==null);
- const currencies=[...new Set(known.map(f=>f.kind==='budget'?f.currency:null))];
- return {ceiling:known.length&&currencies.length===1?Math.min(...known.map(f=>f.kind==='budget'?f.amount!:Infinity)):null,currency:currencies.length===1?currencies[0]:null,comparable:currencies.length===1&&currencies[0]!==null};
+ const budgets=summary.facts.filter((f):f is Extract<import('./model.js').PlanningFact,{kind:'budget'}>=>f.kind==='budget'&&f.extraction?.scope!=='historical'&&f.status!=='conflicting');
+ const known=budgets.filter(f=>f.amount!==null).map(f=>({fact:f,meaning:budgetMeaning(f,summary)}));
+ const caps=known.filter(v=>v.fact.strength==='firm'&&v.meaning.basis==='per-person'&&['maximum','exact'].includes(v.meaning.comparison));
+ const currencies=[...new Set(known.map(v=>v.meaning.currency))];
+ return {ceiling:caps.length&&currencies.length===1?Math.min(...caps.map(v=>v.meaning.amount!)):null,currency:currencies.length===1?currencies[0]:null,comparable:currencies.length===1&&currencies[0]!==null};
 }
 export function planConflicts(plan:ProposedPlan,summary:PlanningSummary):string[]{
  const issues:string[]=[];const budget=planningBudget(summary);
@@ -27,6 +29,7 @@ export function planConflicts(plan:ProposedPlan,summary:PlanningSummary):string[
   else if(plan.currency===budget.currency&&plan.costPerPerson>budget.ceiling)issues.push('The estimate exceeds a stated spending limit.');
  }
  for(const f of summary.facts){if(f.extraction?.scope==='historical'||f.strength!=='firm'||f.status==='conflicting')continue;
+  if(f.kind==='budget'&&plan.costPerPerson!==null){const m=budgetMeaning(f,summary);if(m.amount!==null&&m.currency===plan.currency&&m.basis==='per-person'&&(m.comparison==='minimum'&&plan.costPerPerson<m.amount||m.comparison==='exact'&&plan.costPerPerson!==m.amount))issues.push('The proposed cost conflicts with a firm spending requirement.');}
   if(f.kind==='schedule'){
    if(f.exactDate&&plan.date&&f.exactDate!==plan.date)issues.push('The proposed date conflicts with firm availability.');
    if(f.startTime&&plan.startTime&&plan.startTime<f.startTime)issues.push('The proposed start is before firm availability.');

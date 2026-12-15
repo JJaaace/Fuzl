@@ -18,3 +18,9 @@ export function authoredChatExtraction(input:AnalysisRequest):AnalysisResponse{
   for(const fact of summary.facts){const later=summary.facts.slice(summary.facts.indexOf(fact)+1).find(n=>n.kind===fact.kind&&labelFor(n)===labelFor(fact));if(later&&(fact.kind==='budget'||fact.kind==='schedule')&&fact.extraction){fact.extraction.scope='historical';later.extraction!.supersedes.push(fact.id);}}
   return analysisResponseSchema.parse({summary,warnings:[],metrics:{provider:'gemini',model:GEMINI_MODEL,latencyMs:1,inputTokens:null,outputTokens:null,estimatedCostUsd:null}});
 }
+
+// Inject only the model choice. Exercise the real proposal checks and receipt.
+export const fixtureChoice: typeof import('../extraction/propose.js').choose = async input => ({
+  id: input.candidates[0].id,
+  metrics:{provider:'gemini',model:GEMINI_MODEL,latencyMs:1,inputTokens:null,outputTokens:null,estimatedCostUsd:null}
+});

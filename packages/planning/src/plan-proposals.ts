@@ -1,3 +1,4 @@
+import { budgetMeaning } from './chat-meaning.js';
 import { z } from 'zod';
 import { analysisResponseSchema } from './contract.js';
 import { savedSummarySchema, summaryReferencesValid } from './saved.js';
@@ -52,7 +53,11 @@ export function proposalFactUsable(fact:PlanningFact,summary:PlanningSummary) {
   // linked source-validated claims need no additional per-card approval.
   return !fact.extraction||fact.extraction.reviewed||fact.sourceIds.length>0&&fact.sourceIds.every(id=>summary.sources.some(s=>s.id===id));
 }
-export function cardFactText(fact: PlanningFact) {
+export function cardFactText(fact: PlanningFact, summary?: PlanningSummary) {
+  if (fact.kind==='budget' && summary) {
+    const m=budgetMeaning(fact,summary);
+    if(m.native) return [moneyText(fact.amount,m.currency,m.basis==='per-person'),m.basis==='group-total'?'group total':'',m.comparison==='unknown'?'confirm limit':m.comparison,m.defaulted?'USD default':''].filter(Boolean).join(' · ');
+  }
   if (fact.kind === 'budget') return moneyText(fact.amount, fact.currency, true);
   if (fact.kind === 'travel') {
     const mode = /^(driving|drive)$/i.test(fact.mode ?? '') ? 'drive' : fact.mode ?? 'mode unknown';

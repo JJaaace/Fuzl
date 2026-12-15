@@ -1,3 +1,4 @@
+import { budgetMeaning } from './chat-meaning.js';
 import { balanceTravel, travelLimitChecks } from './travel-balance.js';
 import type { TravelContext } from './travel-balance.js';
 import { workKey } from './adjustments.js';
@@ -27,14 +28,14 @@ export function attributed(fact: PlanningFact, summary: PlanningSummary) {
   const subject = fact.subject;
   return subject.kind === 'group' || (subject.kind === 'participant' && summary.participants.some(p => p.id === subject.participantId)) || (subject.kind === 'speaker' && summary.speakers.some(s => s.id === subject.speakerId && s.participantId !== null));
 }
-export function budgetCheck(candidate: Pick<PlaceCandidate, 'price'>, limit: { amount: number | null; currency: string | null }, kind: 'budget' | 'private-budget', firm: boolean): FitCheck {
+export function budgetCheck(candidate: Pick<PlaceCandidate, 'price'>, limit: { amount: number | null; currency: string | null; comparison?: 'maximum'|'minimum'|'exact'|'unknown'; basis?: string }, kind: 'budget' | 'private-budget', firm: boolean): FitCheck {
   const p = candidate.price;
   let status: FitCheck['status'] = 'needs-checking';
-  if (limit.amount !== null && limit.currency !== null && p.amount !== null && p.currency === limit.currency && p.basis === 'per-person' && p.coverage === 'total') status = p.amount <= limit.amount ? 'fits' : firm ? 'does-not-fit' : 'needs-checking';
+  if (limit.amount !== null && limit.currency !== null && p.amount !== null && p.currency === limit.currency && p.basis === 'per-person' && p.coverage === 'total' && (!limit.basis||limit.basis==='per-person') && limit.comparison!=='unknown') status = (limit.comparison==='minimum'?p.amount>=limit.amount:limit.comparison==='exact'?p.amount===limit.amount:p.amount<=limit.amount) ? 'fits' : firm ? 'does-not-fit' : 'needs-checking';
   // No amount, respondent, threshold, currency, or count in private explanations.
   const detail = kind === 'private-budget' ? 'Private spending check: only a general result is disclosed; individual limits stay private.'
     : status === 'fits' ? 'Known total per-person cost is within a confirmed limit in the same currency.'
-      : status === 'does-not-fit' ? 'Known total per-person cost exceeds a confirmed firm limit.'
+      : status === 'does-not-fit' ? 'Known total per-person cost violates a confirmed firm spending requirement.'
         : 'Affordability needs checking: match total cost, per-person basis, currency and a settled limit. Admission alone or a price tier is insufficient.';
   return { kind, status, detail };
 }
@@ -64,7 +65,7 @@ export function assessPlaces(candidates: PlaceCandidate[], area: PlaceArea | nul
     for (const budget of budgets) {
       if (!settled(budget) || budget.strength === 'unknown' || !attributed(budget, summary)) {
         checks.push({ kind: 'budget', status: 'needs-checking', detail: 'A spending answer is unreviewed, tentative, conflicting, unconfirmed or not clearly attributed. Keep it unresolved.' });
-      } else if (budget.strength === 'firm') checks.push(budgetCheck(candidate, budget, 'budget', true));
+      } else if (budget.strength === 'firm') checks.push(budgetCheck(candidate, budgetMeaning(budget, summary), 'budget', true));
       // Flexible budgets affect ranking below, never act as a hard exclusion.
     }
     if (privateSpending.length) {
@@ -100,7 +101,7 @@ export function assessPlaces(candidates: PlaceCandidate[], area: PlaceArea | nul
     checks.push(...travelLimitChecks(travel, workKey(listing), candidate.address, { date: query.date, start: query.start, end: query.end, timeZone: query.timeZone ?? candidate.timeZone ?? null }, summary));
     const status = checks.some(c => c.blocking !== false && c.status === 'does-not-fit') ? 'does-not-fit' : checks.some(c => c.blocking !== false && c.status === 'needs-checking') ? 'needs-checking' : 'fits';
     const matches = facts.filter(f => settled(f) && attributed(f, summary) && f.strength === 'flexible' && f.kind === 'activity' && f.description?.trim().toLowerCase() === candidate.category).length;
-    const flexibleBudgetFits = budgets.filter(b => settled(b) && attributed(b, summary) && b.strength === 'flexible' && budgetCheck(candidate, b, 'budget', false).status === 'fits').length;
+    const flexibleBudgetFits = budgets.filter(b => settled(b) && attributed(b, summary) && b.strength === 'flexible' && budgetCheck(candidate, budgetMeaning(b, summary), 'budget', false).status === 'fits').length;
     const known = checks.filter(c => c.status === 'fits').length;
     const ranking = [`${matches} exact activity preference match${matches === 1 ? '' : 'es'}`, `${known} checks supported by supplied details`, distanceKm === null ? 'Proximity unknown' : `${distanceKm.toFixed(1)} km straight-line from area center`];
     const reason = status === 'fits' ? 'The supplied details satisfy the checked constraints; this is a suggestion, not a reservation.' : status === 'does-not-fit' ? 'A current constraint, travel bound, access check or search boundary excludes this option.' : matches ? 'Matches a reviewed activity preference; unresolved checks remain.' : 'A candidate in the chosen area; verify the unresolved details before deciding.';

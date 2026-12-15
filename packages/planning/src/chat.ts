@@ -1,3 +1,4 @@
+import { outingProposalSchema } from './proposed-plan.js';
 import { analysisRequestSchema } from './contract.js';
 import { z } from 'zod';
 import { guestTokenSchema } from './guests.js';
@@ -14,7 +15,7 @@ export const chatJoinSchema=z.strictObject({joinId:recordId,credential:guestToke
 export const chatSendSchema=z.strictObject({submissionId:recordId,text:z.string().trim().min(1).max(1000)});
 export const chatMemberSchema=z.strictObject({id:recordId,name,role:z.enum(['organizer','member']),identity:z.enum(['account','guest']),canAI:z.boolean(),active:z.boolean(),planningParticipantId:z.string().max(80).nullable()});
 export const chatMessageSchema=z.strictObject({id:recordId,submissionId:recordId,memberId:recordId.nullable(),author:name,kind:z.enum(['person','fuzl','system']),sequence:revision,changeVersion:revision,text:z.string().max(2000).nullable(),createdAt:z.string().datetime(),deleted:z.boolean(),requestId:recordId.nullable()});
-export const chatPlanResultSchema=z.strictObject({summary:savedSummarySchema.refine(summaryReferencesValid),suggestions:z.array(assessedPlaceSchema).max(3),followUp:z.string().max(600),usedMessages:z.number().int().nonnegative().max(40)});
+export const chatPlanResultSchema=z.strictObject({proposal:outingProposalSchema.optional(),summary:savedSummarySchema.refine(summaryReferencesValid),suggestions:z.array(assessedPlaceSchema).max(3),followUp:z.string().max(600),usedMessages:z.number().int().nonnegative().max(40)});
 export const chatRequestResultSchema=z.strictObject({id:recordId,memberId:recordId,kind:z.enum(['plan','question']),state:z.enum(['pending','ready','stale','failed','cancelled','applied']),contentVersion:revision,sharedVersion:revision,plan:chatPlanResultSchema.nullable(),answer:planAnswerSchema.nullable(),message:z.string().max(1000),sourceMessages:z.record(z.string(),recordId).default({}),createdAt:z.string().datetime()});
 export const chatThreadSchema=z.strictObject({id:recordId,groupId:recordId,groupName:z.string(),sessionId:recordId,title:z.string(),destination:chatDestinationSchema.nullable().default(null),version:revision,contentVersion:revision,sharedVersion:revision,sharedSummary:savedSummarySchema.refine(summaryReferencesValid),me:chatMemberSchema,members:z.array(chatMemberSchema).max(20),requests:z.array(chatRequestResultSchema).max(12)});
 export const chatPageSchema=z.strictObject({messages:z.array(chatMessageSchema).max(100),version:revision,hasOlder:z.boolean(),reset:z.boolean()});

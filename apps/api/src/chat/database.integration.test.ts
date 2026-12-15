@@ -6,7 +6,7 @@ import { PrismaClient } from '../generated/prisma/client.js';
 import { OrganizerStore } from '../accounts/store.js';
 import { ChatStore } from './store.js';
 import { ChatPlanner } from './planning.js';
-import { authoredChatExtraction } from './fixtures.js';
+import { authoredChatExtraction, fixtureChoice } from './fixtures.js';
 import { createApp } from '../app.js';
 import { ExtractionError } from '../extraction/errors.js';
 import { GEMINI_MODEL, emptySummary, savedSummarySchema } from '@fuzl/planning';
@@ -29,7 +29,7 @@ test('native conversations: actual PostgreSQL ownership, idempotency, ordering, 
   const both=await Promise.all([store.send(guest,id,{submissionId:crypto.randomUUID(),text:'Maybe Friday after 7. My limit is USD 20.'}),store.send({subject:c},id,{submissionId:crypto.randomUUID(),text:'Keep the drive at most 20 minutes.'})]);assert.notEqual(both[0].sequence,both[1].sequence);
   const guestView=await store.thread(guest,id);assert.equal(guestView.me.identity,'guest');await assert.rejects(store.rename(guest,id,'Stolen',guestView.version));await assert.rejects(store.invite(guest,id,{id:crypto.randomUUID(),token:key(),days:1,allowAI:true}));await assert.rejects(store.deleteMessage(guest,id,first.id));
   await store.rename(actor,id,'Friday night updated',guestView.version);assert.equal((await store.list(c))[0].title,'Friday night updated');
-  let providerCalls=0;const planner=new ChatPlanner(store,async(input)=>{providerCalls++;assert.ok(!input.conversation.includes('17.31'));assert.ok(!input.conversation.includes('PRIVATE'));return authoredChatExtraction(input);},()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),()=>now);
+  let providerCalls=0;const planner=new ChatPlanner(store,async(input)=>{providerCalls++;assert.ok(!input.conversation.includes('17.31'));assert.ok(!input.conversation.includes('PRIVATE'));return authoredChatExtraction(input);},()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),()=>now,fixtureChoice);
   let current=await store.thread(actor,id);const request={requestId:crypto.randomUUID(),kind:'plan' as const,contentVersion:current.contentVersion,sharedVersion:current.sharedVersion};
   await assert.rejects(planner.run(guest,id,request,new AbortController().signal));assert.equal(providerCalls,0);
   const result=await planner.run(actor,id,request,new AbortController().signal);assert.equal(result.state,'ready');assert.ok(result.plan);assert.equal(result.plan.summary.participants.length,3);assert.ok(result.plan.suggestions.every(p=>p.status==='needs-checking'));assert.equal(result.plan.summary.facts.find(f=>f.kind==='schedule')?.status,'tentative');assert.equal((await planner.run(actor,id,request,new AbortController().signal)).id,result.id);assert.equal(providerCalls,1,'same request does not call model twice');
@@ -38,7 +38,7 @@ test('native conversations: actual PostgreSQL ownership, idempotency, ordering, 
   const owned=await owners.getSession(a,session.id);assert.ok(owned.payload.summary.facts.some(f=>f.id==='private-budget'));assert.ok(owned.payload.summary.facts.some(f=>f.id.startsWith('cf-')));assert.equal(savedSummarySchema.safeParse(owned.payload.summary).success,true);
   await assert.rejects(owners.updateSession(a,session.id,(await owners.createGroup(a,{name:'Different group',aliases:[]})).id,owned.revision,owned.payload),e=>e instanceof ExtractionError&&e.code==='chat_group_bound');
   // A pending AI proposal cannot replace a later message or a newer session.
-  let finish:(()=>void)|undefined;const slow=new ChatPlanner(store,async input=>{await new Promise<void>(r=>{finish=r;});return authoredChatExtraction(input);},()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}));current=await store.thread(actor,id);
+  let finish:(()=>void)|undefined;const slow=new ChatPlanner(store,async input=>{await new Promise<void>(r=>{finish=r;});return authoredChatExtraction(input);},()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),Date.now,fixtureChoice);current=await store.thread(actor,id);
   const work=slow.run(actor,id,{requestId:crypto.randomUUID(),kind:'plan',contentVersion:current.contentVersion,sharedVersion:current.sharedVersion},new AbortController().signal);for(let n=0;n<100&&!finish;n++)await new Promise(r=>setTimeout(r,5));assert.ok(finish);await store.send(guest,id,{submissionId:crypto.randomUUID(),text:'Actually maybe after 8; keep it tentative.'});finish();assert.equal((await work).state,'stale');
   current=await store.thread(actor,id);const reviewReceipt=await planner.run(actor,id,{requestId:crypto.randomUUID(),kind:'plan',contentVersion:current.contentVersion,sharedVersion:current.sharedVersion},new AbortController().signal);assert.ok(reviewReceipt.plan);
   const privateEdit=await owners.getSession(a,session.id);await owners.updateSession(a,session.id,group.id,privateEdit.revision,{...privateEdit.payload,title:'Privately edited while reviewing'});
@@ -65,10 +65,15 @@ test('native thread → reviewed plan → shortlist → vote → published plan 
   const group=await owners.createGroup(subject,{name:'Synthetic full-flow group',aliases:[]});const id=await chat.create(subject,{creationId:crypto.randomUUID(),groupId:group.id,title:'Saturday outing',displayName:'Alex'});let current=await chat.thread(actor,id);
   const inviteToken=key();await chat.invite(actor,id,{id:crypto.randomUUID(),token:inviteToken,days:7,allowAI:false});const credential=key();await chat.join(inviteToken,null,{joinId:crypto.randomUUID(),credential,displayName:'Sam',acknowledgeHistory:true});const guest:ChatActor={credential};
   await chat.send(actor,id,{submissionId:crypto.randomUUID(),text:'Bowling Friday? My budget is USD 30.'});await chat.send(guest,id,{submissionId:crypto.randomUUID(),text:'Maybe Friday after 7. My firm limit is USD 20.'});
-  const planner=new ChatPlanner(chat,async input=>authoredChatExtraction(input),()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused'}));
+  const planner=new ChatPlanner(chat,async input=>authoredChatExtraction(input),()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused'}),Date.now,fixtureChoice);
   async function proposal(){current=await chat.thread(actor,id);return planner.run(actor,id,{requestId:crypto.randomUUID(),kind:'plan',contentVersion:current.contentVersion,sharedVersion:current.sharedVersion},new AbortController().signal);}
   async function apply(result:Awaited<ReturnType<typeof proposal>>){assert.ok(result.plan);return chat.apply(actor,id,result.id,{contentVersion:result.contentVersion,sharedVersion:result.sharedVersion,summary:result.plan.summary,approved:true});}
-  const first=await proposal();await apply(first);current=await chat.thread(actor,id);
+  const first=await proposal();
+  assert.ok(first.plan?.proposal);assert.equal(first.plan.proposal.costPerPerson,null);
+  await apply(first);current=await chat.thread(actor,id);
+  assert.equal((await chat.thread(guest,id)).requests.find(r=>r.state==='applied')?.plan?.proposal?.activity,first.plan.proposal.activity);
+  for(let i=0;i<13;i++) await planner.run(guest,id,{requestId:crypto.randomUUID(),kind:'question',question:'What is the budget?',contentVersion:current.contentVersion,sharedVersion:current.sharedVersion},new AbortController().signal);
+  assert.ok((await chat.thread(guest,id)).requests.some(r=>r.state==='applied'&&r.id===first.id));
   const supplied=manualPlaces([{name:'Synthetic bowling',address:null,category:'bowling',sourceUrl:null,price:{amount:25,currency:'USD',basis:'per-person',coverage:'total'},hours:{...unknownHours},lat:null,lon:null,timeZone:null}],new Date().toISOString());
   assert.equal(assessIdeaOptions(supplied,current.sharedSummary)[0].status,'does-not-fit','Sam’s source-reported firm 20 excludes a known 25 total');
   const option={...shortlistPlace(first.plan!.suggestions[0],crypto.randomUUID()),kind:'idea' as const};

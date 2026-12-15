@@ -27,7 +27,7 @@ export default function PeopleCards({ summary, changed, onEditFact, onEditName, 
     return <div className="person-fact-row" key={fact.id} data-person-fact={compact?fact.id:undefined} data-person-detail-fact={compact?undefined:fact.id} tabIndex={-1}>
       {changed?.id === fact.id && !changed.settled && <span key={changed.sequence} className="row-update-flash" aria-hidden="true"/>}
       <span className="person-row-label"><Icon name={fact.kind==='schedule'?'clock':fact.kind==='budget'?'wallet':fact.kind==='travel'?'car':'check'}/>{fact.kind === 'schedule' ? compact?'Time':'Availability' : fact.kind === 'budget' ? 'Budget' : fact.kind === 'travel' ? 'Travel' : fact.kind === 'preference' ? fact.strength === 'firm' ? compact?'Needs':'Requirement' : compact?'Pref.':'Preference' : 'Idea'}</span>
-      <span className="person-row-value">{compact?compactFactText(fact):cardFactText(fact)}</span><Labels fact={fact} compact={compact}/>
+      <span className="person-row-value">{compact&&!(fact.kind==='budget'&&fact.id.startsWith('cf-'))?compactFactText(fact):cardFactText(fact,summary)}</span><Labels fact={fact} compact={compact}/>
     </div>;
   }
   return <section className="people-section" aria-labelledby="people-title">
@@ -55,6 +55,6 @@ export default function PeopleCards({ summary, changed, onEditFact, onEditName, 
         </details>
       </article>;
     })}</div>
-    {unassigned.length>0 && <details className="unassigned-facts"><summary>Unassigned details ({unassigned.length}) · review attribution</summary>{unassigned.map(f=><div key={f.id}><p>{f.subject.kind==='speaker'?`Speaker “${summary.speakers.find(s=>s.id===(f.subject.kind==='speaker'?f.subject.speakerId:null))?.label ?? 'Unknown'}” · `:'Attribution unknown · '}{cardFactText(f)}</p><Labels fact={f}/><SupportingText {...sources} summary={summary} sourceIds={f.sourceIds}/><button onClick={()=>onEditFact(f.id)}>Edit attribution &amp; fact</button></div>)}</details>}
+    {unassigned.length>0 && <details className="unassigned-facts"><summary>Unassigned details ({unassigned.length}) · review attribution</summary>{unassigned.map(f=><div key={f.id}><p>{f.subject.kind==='speaker'?`Speaker “${summary.speakers.find(s=>s.id===(f.subject.kind==='speaker'?f.subject.speakerId:null))?.label ?? 'Unknown'}” · `:'Attribution unknown · '}{cardFactText(f,summary)}</p><Labels fact={f}/><SupportingText {...sources} summary={summary} sourceIds={f.sourceIds}/><button onClick={()=>onEditFact(f.id)}>Edit attribution &amp; fact</button></div>)}</details>}
   </section>;
 }

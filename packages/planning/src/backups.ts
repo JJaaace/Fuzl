@@ -1,3 +1,4 @@
+import { budgetMeaning } from './chat-meaning.js';
 import { travelCheck, travelMode } from './visit-evidence.js';
 import { travelLimitChecks } from './travel-balance.js';
 import type { TravelContext } from './travel-balance.js';
@@ -40,7 +41,7 @@ export function assessBackup(backup: PlanBackup, summary: PlanningSummary, scope
   // The organizer's declared total may already prove a budget failure even
   // when an unverified address prevents discovery from certifying its price.
   const declaredPrice = { price: { amount: d.cost.amount, currency: d.cost.currency, basis: d.cost.basis, coverage: d.cost.kind === 'total' ? 'total' as const : 'unknown' as const } };
-  for (const f of summary.facts.filter(current)) if (f.kind === 'budget' && settled(f) && f.strength === 'firm' && attributed(f, summary)) checks.push(budgetCheck(declaredPrice, f, 'budget', true));
+  for (const f of summary.facts.filter(current)) if (f.kind === 'budget' && settled(f) && f.strength === 'firm' && attributed(f, summary)) checks.push(budgetCheck(declaredPrice, budgetMeaning(f, summary), 'budget', true));
   if (spending.length) {
     const statuses = spending.map(v => budgetCheck(declaredPrice, v.state === 'known' ? v : { amount: null, currency: null }, 'private-budget', true).status);
     checks.push({ kind: 'private-budget', status: statuses.includes('does-not-fit') ? 'does-not-fit' : statuses.includes('needs-checking') ? 'needs-checking' : 'fits', detail: 'Private spending check: only a general result is disclosed; individual limits stay private.' });

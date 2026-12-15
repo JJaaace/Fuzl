@@ -1,3 +1,4 @@
+import { budgetMeaning } from './chat-meaning.js';
 import { assessPlaces, budgetCheck, current, settled } from './place-evaluation.js';
 import type { PrivateSpending } from './place-evaluation.js';
 import { proposalFactUsable, proposalWindow } from './plan-proposals.js';
@@ -16,7 +17,7 @@ export function assessIdeaOptions(candidates: PlaceCandidate[], summary: Plannin
     for (const item of all) {
         const original = candidates.find(c => c.id === item.candidate.id)!;
         const limits = summary.facts.filter(f => current(f) && f.kind === 'budget' && proposalFactUsable(f, summary) && f.strength === 'firm' && (settled(f) || f.extraction && !f.extraction.reviewed && f.extraction.reportedStatus === 'confirmed'));
-        const failures = limits.flatMap(f => f.kind === 'budget' ? [{ ...budgetCheck(original, f, 'budget', true), ...(f.extraction && !f.extraction.reviewed ? { detail: 'Known total cost exceeds a source-reported firm limit. The underlying AI claim remains unreviewed.' } : {}) }] : []).filter(c => c.status === 'does-not-fit');
+        const failures = limits.flatMap(f => f.kind === 'budget' ? [{ ...budgetCheck(original, budgetMeaning(f, summary), 'budget', true), ...(f.extraction && !f.extraction.reviewed ? { detail: 'Known total cost exceeds a source-reported firm limit. The underlying AI claim remains unreviewed.' } : {}) }] : []).filter(c => c.status === 'does-not-fit');
         if (context.privateSpending?.some(limit => limit.state === 'known' && budgetCheck(original, limit, 'private-budget', true).status === 'does-not-fit'))
             failures.push({ kind: 'private-budget', status: 'does-not-fit', detail: 'Private spending check: this option does not fit. Individual limits stay private.' });
         if (failures.length) {

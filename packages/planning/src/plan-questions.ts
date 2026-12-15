@@ -33,7 +33,7 @@ export function answerRecordedPlan(summary: PlanningSummary, question: string, p
         const owner = summary.participants.find(p => p.id === participantForFact(f, summary));
         const name = f.subject.kind === 'group' ? 'Group' : owner?.name ?? 'Attribution unknown';
         const status = `${f.status}${f.extraction && !f.extraction.reviewed ? ' · AI claim — unreviewed' : ''}`;
-        return { text: `${name}: ${cardFactText(f)} · ${status} · ${f.strength}${f.kind === 'schedule' && !f.exactDate ? ' · exact date unresolved' : ''}${f.extraction?.scope==='unknown'?' · outing scope unclear':''}${f.extraction?.uncertainty?` · ${f.extraction.uncertainty}`:''}`, factId: f.id, sourceIds: [...f.sourceIds] };
+        return { text: `${name}: ${cardFactText(f,summary)} · ${status} · ${f.strength}${f.kind === 'schedule' && !f.exactDate ? ' · exact date unresolved' : ''}${f.extraction?.scope==='unknown'?' · outing scope unclear':''}${f.extraction?.uncertainty?` · ${f.extraction.uncertainty}`:''}`, factId: f.id, sourceIds: [...f.sourceIds] };
     });
     const edit = /^(please\s+)?(change|set|update|raise|lower|correct|make)\b/.test(q);
     return planAnswerSchema.parse({ mode: 'recorded-facts', text: edit ? 'Nothing changed. Open the existing editor to apply a correction explicitly.' : topic === 'budget' ? 'Current recorded public limits; currencies and per-person amounts are separate. Retained private limits are checked only on the server.' : 'Current applied facts. Original excerpts remain available; tentative statements are not confirmations.', items, choices: [], editFactId: edit && selected.length===1 ? selected[0].id : null });

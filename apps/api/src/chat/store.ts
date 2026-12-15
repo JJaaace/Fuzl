@@ -1,6 +1,6 @@
 import { loadPlaceContext } from '../places/store.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatDestinationSchema } from '@fuzl/planning';
+import { nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatDestinationSchema } from '@fuzl/planning';
 import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, PlanAnswer, ChatApply, ChatRequestInput } from '@fuzl/planning';
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
 import { ExtractionError } from '../extraction/errors.js';
@@ -52,15 +52,22 @@ export class ChatStore {
   }
   async thread(actor:ChatActor,id:string):Promise<ChatThread>{return this.locked(id,actor,async(tx,t,me)=>{
     const requests=await tx.chatRequest.findMany({where:{threadId:id},orderBy:{createdAt:'desc'},take:12});
-    return chatThreadSchema.parse({id:t.id,groupId:t.groupId,groupName:t.group.name,sessionId:t.sessionId,title:t.title,destination:t.destination?chatDestinationSchema.parse(t.destination):null,version:t.version,contentVersion:t.contentVersion,sharedVersion:t.sharedVersion,sharedSummary:t.sharedSummary,me:this.memberDTO(me),members:t.members.map(m=>({...this.memberDTO(m),planningParticipantId:me.role==='organizer'?m.planningParticipantId:null})),requests:requests.map(r=>this.requestDTO(r,t))});
+    // Keep the accepted suggestion available after the rolling receipt window fills.
+    if(t.sharedVersion && !requests.some(r=>r.state==='applied' && r.sharedVersion===t.sharedVersion-1)){
+      const applied=await tx.chatRequest.findFirst({where:{threadId:id,state:'applied',sharedVersion:t.sharedVersion-1}});
+      if(applied)requests.splice(11,1,applied);
+    }
+    return chatThreadSchema.parse({id:t.id,groupId:t.groupId,groupName:t.group.name,sessionId:t.sessionId,title:t.title,destination:t.destination?chatDestinationSchema.parse(t.destination):null,version:t.version,contentVersion:t.contentVersion,sharedVersion:t.sharedVersion,sharedSummary:normalizeNativeMeaning(savedSummarySchema.parse(t.sharedSummary),t.members),me:this.memberDTO(me),members:t.members.map(m=>({...this.memberDTO(m),planningParticipantId:me.role==='organizer'?m.planningParticipantId:null})),requests:requests.map(r=>this.requestDTO(r,t))});
   });}
   memberDTO(m:MemberRow){return {id:m.id,name:m.displayName,role:m.role,identity:m.authSubject?'account':'guest',canAI:m.canAI,active:this.active(m),planningParticipantId:m.planningParticipantId};}
   messageDTO(m:MessageRow){return chatMessageSchema.parse({id:m.id,submissionId:m.submissionId,memberId:m.memberId,author:m.author,kind:m.kind,sequence:m.sequence,changeVersion:m.changeVersion,text:m.deletedAt?null:m.body,createdAt:m.createdAt.toISOString(),deleted:!!m.deletedAt,requestId:m.requestId});}
   requestDTO(r:RequestRow,t:ThreadRow):ChatRequest{
     const result=r.result as {plan?:ChatPlan;answer?:PlanAnswer}|null;
+    const summary=result?.plan?normalizeNativeMeaning(result.plan.summary,t.members):null;
+    const friendly=(value:unknown):unknown=>typeof value==='string'?nativeNames(value,t.members):Array.isArray(value)?value.map(friendly):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,friendly(v)])):value;
     const expired=r.state==='pending'&&this.now()-r.createdAt.getTime()>60000;
     const changed=r.contentVersion!==t.contentVersion||r.sharedVersion!==t.sharedVersion;
-    return chatRequestResultSchema.parse({id:r.id,memberId:r.memberId,kind:r.kind,state:expired?'failed':r.state==='ready'&&changed?'stale':r.state,contentVersion:r.contentVersion,sharedVersion:r.sharedVersion,plan:result?.plan??null,answer:result?.answer??null,sourceMessages:r.sourceMap,message:expired?'The request lease ended. Check its receipt or request a new plan deliberately; nothing was applied.':r.state==='ready'&&changed?'New discussion or planning changes since this response. Review a new proposal before applying.':r.message,createdAt:r.createdAt.toISOString()});
+    return chatRequestResultSchema.parse({id:r.id,memberId:r.memberId,kind:r.kind,state:expired?'failed':r.state==='ready'&&changed?'stale':r.state,contentVersion:r.contentVersion,sharedVersion:r.sharedVersion,plan:result?.plan?{...result.plan,summary,suggestions:friendly(result.plan.suggestions),followUp:summary?.questions.find(q=>!q.resolution)?.text??nativeNames(result.plan.followUp,t.members),...(result.plan.proposal?{proposal:friendly(result.plan.proposal)}:{})}:null,answer:friendly(result?.answer??null),sourceMessages:r.sourceMap,message:expired?'The request lease ended. Check its receipt or request a new plan deliberately; nothing was applied.':r.state==='ready'&&changed?'New discussion or planning changes since this response. Review a new proposal before applying.':nativeNames(r.message,t.members),createdAt:r.createdAt.toISOString()});
   }
   async page(actor:ChatActor,id:string,input:{before?:number;changesAfter?:number}={}){return this.locked(id,actor,async(tx,t)=>{
     const changes=input.changesAfter!==undefined;
@@ -166,6 +173,7 @@ export class ChatStore {
     await tx.$queryRaw`SELECT id FROM fuzl.fuzl_sessions WHERE id=${t.sessionId}::uuid FOR UPDATE`;
     if(job.contextHash){const session=await tx.planningSession.findUniqueOrThrow({where:{id:t.sessionId}});const current=await loadPlaceContext(tx,t.group.owner.authSubject,t.sessionId,{summary:savedSummarySchema.parse(session.summary),sessionRevision:session.revision},this.now());if(current.version!==job.contextHash)throw stale();}
     const result=job.result as {plan:ChatPlan},allowed=result.plan.summary;
+    if(result.plan.proposal&&(result.plan.proposal.fit==='does-not-fit'||planConflicts(result.plan.proposal,input.summary).length))throw new ExtractionError(422,'chat_proposal_conflict','The suggestion conflicts with a reviewed firm requirement. Update the discussion and request a new suggestion; nothing was applied.');
     if(input.summary.facts.some(f=>f.guest)||input.summary.organizerDecisions?.length||input.summary.participants.some(p=>!allowed.participants.some(a=>a.id===p.id))||input.summary.sources.some(s=>!allowed.sources.some(a=>a.id===s.id&&a.text===s.text&&a.speakerId===s.speakerId))||input.summary.speakers.some(s=>!allowed.speakers.some(a=>a.id===s.id&&a.participantId===s.participantId)))throw new ExtractionError(422,'chat_shared_sources','Share only reviewed thread facts and unchanged native source references. Private session data cannot be added through this action.');
     const session=await tx.planningSession.findUniqueOrThrow({where:{id:t.sessionId}});if(session.revision!==job.sessionRevision)throw stale();
     const shared=mergeNativeSummary(savedSummarySchema.parse(t.sharedSummary),input.summary),merged=mergeNativeSummary(savedSummarySchema.parse(session.summary),input.summary);

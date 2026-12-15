@@ -58,6 +58,7 @@ export class ChatPlanner{
     const snapshot=await this.store.begin(actor,id,input);
     if(snapshot.existing)return this.store.requestDTO(snapshot.job,snapshot.thread);
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,outer,AbortSignal.timeout(50000)]),abort=()=>controller.abort();outer.addEventListener('abort',abort,{once:true});this.running.set(input.requestId,controller);
+    let stage:'recorded_answer'|'extraction'|'validation'|'idea_selection'|'fit_check'|'receipt'='recorded_answer';
     try{
       if(input.kind==='question'){
         const shared=savedSummarySchema.parse(snapshot.thread.sharedSummary),answer=answerRecordedPlan(normalizeNativeMeaning(shared,snapshot.thread.members),input.question!,input.participantId);
@@ -70,7 +71,9 @@ export class ChatPlanner{
       const baseline=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,{summary:privateSummary,sessionRevision:snapshot.sessionRevision});
       const context=nativeContext(snapshot);await this.store.db.chatRequest.update({where:{id:input.requestId},data:{contextHash:baseline.version,sourceVersions:context.lines.map(line=>({id:line.messageId,version:snapshot.messages.find(m=>m.id===line.messageId)!.changeVersion}))}});if(!context.lines.length)throw new ExtractionError(422,'chat_messages_needed','Add an outing message first. Questions and Fuzl responses are not extracted as new claims.');
       this.total++;this.attempts.push({at:time,member:snapshot.me.id});
+      stage='extraction';
       let response=analysisResponseSchema.parse(await this.extract({conversation:context.conversation,expectedProvider:'gemini',referenceDate:input.referenceDate??null},signal));
+      stage='validation';
       const bound=bindNativeSummary(response.summary,snapshot,context),shared=mergeNativeSummary(savedSummarySchema.parse(snapshot.thread.sharedSummary),bound.summary);
       const ideas=ideaChoices(shared,undefined,0).map(({candidate})=>({
         ...candidate,name:candidate.name.slice(0,160)
@@ -80,6 +83,7 @@ export class ChatPlanner{
       // Extraction supplies facts only. Select by ID, never ask for free-form prices.
       if(response.proposal)throw new ExtractionError(502,'invalid_proposal','Unexpected suggestion in the extraction stage. No plan was applied.');
       if(publicOptions.some(option=>option.status!=='does-not-fit')){
+        stage='idea_selection';
         const extraction={...response,summary:bound.summary};
         response=await makeConversationPlan(
           {conversation:context.conversation,referenceDate:input.referenceDate??null,expectedProvider:'gemini'},
@@ -90,14 +94,18 @@ export class ChatPlanner{
       }
       if(process.env.NODE_ENV==='production')console.info(JSON.stringify({event:'chat_plan_provider_completed',requestId:input.requestId,metrics:response.metrics}));
       signal.throwIfAborted();
+      stage='fit_check';
       const checking=mergeNativeSummary(privateSummary,bound.summary),owned=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,{summary:checking,sessionRevision:snapshot.sessionRevision});
       const checked=assessIdeaOptions(candidates,owned.checkingSummary??checking,{privateSpending:owned.privateSpending,memories:owned.memories,history:owned.visitHistory,participation:owned.participation,travel:owned.travel});
       const suggestions=publicOptions.map(publicOption=>{const privateResult=checked.find(c=>c.candidate.id===publicOption.candidate.id);return privateResult?.status==='does-not-fit'?{...publicOption,status:'does-not-fit' as const,checks:[{kind:'constraint' as const,status:'does-not-fit' as const,detail:'This option cannot be treated as a fit. Ask the organizer to review the current constraints.'}]}:publicOption;});
       const latest=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,{summary:privateSummary,sessionRevision:snapshot.sessionRevision});if(latest.version!==baseline.version)throw new ExtractionError(409,'chat_private_context_stale','Planning constraints changed during generation. No current proposal was accepted.');
       const plan=chatPlanResultSchema.parse({...(response.proposal?{proposal:{...response.proposal,fit:response.proposal.fit==='does-not-fit'||suggestions.find(c=>c.candidate.name===response.proposal?.activityType)?.status==='does-not-fit'?'does-not-fit':'needs-checking'}}:{}),summary:shared,suggestions,followUp:shared.questions.find(q=>q.resolution===null)?.text??'Choose an idea, then check its venue, cost, timing and travel before agreeing.',usedMessages:context.lines.length});
       signal.throwIfAborted();
+      stage='receipt';
       return await this.store.finish(actor,id,input.requestId,{plan},{...snapshot.thread.sharedSources as Record<string,string>,...bound.sourceMap});
-    }catch(error){await this.store.fail(actor,id,input.requestId,controller.signal.aborted).catch(()=>{});if(error instanceof ExtractionError)throw error;if(controller.signal.aborted)throw new ExtractionError(499,'chat_cancelled','Request cancelled; already-started AI may use quota. Your messages and plan were kept.');throw new ExtractionError(502,'chat_generation_failed','Fuzl could not verify a response. Your messages and plan were kept; retry deliberately.');}
+    }catch(error){await this.store.fail(actor,id,input.requestId,controller.signal.aborted).catch(()=>{});if(error instanceof ExtractionError){
+      error.chatStage=stage;throw error;
+    }if(controller.signal.aborted)throw new ExtractionError(499,'chat_cancelled','Request cancelled; already-started AI may use quota. Your messages and plan were kept.');throw new ExtractionError(502,'chat_generation_failed','Fuzl could not verify a response. Your messages and plan were kept; retry deliberately.');}
     finally{if(process.env.NODE_ENV==='production')await this.store.db.aiRequestLease.updateMany({where:{id:input.requestId},data:{expiresAt:new Date(this.now())}}).catch(()=>{});outer.removeEventListener('abort',abort);this.running.delete(input.requestId);}
   }
   async cancel(actor:ChatActor,id:string,requestId:string){if(await this.store.fail(actor,id,requestId,true))this.running.get(requestId)?.abort();}

@@ -123,7 +123,9 @@ export function createApp(options: { makePlan?: (request: AnalysisRequest, signa
       const detail = error.serverFailure ?? (error.diagnostic ? {
         category: 'validation', operation: 'response_contract', validation: error.diagnostic,
       } : undefined);
-      if (detail) console.error(JSON.stringify({ event: 'analysis_failure', reference: error.reference, ...detail }));
+      if (detail || error.chatStage) console.error(JSON.stringify({
+        event: 'analysis_failure', reference: error.reference, code: error.code, chatStage: error.chatStage, ...detail,
+      }));
       response.status(error.status).json({ error: { code: error.code, message: error.message, reference: error.reference } });
       return;
     }

@@ -63,6 +63,10 @@ export function conversationDemo(delay=450){
       if(parts[2]==='requests'){
         const request=requests.find(r=>r.id===parts[3]);
         if(parts[4]==='cancel'){if(request&&request.memberId===ids[actor])request.state='cancelled';version++;notify();return{ok:true} as T;}
+        if(method==='GET'&&parts.length===4){
+          if(!request||request.memberId!==ids[actor])throw new ChatFailure('No previous request was found.',404,undefined,'chat_receipt_missing');
+          return structuredClone(request) as T;
+        }
         if(parts[4]==='apply'){if(actor!==0||!request||request.state!=='ready'||request.contentVersion!==contentVersion||request.sharedVersion!==sharedVersion)throw new ChatFailure('The proposal is stale or this identity cannot apply it.',409);shared=structuredClone(body.summary) as PlanningSummary;sharedVersion++;contentVersion++;version++;request.state='applied';notify();return{sessionId,revision:sharedVersion+1} as T;}
         const input=body as unknown as ChatRequestInput,old=requests.find(r=>r.id===input.requestId);if(old)return structuredClone(old) as T;if(input.contentVersion!==contentVersion||input.sharedVersion!==sharedVersion)throw new ChatFailure('The conversation changed. Refresh and ask again.',409);if(input.kind==='plan'&&actor!==0)throw new ChatFailure('The fixture organizer controls planning.',403);
         const result:ChatRequest={id:input.requestId,memberId:ids[actor],kind:input.kind,state:'pending',contentVersion,sharedVersion,plan:null,answer:null,sourceMessages:{},message:'Simulated request in progress.',createdAt:new Date().toISOString()};requests.push(result);version++;notify();

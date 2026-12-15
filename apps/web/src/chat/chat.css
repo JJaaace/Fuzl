@@ -201,3 +201,13 @@ main.chat-main {margin:0;max-width:none;overflow:auto;min-height:0}
   .chat-tabs button {min-height:44px}
   .chat-toolbar {min-height:46px}
 }
+.chat-room .chat-error {
+  display:flex;
+  align-items:center;
+  gap:6px 10px;
+  flex-wrap:wrap;
+  max-height:min(150px,21dvh);
+}
+.chat-error [role="alert"] {flex-basis:100%}
+.chat-error details {max-width:100%}
+.chat-error summary {cursor:pointer;padding:8px 0}

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { untilAborted } from './deadline';
 import { localAppUrl } from './magicLink';
 
 const returnSlot = 'fuzl-auth-return';
@@ -37,7 +38,8 @@ export async function requestGoogleSignIn(auth: Pick<SupabaseClient['auth'], 'si
     const invitation = sessionStorage.getItem('fuzl-chat-invite');
     if (invitation) popup.sessionStorage.setItem('fuzl-chat-invite', invitation);
     popup.opener = null;
-    const { data, error } = await auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${origin}/auth/callback`, scopes: 'openid email profile', skipBrowserRedirect: true } });
+    const { data, error } = await untilAborted(auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${origin}/auth/callback`, scopes: 'openid email profile', skipBrowserRedirect: true } }), AbortSignal.timeout(9000));
+    if (popup.closed) return 'The sign-in tab was closed. Continue with Google when you’re ready.';
     if (error || !data.url) throw new Error('OAuth unavailable');
     popup.location.replace(data.url);
     return '';

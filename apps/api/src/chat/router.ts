@@ -54,6 +54,7 @@ export function chatRouter(options:ChatOptions={}){
     const a=await actor(req),threadId=id(req),input=parse(chatRequestInput,req.body);if(process.env.NODE_ENV==='production'&&input.kind==='plan'&&!a.subject)throw new ExtractionError(401,'chat_account_required','Sign in to request AI planning.');const controller=new AbortController();const close=()=>{if(!res.writableEnded)controller.abort();};res.once('close',close);
     try{res.json(await planning().run(a,threadId,input,controller.signal));}finally{res.off('close',close);}
   });
+  router.get('/threads/:id/requests/:requestId',async(req,res)=>res.json(await store().receipt(await actor(req),id(req),parse(recordId,req.params.requestId))));
   router.post('/threads/:id/requests/:requestId/cancel',async(req,res)=>{await planning().cancel(await actor(req),id(req),parse(recordId,req.params.requestId));res.json({ok:true});});
   router.post('/threads/:id/requests/:requestId/apply',async(req,res)=>res.json(await store().apply(await actor(req),id(req),parse(recordId,req.params.requestId),parse(chatApplySchema,req.body))));
   router.get('/threads/:id/version',async(req,res)=>res.json({version:await store().version(await actor(req),id(req))}));

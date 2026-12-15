@@ -10,7 +10,7 @@ export interface ChatClient{
   session(id:string,signal:AbortSignal):Promise<SavedSession>;
   watch?(id:string,onVersion:(version:number)=>void,onStatus:(state:Connection)=>void,signal:AbortSignal):Promise<void>;
 }
-export class ChatFailure extends Error{constructor(message:string,readonly status:number,readonly reference?:string){super(message);}}
+export class ChatFailure extends Error{constructor(message:string,readonly status:number,readonly reference?:string,readonly code?:string){super(message);}}
 export function parseEvents(buffer:string){
   const blocks=buffer.split(/\r?\n\r?\n/),rest=blocks.pop()??'';
   const events=blocks.flatMap(block=>{
@@ -24,7 +24,7 @@ export function makeChatClient(token?:string,credential?:string,inviteToken?:str
   async function call<T>(path:string,method='GET',body?:unknown,signal=new AbortController().signal):Promise<T>{
     const response=await fetch('/api/chat'+path,{method,headers:{...headers(),...(inviteToken?{'X-Chat-Invite':inviteToken}:{})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.any([signal,AbortSignal.timeout(path.endsWith('/requests')?55000:20000)])});
     const value=await response.json().catch(()=>{throw new ChatFailure('The conversation response could not be read. Your draft was kept.',response.status);});
-    if(!response.ok)throw new ChatFailure(value?.error?.message??'Conversation access failed. Your draft was kept.',response.status,typeof value?.error?.reference==='string'?value.error.reference:undefined);return value as T;
+    if(!response.ok)throw new ChatFailure(value?.error?.message??'Conversation access failed. Your draft was kept.',response.status,typeof value?.error?.reference==='string'?value.error.reference:undefined,value?.error?.code);return value as T;
   }
   const pause=(ms:number,signal:AbortSignal)=>new Promise<void>(resolve=>{const timer=setTimeout(done,ms);function done(){clearTimeout(timer);signal.removeEventListener('abort',done);resolve();}signal.addEventListener('abort',done,{once:true});});
   return {token,call,groups:signal=>token?privateRequest<SavedGroup[]>(token,'/groups',signal):Promise.resolve([]),session:(id,signal)=>token?privateRequest<SavedSession>(token,`/sessions/${id}`,signal):Promise.reject(new ChatFailure('Only the organizer can open the private session.',403)),

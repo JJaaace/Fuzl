@@ -159,6 +159,13 @@ export class ChatStore {
     await tx.chatThread.update({where:{id},data:{version:{increment:1},...(input.kind==='plan'?{activeRequestId:job.id,activeUntil:new Date(this.now()+60000)}:{})}});
     return {thread:t,me,sessionRevision:session.revision,messages,job,existing:false};
   });}
+  async receipt(actor:ChatActor,id:string,requestId:string){
+    return this.locked(id,actor,async(tx,thread,member)=>{
+      const row=await tx.chatRequest.findFirst({where:{id:requestId,threadId:id,memberId:member.id}});
+      if(!row)throw new ExtractionError(404,'chat_receipt_missing','No previous request was found. Start a new plan when ready.');
+      return this.requestDTO(row,thread);
+    });
+  }
   async finish(actor:ChatActor,id:string,jobId:string,result:{plan?:ChatPlan;answer?:PlanAnswer},sourceMap:Record<string,string>={}){return this.locked(id,actor,async(tx,t,me)=>{
     const job=await tx.chatRequest.findFirst({where:{id:jobId,threadId:id,memberId:me.id}});if(!job)throw denied();if(job.state!=='pending')return this.requestDTO(job,t);
     const session=await tx.planningSession.findUniqueOrThrow({where:{id:t.sessionId}}),changed=t.contentVersion!==job.contentVersion||t.sharedVersion!==job.sharedVersion||session.revision!==job.sessionRevision;

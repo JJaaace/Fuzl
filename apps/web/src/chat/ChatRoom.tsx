@@ -48,7 +48,19 @@ function Room({showList,id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=f
     observer.observe(box);
     return ()=>observer.disconnect();
   },[ready]);
-  const handleError=useCallback((failure:unknown)=>{if(failure instanceof ChatFailure&&[401,403,404].includes(failure.status)){setRevoked(true);setThread(null);setMessages([]);setSource(null);setConnection('revoked');}setError(failure instanceof ChatFailure&&failure.reference&&/^[\da-f-]{36}$/.test(failure.reference)?`${failure.message} Error reference: ${failure.reference}`:failure instanceof Error?failure.message:'The conversation could not update. Your draft was kept.');},[]);
+  const [reference,setReference]=useState('');
+  const [copied,setCopied]=useState(false);
+  const handleError=useCallback((failure:unknown)=>{
+    const api=failure instanceof ChatFailure ? failure : null;
+    if(api && (['chat_access_revoked','chat_identity','session_expired'].includes(api.code??'') || !api.code && [401,403].includes(api.status))){
+      setRevoked(true);setThread(null);setMessages([]);setSource(null);setConnection('revoked');
+    }
+    setCopied(false);
+    setReference(api?.reference && /^[\da-f-]{36}$/i.test(api.reference) ? api.reference : '');
+    const upstream=api?.code?.startsWith('provider_') || api?.code==='quota_exceeded';
+    setError(upstream?'Gemini couldn’t finish this request. Your shared plan is still here. Check the previous request before starting another.'
+      :failure instanceof Error?failure.message:'Could not update the conversation. Your draft is still here.');
+  },[]);
   const refresh=useCallback(async()=>{const data=chatThreadSchema.parse(await client.call(`/threads/${id}`,'GET',undefined,life.current.signal));if(!life.current.signal.aborted)setThread(data);return data;},[client,id]);
   useEffect(()=>{const c=new AbortController();life.current=c;
     void Promise.all([client.call(`/threads/${id}`,'GET',undefined,c.signal),client.call(`/threads/${id}/messages`,'GET',undefined,c.signal)]).then(([raw,page])=>{if(c.signal.aborted)return;const t=chatThreadSchema.parse(raw),p=chatPageSchema.parse(page);setThread(t);setMessages(p.messages);cursor.current=p.version;target.current=p.version;setOlder(p.hasOlder);setName(t.title);onOutbox(old=>remainingOutbox(old.map(o=>({...o,state:'failed'})),p.messages));}).catch(e=>{if(!c.signal.aborted)handleError(e);});
@@ -88,6 +100,23 @@ function Room({showList,id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=f
     if(lock.current)return;lock.current=true;setAiBusy(true);setActiveKind(input.kind);setPhase('thinking');setRun(n=>n+1);const c=new AbortController();aiController.current=c;pendingRequest.current=input;
     try{const result=chatRequestResultSchema.parse(await client.call(`/threads/${id}/requests`,'POST',input,c.signal));if(!c.signal.aborted){setLocalResult(result);setThread(old=>old?{...old,requests:[result,...old.requests.filter(r=>r.id!==result.id)]}:old);setPhase(result.state==='ready'?'success':'error');if(result.state!=='ready')setError(result.message);await refresh();}}
     catch(e){if(!c.signal.aborted){setPhase('error');handleError(e);}}finally{if(aiController.current===c){aiController.current=null;lock.current=false;setAiBusy(false);}}
+  }
+  async function checkReceipt(){
+    const previous=pendingRequest.current;
+    if(!previous||lock.current)return;
+    lock.current=true;
+    try{
+      const result=chatRequestResultSchema.parse(await client.call(
+        `/threads/${id}/requests/${previous.requestId}`,'GET',undefined,life.current.signal,
+      ));
+      await refresh();
+      if(result.state==='ready'||result.state==='applied'){
+        setLocalResult(result);setPhase('success');setError('');setTab('plan');
+      }else{
+        setError(result.state==='pending'?'Fuzl is still working. Check this request again in a moment.':result.message);
+      }
+    }catch(failure){handleError(failure);}
+    finally{lock.current=false;}
   }
   function cancel(){const request=pendingRequest.current;aiController.current?.abort();aiController.current=null;lock.current=false;setAiBusy(false);setPhase('cancelled');if(request)void client.call(`/threads/${id}/requests/${request.requestId}/cancel`,'POST',{},life.current.signal).then(refresh).catch(handleError);}
   async function readSource(messageId:string){try{const value=chatMessageSchema.parse(await client.call(`/threads/${id}/messages/${messageId}`,'GET',undefined,life.current.signal));if(!life.current.signal.aborted)setSource(value);}catch(e){handleError(e);}}
@@ -146,8 +175,12 @@ function Room({showList,id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=f
       {connection==='disconnected'?'Disconnected. Your draft is kept.':'Reconnecting… Your draft is kept.'}
       {connection==='disconnected'&&<button onClick={()=>setRound(n=>n+1)}>Reconnect</button>}
     </div>}
-    {error&&<div className="validation-error" role="alert">{error}
-      {!aiBusy&&phase==='error'&&<button onClick={()=>{if(pendingRequest.current)void explicitMention(pendingRequest.current);}}>Check previous request</button>}
+    {error&&<div className="validation-error chat-error">
+      <span role="alert">{error}</span>
+      {reference&&<details><summary>Diagnostic details</summary><code>{reference}</code>
+        <button className="quiet" onClick={()=>void navigator.clipboard?.writeText(reference).then(()=>setCopied(true)).catch(()=>setCopied(false))}>{copied?'Copied':'Copy reference'}</button>
+      </details>}
+      {!aiBusy&&phase==='error'&&<button onClick={()=>{void checkReceipt();}}>Check previous request</button>}
       <button className="quiet" onClick={()=>setError('')}>Dismiss</button>
     </div>}
     <section className="chat-conversation" aria-label="Conversation" hidden={tab!=='chat'}>

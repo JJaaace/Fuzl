@@ -1,0 +1,49 @@
+import type { ChatPlan, ChatThread, PlanningSummary } from '@fuzl/planning';
+import { moneyText, proposalWindow, sharedBudgetCeiling, shortlistPlace, newRecordId } from '@fuzl/planning';
+import { useShortlist } from '../ballots/context';
+import OutingArt from '../planning/OutingArt';
+import { localClock, zoneName } from './ChatDetails';
+
+export default function PlanCard({thread,summary,plan,applied=false,children}:{
+  thread:ChatThread;summary:PlanningSummary;plan?:ChatPlan|null;applied?:boolean;children?:React.ReactNode
+}){
+  const suggestion=plan?.proposal,window=proposalWindow(summary),limit=sharedBudgetCeiling(summary);
+  const activity=summary.facts.find(f=>f.kind==='activity'&&f.extraction?.scope!=='historical');
+  const title=suggestion?.activity??(activity?.kind==='activity'?activity.description:null)??'Outing details';
+  const {date,start,end}=window;
+  const dateLabel=date?new Date(date+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}):'Date to decide';
+  const issues=summary.questions.filter(q=>!q.resolution && (!q.relatedFactIds.length||q.relatedFactIds.some(id=>summary.facts.some(f=>f.id===id&&f.extraction?.scope!=='historical'))));
+  const selected=plan?.suggestions.find(item=>item.candidate.name===suggestion?.activityType);
+  return <article className="chat-plan-card">
+    <div className="chat-card-intro">
+      <div><span>{applied?'Applied · revision '+thread.sharedVersion:suggestion?'Suggested':'Facts to review'}</span>
+        <h2 tabIndex={-1}>{title}</h2>
+        <p>{applied?'Shared by the organizer. Nothing booked.':suggestion?.why??'Review the shared facts before deciding on an outing.'}</p>
+      </div>
+      <OutingArt kind={selected?.candidate.category??'any'}/>
+    </div>
+    <dl>
+      <div><dt>When</dt><dd>{[dateLabel,start&&localClock(start)+(end?' – '+localClock(end):''),start&&zoneName(thread.destination?.timeZone)].filter(Boolean).join(' · ')}</dd></div>
+      <div><dt>Where</dt><dd>{thread.destination?.label??'Choose an area'} · venue undecided</dd></div>
+      <div><dt>Cost</dt><dd>Price unknown{limit.amount!==null&&' · '+moneyText(limit.amount,limit.currency,true)+' cap'}</dd></div>
+    </dl>
+    {suggestion?.fit==='does-not-fit'&&<p role="alert">This suggestion conflicts with current requirements. Review them before choosing another idea.</p>}
+    {issues.length>0&&<div className="chat-questions"><strong>Still open</strong><p>{issues[0].text}</p>
+      {issues.length>1&&<details><summary>{issues.length-1} more {issues.length===2?'question':'questions'}</summary>
+        {issues.slice(1).map(q=><p key={q.id}>{q.text}</p>)}</details>}</div>}
+    {children}
+  </article>;
+}
+
+export function Ideas({plan,thread,demo}:{plan:ChatPlan;thread:ChatThread;demo:boolean}){
+  const add=useShortlist();
+  return <div className="chat-ideas">{plan.suggestions.map(item=><div className="chat-idea" key={item.candidate.id}>
+    <strong>{item.candidate.name}</strong>
+    <p>{item.status==='does-not-fit'?'Excluded by firm checks':'Check cost, hours, travel and booking.'}</p>
+    {thread.destination&&<a href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(item.candidate.name+' '+thread.destination.label)} target="_blank" rel="noreferrer">Search in {thread.destination.label} ↗</a>}
+    {thread.me.role==='organizer'&&<button disabled={item.status==='does-not-fit'} onClick={()=>add?.(()=>{
+      const choice=shortlistPlace(item,newRecordId());
+      return {...choice,kind:'idea',sample:demo,unresolved:['General idea, no venue researched',...choice.unresolved].slice(0,12)};
+    })}>Add to shortlist</button>}
+  </div>)}</div>;
+}

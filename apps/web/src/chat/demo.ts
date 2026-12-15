@@ -10,7 +10,15 @@ const ids=['d1111111-1111-4111-8111-111111111111','d2222222-2222-4222-8222-22222
 export function conversationDemo(delay=450){
   let version=1,contentVersion=1,sharedVersion=0,title='Friday night',sequence=0,shared=emptySummary(),offline=false,mode:'success'|'fast'|'error'='success',voteToken:string|null=null,planToken:string|null=null;
   const ballots=ballotDemo(token=>{voteToken=token;notify();}),plans=planDemo(()=>ballots.owner('','GET'),token=>{planToken=token;notify();});
-  const messages:ChatMessage[]=examples[1].summary.sources.map(source=>({id:newRecordId(),submissionId:newRecordId(),memberId:ids[Number(source.speakerId.slice(1))],author:examples[1].summary.participants[Number(source.speakerId.slice(1))].name!,kind:'person',sequence:++sequence,changeVersion:version,text:source.text.replace(/^\w+:\s*/,''),createdAt:new Date(Date.now()-(5-sequence)*60000).toISOString(),deleted:false,requestId:null}));
+  const earlier=[
+    ['s2','Anyone up for a night out in Nashville?'],
+    ['s0','Yes! Something we can do together after work.'],
+    ['s1','Count me in. Is there anywhere near downtown?'],
+    ['s1','I can meet you there.'],
+    ['s2','Let’s pick the day first, then check prices.'],
+    ['s0','Sounds good. What about this week?'],
+  ].map(([speakerId,text])=>({speakerId,text}));
+  const messages:ChatMessage[]=[...earlier,...examples[1].summary.sources].map(source=>({id:newRecordId(),submissionId:newRecordId(),memberId:ids[Number(source.speakerId.slice(1))],author:examples[1].summary.participants[Number(source.speakerId.slice(1))].name!,kind:'person',sequence:++sequence,changeVersion:version,text:source.text.replace(/^\w+:\s*/,''),createdAt:new Date(Date.now()-(earlier.length+examples[1].summary.sources.length+1-sequence)*60000).toISOString(),deleted:false,requestId:null}));
   const requests:ChatRequest[]=[],watchers=new Set<(version:number)=>void>(),listeners=new Set<()=>void>();
   const members=ids.map((id,i)=>({id,name:['Alex','Sam','Jordan'][i],role:i===0?'organizer' as const:'member' as const,identity:i===0?'account' as const:'guest' as const,active:true,canAI:i===0,planningParticipantId:null}));
   function notify(){for(const callback of watchers)callback(version);for(const listener of listeners)listener();}
@@ -18,13 +26,32 @@ export function conversationDemo(delay=450){
   function authored():{plan:ChatPlan;sourceMessages:Record<string,string>}{
     const summary=structuredClone(examples[1].summary),sourceMessages:Record<string,string>={};
     summary.participants=members.map(m=>({id:m.id,name:m.name}));summary.speakers=members.map((m,i)=>({id:`s${i}`,label:m.name,participantId:m.id}));
-    for(const source of summary.sources){const found=messages.find(m=>m.author===summary.speakers.find(s=>s.id===source.speakerId)?.label&&m.text===source.text.replace(/^\w+:\s*/,''));if(found)sourceMessages[source.id]=found.id;}
+    for(const source of summary.sources){const found=messages.find(m=>m.memberId===summary.speakers.find(s=>s.id===source.speakerId)?.participantId&&m.text===source.text.replace(/^\w+:\s*/,''));if(found)sourceMessages[source.id]=found.id;}
+    // Keep the original import fixture untouched. Native chat uses its own source IDs and USD rule.
+    const nativeId=(id:string)=>'cs-'+id;
+    for(const source of summary.sources){
+      sourceMessages[nativeId(source.id)]=sourceMessages[source.id];
+      delete sourceMessages[source.id];
+      source.id=nativeId(source.id);
+    }
+    for(const fact of summary.facts)fact.sourceIds=fact.sourceIds.map(nativeId);
+    summary.questions=summary.questions.map((q,i)=>({...q,text:[
+      'Which Friday works, and can Sam confirm the time?',
+      'What are Alex’s and Jordan’s limits?',
+      'Can Jordan make it? How far can Alex and Sam travel?',
+    ][i]??q.text}));
     const change=messages.find(m=>m.text==='I may only be free after 8 PM; the exact Friday is still unknown.');
     if(change){const timing=summary.facts.find(f=>f.id==='b-time');if(timing?.kind==='schedule'){timing.description='Maybe after 8 PM; exact Friday unknown';timing.sourceIds=['demo-later-time'];}summary.sources.push({id:'demo-later-time',speakerId:'s1',text:`Sam: ${change.text}`});sourceMessages['demo-later-time']=change.id;}
     summary.facts=summary.facts.filter(f=>f.sourceIds.length>0).map(f=>({...f,status:f.status==='confirmed'?'proposed':f.status,extraction:{reviewed:false,reportedStatus:f.status,scope:'current',uncertainty:'Manually authored demo claim; no AI analysis ran.',supersedes:[]}}));summary.questions=summary.questions.map(q=>({...q,relatedFactIds:q.relatedFactIds.filter(id=>summary.facts.some(f=>f.id===id))}));
-    return{plan:{summary,suggestions:assessIdeaOptions(manualPlaces(ideaChoices(summary,undefined,0).map(i=>i.candidate),new Date().toISOString()),summary),followUp:'Which Friday works, and can Sam confirm the time?',usedMessages:messages.filter(m=>m.kind==='person'&&!m.deleted).length},sourceMessages};
+    return{plan:{summary,proposal:{
+      activity:'Bowling',activityType:'Bowling',date:null,dateLabel:'Friday',startTime:null,endTime:null,
+      costPerPerson:null,currency:null,travelNote:'Check travel time.',timingNote:'Friday is tentative.',
+      why:'Bowling came up for Friday evening. Check the date and cost before choosing a lane.',
+      backup:'Choose another evening.',message:'How about bowling on Friday?',questions:[],
+      assumptions:['Manually authored demonstration.'],origin:'sample',fit:'needs-checking',checks:['Check date and cost.'],
+    },suggestions:assessIdeaOptions(manualPlaces(ideaChoices(summary,undefined,0).map(i=>i.candidate),new Date().toISOString()),summary),followUp:'Which Friday works, and can Sam confirm the time?',usedMessages:messages.filter(m=>m.kind==='person'&&!m.deleted).length},sourceMessages};
   }
-  const thread=(actor:number):ChatThread=>({destination:null,id:demoThreadId,groupId,groupName:'Alex, Sam & Jordan · fixture',sessionId,title,version,contentVersion,sharedVersion,sharedSummary:shared,me:members[actor],members,requests:[...requests].reverse().map(r=>r.state==='ready'&&(r.contentVersion!==contentVersion||r.sharedVersion!==sharedVersion)?{...r,state:'stale',message:'The fixture discussion changed. Review a new proposal.'}:r)});
+  const thread=(actor:number):ChatThread=>({destination:{label:"Nashville, TN",timeZone:"America/Chicago"},id:demoThreadId,groupId,groupName:'Alex, Sam & Jordan · fixture',sessionId,title,version,contentVersion,sharedVersion,sharedSummary:shared,me:members[actor],members,requests:[...requests].reverse().map(r=>r.state==='ready'&&(r.contentVersion!==contentVersion||r.sharedVersion!==sharedVersion)?{...r,state:'stale',message:'The fixture discussion changed. Review a new proposal.'}:r)});
   const client=(actor:number):ChatClient=>({groups:async()=>actor===0?[{id:groupId,name:'Alex, Sam & Jordan · fixture',aliases:[],revision:1,sessionCount:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}]:[],session:async()=>{if(actor!==0)throw new ChatFailure('Only the fixture organizer can open its session.',403);return session();},
     async call<T>(path:string,method='GET',raw?:unknown,signal?:AbortSignal){
       if(offline)throw new ChatFailure('Simulated connection interruption. Your draft is kept.',503);if(!members[actor].active)throw new ChatFailure('Simulated chat access revoked.',403);

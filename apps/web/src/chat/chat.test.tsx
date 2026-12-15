@@ -13,7 +13,7 @@ async function click(node:Element){await act(async()=>{(node as HTMLElement).cli
 async function type(node:HTMLInputElement|HTMLTextAreaElement,text:string){await act(async()=>{Object.getOwnPropertyDescriptor(node.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value')!.set!.call(node,text);node.dispatchEvent(new Event('input',{bubbles:true}));await settle();});}
 async function mount(t:TestContext){let calls=0;t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('No real network in fixture UI');});const fixture=conversationDemo(0),client=fixture.client(0),host=document.createElement('div');document.body.append(host);const root=createRoot(host);t.after(async()=>{await act(async()=>root.unmount());host.remove();});await act(async()=>{root.render(<ChatApp client={client} initialId={demoThreadId} demo/>);await settle();});await wait(()=>!!document.querySelector('.chat-composer'));return{fixture,client,calls:()=>calls};}
 test('fixture native discussion → explicit plan → shortlist → shared approval → recorded question uses existing components without network',async t=>{
-  const {calls}=await mount(t);assert.match(document.querySelector('.chat-messages')!.textContent!,/Maybe after 7/);assert.equal(document.querySelectorAll('.kind-fuzl').length,0);await click(button('Make a plan'));await wait(()=>document.querySelectorAll('.chat-idea').length>0);assert.match(document.querySelector('.kind-fuzl')!.textContent!,/Simulated response/);await click(button('Add to shortlist',document.querySelector('.chat-idea')!));assert.match(document.querySelector('.chat-room-header')!.textContent!,/1\/3/);await click(button('Open proposed plan →'));await click(button('Review proposed update'));assert.ok(document.querySelector('.chat-approval')!.compareDocumentPosition(document.querySelector('.chat-plan-editor .summary-review')!) & Node.DOCUMENT_POSITION_FOLLOWING,'approval stays before the long details');assert.match(document.querySelector('.chat-plan-editor')!.textContent!,/No shared summary applied yet/);const approve=document.querySelector<HTMLInputElement>('.chat-approval input')!;await click(approve);await click(button('Apply shared summary'));await wait(()=>!document.querySelector('.chat-approval'));assert.match(document.querySelector('.chat-plan-editor')!.textContent!,/Shared summary saved · revision 1/);await click([...document.querySelectorAll('.chat-tabs button')].find(b=>b.textContent==='Chat')!);
+  const {calls}=await mount(t);assert.match(document.querySelector('.chat-messages')!.textContent!,/Maybe after 7/);assert.equal(document.querySelectorAll('.kind-fuzl').length,0);await click(button('Make a plan'));await wait(()=>document.querySelectorAll('.chat-idea').length>0);assert.match(document.querySelector('.kind-fuzl')!.textContent!,/Simulated response/);await click(button('View plan →'));await click(document.querySelector('.chat-options summary')!);await click(button('Add to shortlist',document.querySelector('.chat-idea')!));assert.match(document.querySelector('.chat-voting summary')!.textContent!,/Shortlist \(1\)/);await click(button('Review suggestion'));assert.ok(document.querySelector('.chat-approval')!.compareDocumentPosition(document.querySelector('.chat-plan-editor .summary-review')!) & Node.DOCUMENT_POSITION_FOLLOWING,'approval stays before the long details');assert.match(document.querySelector('.chat-plan-editor')!.textContent!,/Suggested/);const approve=document.querySelector<HTMLInputElement>('.chat-approval input')!;await click(approve);await click(button('Use this plan'));await wait(()=>!document.querySelector('.chat-approval'));assert.match(document.querySelector('.chat-plan-editor')!.textContent!,/Applied · revision 1/);await click([...document.querySelectorAll('.chat-tabs button')].find(b=>b.textContent==='Chat')!);
   await type(document.querySelector('#chat-message-input')!,'@Fuzl when is Sam available?');await click(button('Send'));await wait(()=>document.querySelectorAll('.kind-fuzl').length>=2);assert.match(document.querySelector('.chat-messages')!.textContent!,/Maybe after 7/);assert.equal(calls(),0);
 });
 test('ordinary sends do not invoke AI; failures keep an optimistic message and retry its exact submission safely',async t=>{
@@ -32,4 +32,26 @@ test('two simulated identities receive the same history, recover missed messages
  const {fixture,calls}=await mount(t);const guestClient=fixture.client(1),guestHost=document.createElement('div'),guestRoot=createRoot(guestHost);document.body.append(guestHost);t.after(async()=>{await act(async()=>guestRoot.unmount());guestHost.remove();});await act(async()=>{guestRoot.render(<ChatApp client={guestClient} initialId={demoThreadId} demo/>);await settle();});await wait(()=>!!guestHost.querySelector('.chat-composer'));const text=guestHost.querySelector<HTMLTextAreaElement>('#chat-message-input')!;await type(text,'Synthetic guest message');await click(button('Send',guestHost));await wait(()=>[...document.querySelectorAll('.chat-messages')].every(m=>m.textContent?.includes('Synthetic guest message')));
  await act(async()=>{fixture.offline();await settle();});assert.match(guestHost.textContent!,/fixture/i);await act(async()=>{fixture.offline();await fixture.client(0).call(`/threads/${demoThreadId}/messages`,'POST',{submissionId:crypto.randomUUID(),text:'Recovered after interruption'});await settle();});await wait(()=>guestHost.textContent!.includes('Recovered after interruption'));
  const thread=await fixture.client(0).call<{members:{id:string;name:string}[]}>(`/threads/${demoThreadId}`);await act(async()=>{await fixture.client(0).call(`/threads/${demoThreadId}/members/${thread.members.find(m=>m.name==='Sam')!.id}`,'DELETE');await settle();});await wait(()=>guestHost.textContent!.includes('Conversation access ended'));assert.ok(!guestHost.querySelector('.chat-messages'));assert.equal(calls(),0);
+});
+
+test('chat keeps drafts through tab changes, protects composition and only sends on plain Enter',async t=>{
+  const {calls}=await mount(t);
+  const input=document.querySelector<HTMLTextAreaElement>('#chat-message-input')!;
+  const text='Bring the blue backpack';
+  await type(input,text);
+  for(const tab of ['Plan','People','Chat'])await click(button(tab,document.querySelector('.chat-tabs')!));
+  assert.equal(input.value,text);
+  assert.equal(document.querySelectorAll('.chat-tabs [aria-current]').length,1);
+  const enter=async (init:KeyboardEventInit)=>act(async()=>{
+    input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,...init}));
+    await settle();
+  });
+  await enter({shiftKey:true});
+  await enter({isComposing:true});
+  assert.equal(input.value,text);
+  await enter({});
+  await wait(()=>document.querySelector('.chat-messages')!.textContent!.includes(text));
+  assert.equal(input.value,'');
+  assert.equal(document.querySelector('.kind-fuzl'),null);
+  assert.equal(calls(),0);
 });

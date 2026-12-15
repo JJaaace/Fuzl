@@ -1,28 +1,53 @@
-import ProviderPrivacy from '../ui/ProviderPrivacy';
+import ChatTimeline from './ChatTimeline';
+import { Actions,Avatar,zoneName } from './ChatDetails';
+import Logo from '../ui/Logo';
+import Icon from '../ui/Icon';
 import { newRecordId } from '@fuzl/planning';
-import { useCallback,useEffect,useRef,useState } from 'react';
-import { chatThreadSchema,chatPageSchema,chatMessageSchema,chatRequestResultSchema,shortlistPlace } from '@fuzl/planning';
+import { useCallback,useEffect,useLayoutEffect,useRef,useState } from 'react';
+import { chatThreadSchema,chatPageSchema,chatMessageSchema,chatRequestResultSchema } from '@fuzl/planning';
 import type { ChatThread,ChatMessage,ChatRequest,ChatRequestInput } from '@fuzl/planning';
 import type { ChatClient,Connection } from './client';
 import { ChatFailure } from './client';
 import { reconcileMessages,remainingOutbox,nearConversationBottom,prependScrollTop } from './messageState';
 import type { OutboxMessage } from './messageState';
-import { ShortlistProvider,useShortlist,useShortlistDraft } from '../ballots/context';
-import { personAccent } from '../planning/peoplePresentation';
+import { ShortlistProvider } from '../ballots/context';
+
 import AIActivity from '../ui/AIActivity';
 import type { AIPhase } from '../ui/AIActivity';
-import OutingArt from '../planning/OutingArt';
+
 import ChatPlanPanel from './ChatPlanPanel';
 import ChatPeopleManagement from './ChatPeopleManagement';
-export interface RoomProps {id:string;client:ChatClient;draft:string;onDraft:(text:string)=>void;outbox:OutboxMessage[];onOutbox:(update:(old:OutboxMessage[])=>OutboxMessage[])=>void;onRenamed:()=>void;demo?:boolean}
+export interface RoomProps {showList:()=>void;id:string;client:ChatClient;draft:string;onDraft:(text:string)=>void;outbox:OutboxMessage[];onOutbox:(update:(old:OutboxMessage[])=>OutboxMessage[])=>void;onRenamed:()=>void;demo?:boolean}
 export default function ChatRoom(props:RoomProps){return <ShortlistProvider><Room {...props}/></ShortlistProvider>;}
-function Room({id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=false}:RoomProps){
-  const [thread,setThread]=useState<ChatThread|null>(null),[messages,setMessages]=useState<ChatMessage[]>([]),[error,setError]=useState(''),[connection,setConnection]=useState<Connection>('connecting'),[revoked,setRevoked]=useState(false),[round,setRound]=useState(0),[older,setOlder]=useState(false),[loadingOlder,setLoadingOlder]=useState(false),[unread,setUnread]=useState(0),[tab,setTab]=useState<'chat'|'plan'|'people'>('chat'),[panel,setPanel]=useState(true);
+function Room({showList,id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=false}:RoomProps){
+  const [thread,setThread]=useState<ChatThread|null>(null),[messages,setMessages]=useState<ChatMessage[]>([]),[error,setError]=useState(''),[connection,setConnection]=useState<Connection>('connecting'),[revoked,setRevoked]=useState(false),[round,setRound]=useState(0),[older,setOlder]=useState(false),[loadingOlder,setLoadingOlder]=useState(false),[unread,setUnread]=useState(0),[tab,setTab]=useState<'chat'|'plan'|'people'>('chat');
   const [activeKind,setActiveKind]=useState<'plan'|'question'>('plan'),[localResult,setLocalResult]=useState<ChatRequest|null>(null);
   const [phase,setPhase]=useState<AIPhase>('idle'),[run,setRun]=useState(0),[aiBusy,setAiBusy]=useState(false),[source,setSource]=useState<ChatMessage|null>(null),[referenceDate,setReferenceDate]=useState('');
   const [name,setName]=useState('');
   const cursor=useRef(0),target=useRef(0),syncing=useRef(false),life=useRef(new AbortController()),scroll=useRef<HTMLDivElement>(null),bottom=useRef(true),prepending=useRef(false),pendingRequest=useRef<ChatRequestInput|null>(null),aiController=useRef<AbortController|null>(null),lock=useRef(false),sending=useRef(new Set<string>()),composer=useRef<HTMLTextAreaElement>(null),viewportFrame=useRef<number|null>(null),editVersion=useRef(0),composerAttempt=useRef<{version:number;id:string}|null>(null);
-  const add=useShortlist(),shortlist=useShortlistDraft()!;
+  const invite=useRef<HTMLDetailsElement>(null);
+  const ready=!!thread&&!revoked;
+  const scrollTop=useRef(0),boxHeight=useRef(0);
+  useLayoutEffect(()=>{
+    if(tab!=='chat'||!thread)return;
+    const input=composer.current,box=scroll.current;
+    if(input){
+      input.style.height='auto';
+      input.style.height=input.scrollHeight+'px';
+    }
+    if(box)box.scrollTop=bottom.current?box.scrollHeight:scrollTop.current;
+  },[draft,tab,thread]);
+  useEffect(()=>{
+    const box=scroll.current;
+    if(!box||typeof ResizeObserver==='undefined')return;
+    const observer=new ResizeObserver(()=>{
+      if(!box.clientHeight)return;
+      boxHeight.current=box.clientHeight;
+      box.scrollTop=bottom.current?box.scrollHeight:scrollTop.current;
+    });
+    observer.observe(box);
+    return ()=>observer.disconnect();
+  },[ready]);
   const handleError=useCallback((failure:unknown)=>{if(failure instanceof ChatFailure&&[401,403,404].includes(failure.status)){setRevoked(true);setThread(null);setMessages([]);setSource(null);setConnection('revoked');}setError(failure instanceof ChatFailure&&failure.reference&&/^[\da-f-]{36}$/.test(failure.reference)?`${failure.message} Error reference: ${failure.reference}`:failure instanceof Error?failure.message:'The conversation could not update. Your draft was kept.');},[]);
   const refresh=useCallback(async()=>{const data=chatThreadSchema.parse(await client.call(`/threads/${id}`,'GET',undefined,life.current.signal));if(!life.current.signal.aborted)setThread(data);return data;},[client,id]);
   useEffect(()=>{const c=new AbortController();life.current=c;
@@ -37,10 +62,10 @@ function Room({id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=false}:Roo
       if(life.current.signal.aborted)return;const next=chatThreadSchema.parse(raw),changes=chatPageSchema.parse(page);setThread(next);
       if(changes.reset){setMessages([]);setSource(null);setConnection('disconnected');setError('Many messages changed while disconnected. Reload current messages; your unsent text is kept.');return;}
       setMessages(old=>reconcileMessages(old,changes.messages));onOutbox(old=>remainingOutbox(old,changes.messages));cursor.current=changes.version;
-      if(!bottom.current&&changes.messages.some(m=>m.kind!=='system'))setUnread(n=>n+changes.messages.length);
+      if(!bottom.current&&changes.messages.some(m=>!m.deleted&&m.kind!=='system'))setUnread(n=>n+1);
     }}catch(e){if(!life.current.signal.aborted)handleError(e);}finally{syncing.current=false;}
   },[client,id,handleError,onOutbox]);
-  const ready=!!thread&&!revoked;
+
   useEffect(()=>{if(!ready||!client.watch)return;const c=new AbortController();void client.watch(id,version=>{target.current=Math.max(target.current,version);void sync();},state=>{setConnection(state);if(state==='revoked'){setRevoked(true);setThread(null);setMessages([]);setSource(null);aiController.current?.abort();}},c.signal);return()=>c.abort();},[client,id,ready,sync,round]);
   useEffect(()=>{if(!bottom.current||prepending.current)return;viewportFrame.current=requestAnimationFrame(()=>{if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight;});return()=>{if(viewportFrame.current!==null)cancelAnimationFrame(viewportFrame.current);};},[messages,outbox]);
   async function olderMessages(){if(loadingOlder||!messages.length)return;const oldHeight=scroll.current?.scrollHeight??0,oldTop=scroll.current?.scrollTop??0;setLoadingOlder(true);prepending.current=true;try{const p=chatPageSchema.parse(await client.call(`/threads/${id}/messages?before=${messages[0].sequence}`,'GET',undefined,life.current.signal));setMessages(old=>reconcileMessages(old,p.messages));setOlder(p.hasOlder);viewportFrame.current=requestAnimationFrame(()=>{if(scroll.current)scroll.current.scrollTop=prependScrollTop(oldTop,oldHeight,scroll.current.scrollHeight);prepending.current=false;});}catch(e){handleError(e);prepending.current=false;}finally{setLoadingOlder(false);}}
@@ -66,36 +91,140 @@ function Room({id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=false}:Roo
   }
   function cancel(){const request=pendingRequest.current;aiController.current?.abort();aiController.current=null;lock.current=false;setAiBusy(false);setPhase('cancelled');if(request)void client.call(`/threads/${id}/requests/${request.requestId}/cancel`,'POST',{},life.current.signal).then(refresh).catch(handleError);}
   async function readSource(messageId:string){try{const value=chatMessageSchema.parse(await client.call(`/threads/${id}/messages/${messageId}`,'GET',undefined,life.current.signal));if(!life.current.signal.aborted)setSource(value);}catch(e){handleError(e);}}
-  const goPlan=()=>{setTab('plan');setPanel(true);requestAnimationFrame(()=>document.querySelector<HTMLElement>('.chat-plan-pane h2')?.focus());};
+  const goPlan=()=>{setTab('plan');requestAnimationFrame(()=>document.querySelector<HTMLElement>('.chat-plan-pane h2')?.focus());};
   const latest=thread?.requests.find(r=>r.kind==='plan'&&r.state!=='failed'&&r.state!=='cancelled')??null;
-  if(!thread||revoked)return <section className="chat-access"><h1>{revoked?'Conversation access ended':'Opening your outing…'}</h1><p role={error?'alert':'status'}>{error||'Loading the permitted conversation and plan.'}</p>{draft&&<label className="field">Your unsent draft<textarea value={draft} readOnly/></label>}<button onClick={()=>{setRevoked(false);setRound(n=>n+1);}}>Check access again</button><a href="/chat">Choose a conversation</a></section>;
-  const asks=thread.requests.filter(r=>r.kind==='question'&&r.state==='ready');
-  return <div className={`chat-room tab-${tab} ${panel?'plan-is-open':''}`}><header className="chat-room-header"><div><p className="eyebrow">{thread.groupName} · outing conversation</p><h1>{thread.title}</h1><p className="note">{thread.members.filter(m=>m.active).length} participants · native messages saved</p></div><button className="quiet" aria-expanded={panel} onClick={()=>{setPanel(!panel);if(!panel)setTab('plan');else if(tab==='plan')setTab('chat');}}>Plan · {shortlist.content.options.length}/3</button></header>
-    <nav className="chat-tabs" aria-label="Conversation views">{(['chat','plan','people'] as const).map(view=><button key={view} aria-current={tab===view?'page':undefined} onClick={()=>{setTab(view);if(view==='plan')setPanel(true);}}>{view[0].toUpperCase()+view.slice(1)}</button>)}</nav>
-    <div className="chat-central"><section className="chat-conversation" aria-label="Conversation" hidden={tab!=='chat'}><div className="chat-connection" role="status">{demo?'Fixture conversation · no real network or provider requests':connection==='live'?'Connected':connection==='reconnecting'?'Reconnecting · your draft is kept':connection==='disconnected'?'Disconnected · check the connection before retrying':'Connecting…'}{connection==='disconnected'&&<button className="quiet" onClick={()=>setRound(n=>n+1)}>Reconnect</button>}</div>
-      <div className="chat-messages" ref={scroll} onScroll={()=>{if(scroll.current){bottom.current=nearConversationBottom(scroll.current.scrollHeight,scroll.current.scrollTop,scroll.current.clientHeight);if(bottom.current)setUnread(0);}}}>
-        {older&&<button className="quiet chat-older" disabled={loadingOlder} onClick={()=>void olderMessages()}>{loadingOlder?'Loading earlier messages…':'Load earlier messages'}</button>}
-        {!messages.length&&!outbox.length&&<div className="chat-empty"><h2>Start with an idea.</h2><p>Ask who’s free, share a budget, or suggest something to do. Messages stay in this outing. Fuzl waits until you ask.</p></div>}
-        {messages.map((message,index)=>{const request=message.requestId?thread.requests.find(r=>r.id===message.requestId):null,previous=messages[index-1],grouped=message.kind==='person'&&previous?.memberId===message.memberId&&previous.kind==='person';return <article key={`${message.memberId}:${message.submissionId}`} className={`chat-message kind-${message.kind} ${message.memberId===thread.me.id?'is-mine':''} ${grouped?'is-grouped':''}`} data-chat-message={message.id}><div className="chat-avatar" style={{background:personAccent(message.memberId??'Fuzl')}} aria-hidden="true">{message.kind==='fuzl'?'✦':message.author.split(/\s+/).map(w=>w[0]).slice(0,2).join('')}</div><div className="chat-bubble"><header><strong>{message.author}</strong><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}</time></header><p>{message.deleted?'Message removed':message.text}</p>
-          {request&&<><p className="note">{demo?'Simulated response · ':''}{request.state==='stale'?'Earlier context · not a current proposal':request.state==='applied'?'Explicitly applied by organizer':request.kind==='plan'?'Proposal · unreviewed':'Recorded facts only'}</p>{request.answer&&<><p>{request.answer.text}</p>{request.answer.choices.map(p=><button key={p.id} onClick={()=>void makePlan('question','When is this person available?',p.id)}>Ask about {p.name}</button>)}{request.answer.items.map(item=><div key={item.factId}><p>{item.text}</p>{item.sourceIds.map(sourceId=>request.sourceMessages[sourceId]&&<button className="quiet" key={sourceId} onClick={()=>void readSource(request.sourceMessages[sourceId])}>Source →</button>)}</div>)}</>}
-          {request.plan&&<><p>{request.plan.followUp}</p><div className="chat-idea-row">{request.plan.suggestions.map(item=><div className={`chat-idea fit-${item.status}`} key={item.candidate.id}><OutingArt kind={item.candidate.category}/><strong>{item.candidate.name}</strong><span>Activity idea · cost unknown</span>{thread.destination&&<a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item.candidate.name+' '+thread.destination.label)}`} target="_blank" rel="noreferrer">Search this activity in {thread.destination.label} ↗</a>}<p>{item.status==='does-not-fit'?'Excluded by firm checks':'Still needs checking · venue, hours, travel and booking'}</p>{thread.me.role==='organizer'&&<button disabled={request.state!=='ready'&&request.state!=='applied'||item.status==='does-not-fit'} onClick={()=>add?.(()=>({...shortlistPlace(item,newRecordId()),kind:'idea',sample:demo,unresolved:['General idea, no venue researched',...shortlistPlace(item,newRecordId()).unresolved].slice(0,12)}))}>Add to shortlist</button>}</div>)}</div><button onClick={goPlan}>Open proposed plan →</button></>}</>}
-          {!message.deleted&&(message.memberId===thread.me.id||thread.me.role==='organizer')&&<button className="quiet chat-delete" aria-label={`Delete message by ${message.author}`} onClick={()=>{if(window.confirm('Remove this message from thread history and future AI context? Derived claims will need review; published plans stay unchanged.'))void client.call(`/threads/${id}/messages/${message.id}`,'DELETE',undefined,life.current.signal).then(async()=>{const data=await refresh();target.current=Math.max(target.current,data.version);return sync();}).catch(handleError);}}>Delete</button>}
-        </div></article>;})}
-        {remainingOutbox(outbox,messages).map(item=><article className="chat-message is-mine is-optimistic" key={`${item.memberId}:${item.submissionId}`}><div className="chat-bubble"><header><strong>{item.author}</strong><span>{item.state==='sending'?'Sending…':'Not sent'}</span></header><p>{item.text}</p>{item.state==='failed'&&<button onClick={()=>void send(item)}>Retry send</button>}</div></article>)}
-        {aiBusy&&<AIActivity phase={phase} run={run} label={activeKind==='question'?'Checking the shared plan…':undefined}/>}
-        {localResult&&localResult.state==='ready'&&!messages.some(m=>m.requestId===localResult.id)&&<aside className="chat-source"><strong>{demo?'Simulated response ready':'Response ready'}</strong><p>{localResult.plan?.followUp??localResult.answer?.text}</p>{localResult.answer?.items.map(item=><p key={item.factId}>{item.text}</p>)}<button onClick={goPlan}>Open proposed plan →</button></aside>}
-        {!aiBusy&&phase!=='idle'&&<AIActivity phase={phase} run={run}/>}
-        {thread.requests.some(r=>r.state==='pending')&&!aiBusy&&<p role="status">Fuzl has a request in progress for this outing.</p>}
-        {source&&<aside className="chat-source" tabIndex={-1}><h3>Supporting message</h3><p>{source.author} · {new Date(source.createdAt).toLocaleString()}</p><blockquote>{source.deleted?'Source removed; this claim needs review.':source.text}</blockquote><button className="quiet" onClick={()=>setSource(null)}>Close source</button></aside>}
+  if(!thread||revoked)return <section className="chat-access"><button className="quiet mobile-only" onClick={showList}>← Chats</button><h1>{revoked?'Conversation access ended':error?'Couldn’t open this chat':'Opening your outing…'}</h1><p role={error?'alert':'status'}>{error||(revoked?'Check the invitation with your organizer.':'Loading messages and plan…')}</p>{draft&&<label className="field">Your unsent draft<textarea value={draft} readOnly/></label>}{(revoked||error)&&<button onClick={()=>{setError('');setRevoked(false);setRound(n=>n+1);}}>Check access again</button>}</section>;
+  const organizer=thread.me.role==='organizer',count=thread.members.filter(m=>m.active).length;
+  const destination=thread.destination;
+  const metadata=destination&&'Outing destination: '+destination.label+'. Local times for this outing use '+destination.timeZone+'. Proposed times still need confirmation.';
+  const disabledReason=!thread.me.canAI?'Only people with planning access can make a plan.'
+    :import.meta.env?.PROD&&thread.me.identity==='guest'?'Sign in with a permitted account to make a plan.'
+    :thread.requests.some(r=>r.state==='pending'&&r.kind==='plan')?'Planning in progress…'
+    :!older&&!messages.some(m=>m.kind==='person'&&!m.deleted&&!(m.sequence===1&&m.text===metadata)&&!/^@fuzl\b/i.test(m.text??''))?'Send an outing idea first.':'';
+  const planCommand=/^@fuzl\s+(make|suggest|plan)\b/i.test(draft.trim());
+  function openInvite(){
+    setTab('people');
+    requestAnimationFrame(()=>{
+      if(invite.current){
+        invite.current.open=true;
+        const pane=invite.current.closest('.chat-people');
+        if(pane)pane.scrollTop=0;
+        invite.current.querySelector('summary')?.focus({preventScroll:true});
+      }
+    });
+  }
+  function removeMessage(messageId:string){
+    if(!window.confirm('Remove this message from history and future AI context? Derived claims will need review. Published plans stay unchanged.'))return;
+    void client.call('/threads/'+id+'/messages/'+messageId,'DELETE',undefined,life.current.signal)
+      .then(async()=>{const data=await refresh();target.current=Math.max(target.current,data.version);return sync();}).catch(handleError);
+  }
+  function leave(memberId:string){
+    if(!window.confirm(organizer?'Remove this person’s access to the chat?':'Leave this conversation and lose access to its history?'))return;
+    void client.call('/threads/'+id+'/members/'+memberId,'DELETE',undefined,life.current.signal).then(async()=>{
+      if(organizer)await refresh();else{setRevoked(true);setThread(null);setMessages([]);onRenamed();}
+    }).catch(handleError);
+  }
+  return <div className={'chat-room tab-'+tab}>
+    <header className="chat-room-header">
+      <button className="quiet mobile-only back-chats" aria-label="Conversation list" onClick={showList}>‹</button>
+      <div className="chat-title"><h1 title={thread.title}>{thread.title}</h1>
+        <p><span className={'signal '+connection} role="status" aria-label={demo?'Simulated connection':connection} title={demo?'Simulated connection':connection}/>
+          {[thread.destination?.label,zoneName(thread.destination?.timeZone),count+(count===1?' person':' people')].filter(Boolean).join(' · ')}</p>
       </div>
-      {unread>0&&<button className="chat-new-messages" onClick={()=>{bottom.current=true;setUnread(0);if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight;}}>New messages ↓</button>}
-      {error&&<div className="validation-error" role="alert"><p>{error}</p>{!aiBusy&&<button type="button" onClick={()=>{if(pendingRequest.current)void explicitMention(pendingRequest.current);}}>Check previous request (no duplicate generation)</button>}</div>}
-      <form className="chat-composer" onSubmit={event=>{event.preventDefault();void send();}}><label className="sr-only" htmlFor="chat-message-input">Message this outing</label><textarea id="chat-message-input" ref={composer} value={draft} maxLength={1000} placeholder="What are we doing?" rows={2} onChange={e=>{editVersion.current++;onDraft(e.target.value);}} onKeyDown={e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();void send();}}}/><div className="chat-composer-actions"><span>{draft.length}/1000 · visible to thread members</span><button className="primary" disabled={!draft.trim()||draft.length>1000}>Send</button><button type="button" disabled={aiBusy||!thread.me.canAI} onClick={()=>void makePlan()}>Make a plan</button>{aiBusy&&<button type="button" onClick={cancel}>Cancel request</button>}</div><p className="note">{thread.destination?`${thread.destination.label} · local times: ${thread.destination.timeZone}`:"Destination not selected. Add the outing city and time zone to the discussion before planning."}</p><p className="provider-disclosure">Make a plan sends eligible thread messages to Google Gemini. Unpaid Google content may be used for improvement and human review. Recorded-fact questions stay in Fuzl.</p><ProviderPrivacy><p>Make a plan or @Fuzl make a plan sends up to 40 eligible native messages (6,000 characters). Private session data stays out. @Fuzl availability, budget and preference questions use only the recorded shared plan. Native messages persist; raw pasted imports and screenshots keep their existing temporary retention.</p></ProviderPrivacy><details><summary>Conversation date · optional</summary><input aria-label="Conversation reference date" type="date" value={referenceDate} onChange={e=>setReferenceDate(e.target.value)}/><p className="note">Leave unknown dates blank. Messages persist; pasted imports and screenshots retain their existing temporary behavior.</p></details></form>
+      {tab==='chat'&&(thread.sharedVersion>0||latest?.state==='ready')&&<button className="quiet view-plan" onClick={goPlan}>View plan</button>}
+      {organizer&&tab!=='people'&&<button className="invite-shortcut" onClick={openInvite}><Icon name="users"/>Invite</button>}
+    </header>
+    <div className="chat-toolbar">
+      <nav className="chat-tabs" aria-label="Conversation views">
+        {(['chat','plan','people'] as const).map(view=><button key={view} aria-current={tab===view?'page':undefined} onClick={()=>setTab(view)}>{view[0].toUpperCase()+view.slice(1)}</button>)}
+      </nav>
+      {tab==='chat'&&<button type="button" className="chat-make" disabled={aiBusy||!!disabledReason} aria-describedby="plan-disclosure" onClick={()=>void makePlan()}>
+        <Logo size={22}/>Make a plan
+      </button>}
+    </div>
+    {['reconnecting','disconnected'].includes(connection)&&<div role="status" className="chat-warning">
+      {connection==='disconnected'?'Disconnected. Your draft is kept.':'Reconnecting… Your draft is kept.'}
+      {connection==='disconnected'&&<button onClick={()=>setRound(n=>n+1)}>Reconnect</button>}
+    </div>}
+    {error&&<div className="validation-error" role="alert">{error}
+      {!aiBusy&&phase==='error'&&<button onClick={()=>{if(pendingRequest.current)void explicitMention(pendingRequest.current);}}>Check previous request</button>}
+      <button className="quiet" onClick={()=>setError('')}>Dismiss</button>
+    </div>}
+    <section className="chat-conversation" aria-label="Conversation" hidden={tab!=='chat'}>
+      <div className="chat-privacy">
+        <span id="plan-disclosure">{(disabledReason&&!aiBusy?disabledReason+' ':'')+(demo?'Simulation · no AI or saved messages':'Planning sends chat to Gemini. Google may review and use it for improvement.')}</span>
+        <details><summary>Privacy &amp; AI</summary>
+          <div><p>{demo?'This demo is simulated. In a real chat, messages':'Messages'} are saved and visible to members who join later. Keep sensitive details out of chat.</p>
+            <p>Make a plan or sending @Fuzl make a plan sends up to 40 recent eligible messages (6,000 characters) and the optional reference date to Google Gemini. A second call can choose an activity from labels and a shared window. Unpaid content may be used for improvement and human review. Private session details stay out.</p>
+            <p>Ask @Fuzl about recorded availability, preferences or budgets without AI. Imported chats and screenshots remain temporary.</p>
+            <label className="field">Conversation date · optional<input type="date" value={referenceDate} onChange={e=>setReferenceDate(e.target.value)}/></label>
+          </div>
+        </details>
+      </div>
+      <div className="chat-messages" ref={scroll} role="region" aria-label="Messages" tabIndex={0} onScroll={()=>{
+        const box=scroll.current;
+        if(!box?.clientHeight||prepending.current)return;
+        // Resizing the visual viewport can dispatch scroll before ResizeObserver.
+        if(boxHeight.current && boxHeight.current!==box.clientHeight)return;
+        scrollTop.current=box.scrollTop;
+        bottom.current=nearConversationBottom(box.scrollHeight,box.scrollTop,box.clientHeight);
+        if(bottom.current)setUnread(0);
+      }}>
+        {older&&<button className="quiet chat-older" disabled={loadingOlder} onClick={()=>void olderMessages()}>{loadingOlder?'Loading earlier messages…':'Load earlier messages'}</button>}
+        {!messages.length&&!outbox.length&&<div className="chat-empty"><Logo/><h2>Start with an idea.</h2><p>Ask who’s free, share a budget, or suggest something to do.</p></div>}
+        <ChatTimeline thread={thread} metadata={metadata} messages={messages} demo={demo} onDelete={removeMessage} onPlan={goPlan}
+          onAsk={person=>void makePlan('question','When is this person available?',person)} onSource={message=>void readSource(message)}/>
+        {remainingOutbox(outbox,messages).map(item=><article className="chat-message is-mine is-optimistic" key={item.submissionId}>
+          <div className="chat-bubble"><small role="status">{item.state==='sending'?'Sending…':'Not sent'}</small>
+            <p>{item.text}</p>{item.state==='failed'&&<button onClick={()=>void send(item)}>Retry send</button>}</div></article>)}
+        {localResult&&thread.requests.some(r=>r.id===localResult.id&&r.state==='ready')&&!messages.some(m=>m.requestId===localResult.id)&&
+          <aside className="chat-source"><strong>{demo?'Simulated response ready':'Response ready'}</strong>
+            <p>{localResult.plan?.followUp??localResult.answer?.text}</p>
+            {localResult.answer?.items.map(item=><p key={item.factId}>{item.text}</p>)}
+            {localResult.plan&&<button onClick={goPlan}>View plan</button>}</aside>}
+      </div>
+      {unread>0&&<button className="chat-new-messages" onClick={()=>{bottom.current=true;setUnread(0);if(scroll.current){scroll.current.scrollTop=scroll.current.scrollHeight;scrollTop.current=scroll.current.scrollTop;}}}>New messages ↓</button>}
+      {source&&<aside className="chat-source"><strong>{source.author} · {new Date(source.createdAt).toLocaleString()}</strong>
+        <blockquote>{source.deleted?'Source removed. Review the claim.':source.text}</blockquote><button onClick={()=>setSource(null)}>Close source</button></aside>}
+      {phase!=='idle'&&<div className={'chat-progress '+(aiBusy?'running':'settled')}>
+        <AIActivity phase={phase} run={run} label={aiBusy?(activeKind==='plan'?'Making a plan…':'Checking the shared plan…'):undefined}/>
+        {aiBusy&&<button onClick={cancel}>Cancel request</button>}
+      </div>}
+      {planCommand&&<small role="status">{disabledReason||'Sending this command requests a Gemini plan.'}</small>}
+      <form className="chat-composer" onSubmit={event=>{event.preventDefault();void send();}}>
+        <button type="button" className="quiet ask-chat" title="Ask Fuzl about recorded facts" aria-label="Ask Fuzl about recorded facts" disabled={!!draft.trim()} onClick={()=>{editVersion.current++;onDraft('@Fuzl ');composer.current?.focus();}}>@</button>
+        <label className="sr-only" htmlFor="chat-message-input">Message the group</label>
+        <textarea id="chat-message-input" ref={composer} value={draft} maxLength={1000} placeholder="Message the group…" rows={1}
+          onChange={e=>{editVersion.current++;onDraft(e.target.value);}}
+          onKeyDown={e=>{
+            if(e.key!=='Enter'||e.shiftKey||e.nativeEvent.isComposing||e.keyCode===229)return;
+            if(window.matchMedia('(pointer: coarse)').matches&&!e.metaKey&&!e.ctrlKey)return;
+            e.preventDefault();
+            if(!planCommand||(!aiBusy&&!disabledReason))void send();
+          }}/>
+        {draft.length>900&&<small>{1000-draft.length}</small>}
+        <button className="primary" aria-label="Send" disabled={!draft.trim()||draft.length>1000||(planCommand&&(aiBusy||!!disabledReason))}><span>Send</span><Icon name="arrow"/></button>
+      </form>
     </section>
-    <aside className="chat-plan-pane" hidden={tab!=='plan'&&!panel}><ChatPlanPanel thread={thread} client={client} proposal={latest} onRefresh={async()=>{await refresh();}} demo={demo}/></aside>
-    <section className="chat-people" hidden={tab!=='people'}><h2>People in this outing</h2><p>Membership is separate from an editable speaker alias, a vote, RSVP or confirmed attendance.</p>{thread.members.map(member=><article key={member.id}><span className="chat-avatar" style={{background:personAccent(member.id)}} aria-hidden="true">{member.name.slice(0,1)}</span><div><strong>{member.name}</strong><p>{member.role} · {member.identity==='guest'?'Browser credential':'Signed-in identity'} · {member.active?'Active':'Access ended'}</p>{thread.me.role==='organizer'&&member.role!=='organizer'&&member.active&&<button onClick={()=>{if(window.confirm(`Remove this conversation identity’s access? A matching name grants no permission.`))void client.call(`/threads/${id}/members/${member.id}`,'DELETE',undefined,life.current.signal).then(refresh).catch(handleError);}}>Remove participant</button>}</div></article>)}
-      {thread.me.role==='organizer'?<><details><summary>Rename this outing</summary><input aria-label="Thread title" maxLength={100} value={name} onChange={e=>setName(e.target.value)}/><button onClick={()=>void client.call(`/threads/${id}`,'PUT',{title:name,version:thread.version},life.current.signal).then(refresh).then(onRenamed).catch(handleError)}>Save thread name</button></details><ChatPeopleManagement thread={thread} client={client} demo={demo} onRefresh={async()=>{await refresh();}}/></>:<button onClick={()=>{if(window.confirm('Leave this outing conversation? This credential will no longer open its history or send messages.'))void client.call(`/threads/${id}/members/${thread.me.id}`,'DELETE',undefined,life.current.signal).then(()=>{setRevoked(true);setThread(null);setMessages([]);}).catch(handleError);}}>Leave conversation</button>}
-    </section></div>
-    {asks.length===0&&thread.sharedSummary.facts.length>0&&<p className="sr-only">You can ask Fuzl about the applied shared plan.</p>}
+    <section className="chat-plan-pane" hidden={tab!=='plan'}>
+      <ChatPlanPanel thread={thread} client={client} proposal={latest} onRefresh={async()=>{await refresh();}} demo={demo} onChat={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}/>
+    </section>
+    <section className="chat-people" hidden={tab!=='people'}>
+      <div className="chat-roster">
+        <h2>People</h2>
+        {organizer&&<ChatPeopleManagement thread={thread} invite={invite} client={client} demo={demo} onRefresh={async()=>{await refresh();}}/>}
+        <div className="chat-members">{thread.members.map(member=><article key={member.id}>
+          <Avatar name={member.name} id={member.id}/>
+          <strong>{member.name}{member.id===thread.me.id&&<small> · You</small>}</strong>
+          {member.role==='organizer'&&<span>Organizer</span>}
+          {!member.active?<small>Access ended</small>:(organizer&&member.role!=='organizer'||!organizer&&member.id===thread.me.id)&&
+            <Actions label={'Actions for '+member.name}><button onClick={()=>leave(member.id)}>{organizer?'Remove participant':'Leave conversation'}</button></Actions>}
+        </article>)}<p>Joining the chat doesn’t count as an RSVP.</p></div>
+        {organizer&&<details className="chat-rename"><summary>Rename this outing</summary>
+          <input aria-label="Thread title" maxLength={100} value={name} onChange={e=>setName(e.target.value)}/>
+          <button onClick={()=>void client.call('/threads/'+id,'PUT',{title:name,version:thread.version},life.current.signal).then(refresh).then(onRenamed).catch(handleError)}>Save thread name</button>
+        </details>}
+      </div>
+    </section>
   </div>;
 }

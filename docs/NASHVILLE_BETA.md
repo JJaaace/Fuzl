@@ -14,10 +14,10 @@ Public app: **https://fuzl-nashville.vercel.app**. Vercel Hobby serves the built
 ## Two-person check
 
 1. Sign in with Google. **Saved groups → Create group → Nashville beta check → Save group**.
-2. **Conversations → New outing thread**: select that group; use **Nashville trip**, your display name, **Nashville, TN**, **America/Chicago**. Create it.
-3. **People → Create 7-day chat invitation**. Copy privately into your existing chat. The friend opens it, signs in with Google, reviews history disclosure and explicitly joins with their account.
+2. **Conversations → New chat**: select that group; use **Nashville trip**, your display name, **Nashville, TN**, **America/Chicago**. Create it.
+3. **People → Invite people → Create 7-day chat invitation**. Copy privately into your existing chat. The friend opens it, signs in with Google, reviews history disclosure and explicitly joins with their account.
 4. Send a synthetic message each. Reload both browsers and reopen the conversation through **Conversations**. The friend's shared conversation appears there; **Saved groups** remains their own organizer-only library.
-5. The single authorized synthetic Gemini check is coordinated separately. Do not automatically repeat it. **Make a plan → Open proposed plan → Review proposed update → approve → Apply shared summary**. Applying shared facts is separate from publishing a confirmed/booked outing.
+5. The single authorized synthetic Gemini check is coordinated separately. Do not automatically repeat it. **Make a plan → View plan → Review suggestion → approve → Use this plan**. Applying shared facts is separate from publishing a confirmed/booked outing.
 6. Both reopen the same conversation and its Plan panel on phones. Choosing a final plan and making a public RSVP page still uses the existing explicit shortlist/ballot/plan publication workflow.
 
 ## Operational boundaries
@@ -27,9 +27,15 @@ Public app: **https://fuzl-nashville.vercel.app**. Vercel Hobby serves the built
 - Native messages persist. Reads/writes/polling verify current membership; retries reuse submission IDs. Hosted polling replaces a persistent stream. Public/guest pages keep existing credential scopes.
 - Hosted Gemini planning requires a verified account plus AI-enabled thread membership. Database-backed limits are **3/minute/account**, **20/24 hours/account**, **2 concurrent generations globally**, with 60-second leases. Usage survives thread deletion and expires from the ledger after 24 hours on a later request. No automatic AI retry or paid fallback. Local pasted-import AI endpoints stay restricted; the hosted composer points to Conversations.
 - The explicit approval controls now precede the long review details and receive focus when opened; the persisted shared revision is visible to both roles. A local 390px fixture check moved the approval from y≈2,981 to y≈397; this test made no provider request.
-- Eligible shared messages go to Gemini; private saved-session answers, raw imports and organizer notes do not. Unpaid Google content may be used for improvement/human review. Source checks, unreviewed labels, explicit application and stale protection remain enforced. Operational logs contain only request references and usage metrics, not messages or credentials.
+- Gemini extracts facts from eligible shared messages. An eligible idea list can trigger a second call to choose an activity by ID from public options and a time window. One planning action may consume two provider requests. Private saved-session answers, raw imports and organizer notes do not. Unpaid Google content may be used for improvement/human review. Source checks, unreviewed labels, explicit application and stale protection remain enforced. Operational logs contain only request references and usage metrics, not messages or credentials.
 - Destination and time zone are organizer-selected, never inferred from device position. Activity ideas and map **search** links are labelled as such; no venue, price, opening time, drive time or booking is invented. Venue/event search remains a separate deliberate action.
 - Runtime keys, database URL and CA contents are privately configured in Vercel. `apps/api/.env`, local certificates, `.env.local`, artifacts and generated output are excluded from deployment uploads and Git. No billing upgrade, domain purchase or automatic Git deployment was enabled.
+
+## December 14 Conversations checkpoint
+
+Separate Chat, Plan and People panes retain the draft and review state. A new suggestion needs organizer approval. Older fact-only receipts can be reviewed without pretending they selected an outing. The last applied revision stays separate from votes, published plans and RSVPs. No database migration is required.
+
+Chrome fixture checks include a long conversation, older-message position, member permissions, menu focus, failed generation, invite controls, review and explicit application. The earlier two-account test and hosted extraction predate the selector. The organizer reported both accounts could see the applied plan after reloading. A persisted applied revision was not independently confirmed.
 
 ## Still pending
 

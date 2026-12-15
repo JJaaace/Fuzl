@@ -1,3 +1,5 @@
+import PlanSoFar,{visibleChatPlan} from './PlanSoFar';
+import {useLayoutPreference} from './layout';
 import ChatTimeline from './ChatTimeline';
 import { Actions,Avatar,zoneName } from './ChatDetails';
 import Logo from '../ui/Logo';
@@ -17,9 +19,11 @@ import type { AIPhase } from '../ui/AIActivity';
 
 import ChatPlanPanel from './ChatPlanPanel';
 import ChatPeopleManagement from './ChatPeopleManagement';
-export interface RoomProps {showList:()=>void;id:string;client:ChatClient;draft:string;onDraft:(text:string)=>void;outbox:OutboxMessage[];onOutbox:(update:(old:OutboxMessage[])=>OutboxMessage[])=>void;onRenamed:()=>void;demo?:boolean}
+export interface RoomProps {reopenSidebar?:React.ReactNode;showList:()=>void;id:string;client:ChatClient;draft:string;onDraft:(text:string)=>void;outbox:OutboxMessage[];onOutbox:(update:(old:OutboxMessage[])=>OutboxMessage[])=>void;onRenamed:()=>void;demo?:boolean}
 export default function ChatRoom(props:RoomProps){return <ShortlistProvider><Room {...props}/></ShortlistProvider>;}
-function Room({showList,id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=false}:RoomProps){
+function Room({reopenSidebar,showList,id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=false}:RoomProps){
+  const [showPlanPanel,togglePlanPanel]=useLayoutPreference('plan');
+  const paneToggle=useRef<HTMLButtonElement>(null);
   const [thread,setThread]=useState<ChatThread|null>(null),[messages,setMessages]=useState<ChatMessage[]>([]),[error,setError]=useState(''),[connection,setConnection]=useState<Connection>('connecting'),[revoked,setRevoked]=useState(false),[round,setRound]=useState(0),[older,setOlder]=useState(false),[loadingOlder,setLoadingOlder]=useState(false),[unread,setUnread]=useState(0),[tab,setTab]=useState<'chat'|'plan'|'people'>('chat');
   const [activeKind,setActiveKind]=useState<'plan'|'question'>('plan'),[localResult,setLocalResult]=useState<ChatRequest|null>(null);
   const [phase,setPhase]=useState<AIPhase>('idle'),[run,setRun]=useState(0),[aiBusy,setAiBusy]=useState(false),[source,setSource]=useState<ChatMessage|null>(null),[referenceDate,setReferenceDate]=useState('');
@@ -123,7 +127,10 @@ function Room({showList,id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=f
   const goPlan=()=>{setTab('plan');requestAnimationFrame(()=>document.querySelector<HTMLElement>('.chat-plan-pane h2')?.focus());};
   const latest=thread?.requests.find(r=>r.kind==='plan'&&r.state!=='failed'&&r.state!=='cancelled')??null;
   if(!thread||revoked)return <section className="chat-access"><button className="quiet mobile-only" onClick={showList}>← Chats</button><h1>{revoked?'Conversation access ended':error?'Couldn’t open this chat':'Opening your outing…'}</h1><p role={error?'alert':'status'}>{error||(revoked?'Check the invitation with your organizer.':'Loading messages and plan…')}</p>{draft&&<label className="field">Your unsent draft<textarea value={draft} readOnly/></label>}{(revoked||error)&&<button onClick={()=>{setError('');setRevoked(false);setRound(n=>n+1);}}>Check access again</button>}</section>;
-  const organizer=thread.me.role==='organizer',count=thread.members.filter(m=>m.active).length;
+  const organizer=thread.me.role==='organizer';
+  const roster=thread.members.filter(m=>m.active);
+  const count=roster.length;
+  const visiblePlan=visibleChatPlan(thread,latest);
   const destination=thread.destination;
   const metadata=destination&&'Outing destination: '+destination.label+'. Local times for this outing use '+destination.timeZone+'. Proposed times still need confirmation.';
   const disabledReason=!thread.me.canAI?'Only people with planning access can make a plan.'
@@ -153,14 +160,18 @@ function Room({showList,id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=f
       if(organizer)await refresh();else{setRevoked(true);setThread(null);setMessages([]);onRenamed();}
     }).catch(handleError);
   }
-  return <div className={'chat-room tab-'+tab}>
+  return <div className={'chat-room tab-'+tab+(showPlanPanel?' with-plan-panel':'')}>
     <header className="chat-room-header">
       <button className="quiet mobile-only back-chats" aria-label="Conversation list" onClick={showList}>‹</button>
-      <div className="chat-title"><h1 title={thread.title}>{thread.title}</h1>
-        <p><span className={'signal '+connection} role="status" aria-label={demo?'Simulated connection':connection} title={demo?'Simulated connection':connection}/>
-          {[thread.destination?.label,zoneName(thread.destination?.timeZone),count+(count===1?' person':' people')].filter(Boolean).join(' · ')}</p>
+      {reopenSidebar}<div className="chat-title"><h1 title={thread.title}>{thread.title}</h1>
+        <div className="chat-title-meta"><div className="chat-roster-preview" aria-label="Current members">
+          {roster.slice(0,3).map(member=><Avatar key={member.id} id={member.id} name={member.name}/>)}
+          {organizer&&<button type="button" className="quiet roster-invite" aria-label="Invite people" onClick={openInvite}>+</button>}
+        </div><p><span className={'signal '+connection} role="status" aria-label={demo?'Simulated connection':connection} title={demo?'Simulated connection':connection}/>
+          {[count+(count===1?' person':' people'),thread.destination?.label,zoneName(thread.destination?.timeZone)].filter(Boolean).join(' · ')}</p></div>
       </div>
-      {tab==='chat'&&(thread.sharedVersion>0||latest?.state==='ready')&&<button className="quiet view-plan" onClick={goPlan}>View plan</button>}
+      {tab==='chat'&&!showPlanPanel&&<button type="button" ref={paneToggle} className="quiet plan-panel-toggle" aria-controls="chat-plan-so-far"
+        aria-expanded={false} onClick={()=>{togglePlanPanel();requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('#chat-plan-so-far button')?.focus());}}>Plan panel</button>}
       {organizer&&tab!=='people'&&<button className="invite-shortcut" onClick={openInvite}><Icon name="users"/>Invite</button>}
     </header>
     <div className="chat-toolbar">
@@ -194,6 +205,7 @@ function Room({showList,id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=f
           </div>
         </details>
       </div>
+      {visiblePlan&&<button className="chat-plan-pin" onClick={goPlan}><strong>{visiblePlan.applied?'Plan applied':'New suggestion'}</strong> <span>{visiblePlan.plan?.proposal?.activity??'Open Plan'} →</span></button>}
       <div className="chat-messages" ref={scroll} role="region" aria-label="Messages" tabIndex={0} onScroll={()=>{
         const box=scroll.current;
         if(!box?.clientHeight||prepending.current)return;
@@ -220,7 +232,7 @@ function Room({showList,id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=f
       {source&&<aside className="chat-source"><strong>{source.author} · {new Date(source.createdAt).toLocaleString()}</strong>
         <blockquote>{source.deleted?'Source removed. Review the claim.':source.text}</blockquote><button onClick={()=>setSource(null)}>Close source</button></aside>}
       {phase!=='idle'&&<div className={'chat-progress '+(aiBusy?'running':'settled')}>
-        <AIActivity phase={phase} run={run} label={aiBusy?(activeKind==='plan'?'Making a plan…':'Checking the shared plan…'):undefined}/>
+        <AIActivity phase={phase} run={run} label={aiBusy?(activeKind==='plan'?'Fuzl is planning…':'Checking the shared plan…'):undefined}/>
         {aiBusy&&<button onClick={cancel}>Cancel request</button>}
       </div>}
       {planCommand&&<small role="status">{disabledReason||'Sending this command requests a Gemini plan.'}</small>}
@@ -239,6 +251,9 @@ function Room({showList,id,client,draft,onDraft,outbox,onOutbox,onRenamed,demo=f
         <button className="primary" aria-label="Send" disabled={!draft.trim()||draft.length>1000||(planCommand&&(aiBusy||!!disabledReason))}><span>Send</span><Icon name="arrow"/></button>
       </form>
     </section>
+    {tab==='chat'&&showPlanPanel&&<PlanSoFar thread={thread} latest={latest} onPlan={goPlan} close={()=>{
+      togglePlanPanel();requestAnimationFrame(()=>paneToggle.current?.focus());
+    }}/>}
     <section className="chat-plan-pane" hidden={tab!=='plan'}>
       <ChatPlanPanel thread={thread} client={client} proposal={latest} onRefresh={async()=>{await refresh();}} demo={demo} onChat={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}/>
     </section>

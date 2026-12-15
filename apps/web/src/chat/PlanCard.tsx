@@ -4,14 +4,26 @@ import { useShortlist } from '../ballots/context';
 import OutingArt from '../planning/OutingArt';
 import { localClock, zoneName } from './ChatDetails';
 
-export default function PlanCard({thread,summary,plan,applied=false,children}:{
-  thread:ChatThread;summary:PlanningSummary;plan?:ChatPlan|null;applied?:boolean;children?:React.ReactNode
-}){
+export function presentChatPlan(thread:ChatThread,summary:PlanningSummary,plan?:ChatPlan|null){
   const suggestion=plan?.proposal,window=proposalWindow(summary),limit=sharedBudgetCeiling(summary);
   const activity=summary.facts.find(f=>f.kind==='activity'&&f.extraction?.scope!=='historical');
   const title=suggestion?.activity??(activity?.kind==='activity'?activity.description:null)??'Outing details';
   const {date,start,end}=window;
   const dateLabel=date?new Date(date+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}):'Date to decide';
+  const preference=summary.facts.find(f=>f.kind==='preference'&&!f.guest&&f.description&&
+    f.status!=='conflicting'&&f.extraction?.scope!=='historical');
+  return {
+    title,date,when:[dateLabel,start&&localClock(start)+(end?' – '+localClock(end):''),start&&zoneName(thread.destination?.timeZone),start&&'timing to confirm'].filter(Boolean).join(' · '),
+    where:[thread.destination?.label,'venue undecided'].filter(Boolean).join(' · '),
+    ceiling:limit.amount===null?null:moneyText(limit.amount,limit.currency,true),
+    vibe:preference?.kind==='preference'?preference.description+(preference.strength==='flexible'?' · flexible':''):null,
+  };
+}
+
+export default function PlanCard({thread,summary,plan,applied=false,children}:{
+  thread:ChatThread;summary:PlanningSummary;plan?:ChatPlan|null;applied?:boolean;children?:React.ReactNode
+}){
+  const suggestion=plan?.proposal,{title,when,where,ceiling}=presentChatPlan(thread,summary,plan);
   const issues=summary.questions.filter(q=>!q.resolution && (!q.relatedFactIds.length||q.relatedFactIds.some(id=>summary.facts.some(f=>f.id===id&&f.extraction?.scope!=='historical'))));
   const selected=plan?.suggestions.find(item=>item.candidate.name===suggestion?.activityType);
   return <article className="chat-plan-card">
@@ -23,9 +35,9 @@ export default function PlanCard({thread,summary,plan,applied=false,children}:{
       <OutingArt kind={selected?.candidate.category??'any'}/>
     </div>
     <dl>
-      <div><dt>When</dt><dd>{[dateLabel,start&&localClock(start)+(end?' – '+localClock(end):''),start&&zoneName(thread.destination?.timeZone)].filter(Boolean).join(' · ')}</dd></div>
-      <div><dt>Where</dt><dd>{thread.destination?.label??'Choose an area'} · venue undecided</dd></div>
-      <div><dt>Cost</dt><dd>Price unknown{limit.amount!==null&&' · '+moneyText(limit.amount,limit.currency,true)+' cap'}</dd></div>
+      <div><dt>When</dt><dd>{when}</dd></div>
+      <div><dt>Where</dt><dd>{where}</dd></div>
+      <div><dt>Cost</dt><dd>Price unknown{ceiling&&' · '+ceiling+' cap'}</dd></div>
     </dl>
     {suggestion?.fit==='does-not-fit'&&<p role="alert">This suggestion conflicts with current requirements. Review them before choosing another idea.</p>}
     {issues.length>0&&<div className="chat-questions"><strong>Still open</strong><p>{issues[0].text}</p>

@@ -1,3 +1,4 @@
+import {useLayoutPreference} from './layout';
 import {PrimaryNavigation} from '../ui/SiteNavigation';
 import { newRecordId } from '@fuzl/planning';
 import { useCallback,useEffect,useRef,useState } from 'react';
@@ -11,6 +12,8 @@ import Logo from '../ui/Logo';
 import DotField from '../ui/DotField';
 export default function ChatApp({client,initialId='',initialGroup='',initialSession='',demo=false,signOut}:{signOut?:()=>void;client:ChatClient;initialId?:string;initialGroup?:string;initialSession?:string;demo?:boolean}){
   const [listOpen,setListOpen]=useState(!initialId);
+  const [sidebarOpen,toggleSidebar]=useLayoutPreference('conversations');
+  const sidebarToggle=useRef<HTMLButtonElement>(null);
   const shell=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     const viewport=window.visualViewport;
@@ -33,7 +36,7 @@ export default function ChatApp({client,initialId='',initialGroup='',initialSess
   function canLeave(){return !document.querySelector('.chat-approval,.chat-plan-editor .fact-form')||window.confirm('Leave the unapplied Plan edits? Your saved thread and messages will stay.');}
   function open(id:string){if(id!==selected&&!canLeave())return;setSelected(id);setListOpen(false);setCreating(false);if(!demo)window.history.replaceState(null,'',`/chat?thread=${id}`);}
   function create(){if(canLeave()){setCreating(true);setListOpen(false);}}
-  return <div ref={shell} className={'chat-shell'+(listOpen?' show-list':'')+(demo?' demo-shell':'')} onClickCapture={event=>{
+  return <div ref={shell} className={'chat-shell'+(listOpen?' show-list':'')+(demo?' demo-shell':'')+(!sidebarOpen&&selected&&!creating?' sidebar-collapsed':'')} onClickCapture={event=>{
     const anchor=(event.target as Element).closest('a');
     if(anchor&&anchor.getAttribute('href')?.startsWith('/')&&!canLeave())event.preventDefault();
   }}>
@@ -44,8 +47,10 @@ export default function ChatApp({client,initialId='',initialGroup='',initialSess
       {signOut&&<button className="quiet chat-logout" onClick={signOut}>Sign out</button>}
     </header>
     <div className="chat-layout">
-      <aside className="chat-sidebar">
-        <h2>Conversations</h2>
+      <aside id="chat-sidebar" className="chat-sidebar">
+        <div className="chat-list-heading"><h2>Conversations</h2>
+          <button type="button" aria-label="Collapse conversation list" aria-expanded={sidebarOpen} aria-controls="chat-sidebar" className="quiet desktop-only" onClick={()=>{toggleSidebar();requestAnimationFrame(()=>sidebarToggle.current?.focus());}}>‹</button>
+        </div>
         {groups.length>0&&<button className="new-chat" onClick={create}><Icon name="plus"/>New chat</button>}
         {threads.map(t=><button key={t.id} aria-pressed={selected===t.id&&!creating} className="chat-choice" onClick={()=>open(t.id)}>
           <Icon name="chat"/><span>{t.title}<small>{t.groupName}</small></span>
@@ -53,13 +58,13 @@ export default function ChatApp({client,initialId='',initialGroup='',initialSess
         {!listReady&&!error&&<p role="status">Loading chats…</p>}
         {listReady&&!threads.length&&<p>Start a chat in your group or open an invitation.</p>}
         <div className="chat-links">
-          <button className="quiet" onClick={()=>setReload(n=>n+1)}>Refresh conversations</button>
+          <details><summary>Troubleshooting</summary><button className="quiet" onClick={()=>setReload(n=>n+1)}>Refresh conversations</button></details>
           <a href="/?view=groups">Manage groups</a>
           {signOut&&<button className="quiet mobile-only" onClick={signOut}>Sign out</button>}
         </div>
         {error&&listOpen&&<p role="alert">{error}</p>}
       </aside>
     <main className="chat-main">{creating?<section className="chat-create"><h1>New chat</h1><p>Messages are saved. The chat starts with a blank plan. Private session details stay private.</p><form onSubmit={event=>{event.preventDefault();if(lock.current||!title.trim()||!displayName.trim()||!groupId)return;lock.current=true;setBusy(true);setError('');const key=JSON.stringify([groupId,sessionId,title,displayName,destination,timeZone]);if(creation.current?.key!==key)creation.current={key,id:newRecordId()};void client.call<ChatThread>('/threads','POST',{creationId:creation.current.id,groupId,title:title.trim(),displayName:displayName.trim(),...(destination.trim()?{destination:{label:destination.trim(),timeZone}}:{}),...(sessionId?{sessionId}:{})},life.current?.signal).then(value=>{const thread=chatThreadSchema.parse(value);open(thread.id);setThreads(old=>[{id:thread.id,title:thread.title,groupId:thread.groupId,groupName:thread.groupName,sessionId:thread.sessionId},...old.filter(t=>t.id!==thread.id)]);setTitle('');creation.current=null;}).catch(e=>setError(e instanceof Error?e.message:'Thread creation failed. Retry with the same fields.')).finally(()=>{lock.current=false;setBusy(false);});}}>
-      <label className="field">Owned group<select value={groupId} onChange={e=>{setGroupId(e.target.value);setSessionId('');}} required>{groups.map(group=><option key={group.id} value={group.id}>{group.name}</option>)}</select></label><label className="field">Outing name<input required maxLength={100} value={title} placeholder="Friday night" onChange={e=>setTitle(e.target.value)}/></label><label className="field">Outing destination<input maxLength={100} value={destination} onChange={e=>setDestination(e.target.value)} placeholder="Nashville, TN"/></label><label className="field">Outing time zone<select value={timeZone} onChange={e=>setTimeZone(e.target.value)}><option>America/Chicago</option><option>America/New_York</option><option>America/Denver</option><option>America/Los_Angeles</option></select></label><label className="field">Your conversation name<input required maxLength={60} value={displayName} placeholder="Alex" onChange={e=>setDisplayName(e.target.value)}/></label>{sessionId&&<p className="note">Connected to the selected saved session. Its private facts and sources will not be copied into chat.</p>}<button className="primary" disabled={busy||!title.trim()||!displayName.trim()||!groupId}>{busy?'Creating…':'Create chat'}</button><button type="button" className="quiet" onClick={()=>{setCreating(false);setListOpen(!selected);}}>Cancel</button></form></section>:selected?<ChatRoom showList={()=>setListOpen(true)} key={selected} id={selected} client={client} demo={demo} draft={drafts[selected]??''} onDraft={text=>setDrafts(old=>({...old,[selected]:text}))} outbox={outboxes[selected]??[]} onOutbox={updateOutbox} onRenamed={()=>setReload(n=>n+1)}/>:<section className="chat-welcome"><h1>A place to figure it out.</h1><p>Choose an outing conversation. Plans, votes and RSVPs stay connected to its saved session.</p>{groups.length>0?<button className="primary" onClick={create}>New chat</button>:<a href="/?view=groups">Sign in or create an owned group →</a>}</section>}{error&&!listOpen&&<p role="alert" className="validation-error">{error}</p>}</main></div>
+      <label className="field">Owned group<select value={groupId} onChange={e=>{setGroupId(e.target.value);setSessionId('');}} required>{groups.map(group=><option key={group.id} value={group.id}>{group.name}</option>)}</select></label><label className="field">Outing name<input required maxLength={100} value={title} placeholder="Friday night" onChange={e=>setTitle(e.target.value)}/></label><label className="field">Outing destination<input maxLength={100} value={destination} onChange={e=>setDestination(e.target.value)} placeholder="Nashville, TN"/></label><label className="field">Outing time zone<select value={timeZone} onChange={e=>setTimeZone(e.target.value)}><option>America/Chicago</option><option>America/New_York</option><option>America/Denver</option><option>America/Los_Angeles</option></select></label><label className="field">Your conversation name<input required maxLength={60} value={displayName} placeholder="Alex" onChange={e=>setDisplayName(e.target.value)}/></label>{sessionId&&<p className="note">Connected to the selected saved session. Its private facts and sources will not be copied into chat.</p>}<button className="primary" disabled={busy||!title.trim()||!displayName.trim()||!groupId}>{busy?'Creating…':'Create chat'}</button><button type="button" className="quiet" onClick={()=>{setCreating(false);setListOpen(!selected);}}>Cancel</button></form></section>:selected?<ChatRoom reopenSidebar={!sidebarOpen?<button ref={sidebarToggle} type="button" className="quiet desktop-only" aria-expanded={sidebarOpen} aria-controls="chat-sidebar" aria-label="Open conversation list" onClick={()=>{toggleSidebar();requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>(".chat-list-heading button")?.focus());}}>›</button>:null} showList={()=>setListOpen(true)} key={selected} id={selected} client={client} demo={demo} draft={drafts[selected]??''} onDraft={text=>setDrafts(old=>({...old,[selected]:text}))} outbox={outboxes[selected]??[]} onOutbox={updateOutbox} onRenamed={()=>setReload(n=>n+1)}/>:<section className="chat-welcome"><h1>A place to figure it out.</h1><p>Choose an outing conversation. Plans, votes and RSVPs stay connected to its saved session.</p>{groups.length>0?<button className="primary" onClick={create}>New chat</button>:<a href="/?view=groups">Sign in or create an owned group →</a>}</section>}{error&&!listOpen&&<p role="alert" className="validation-error">{error}</p>}</main></div>
   </div>;
 }

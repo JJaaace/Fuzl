@@ -140,3 +140,25 @@ test('shared Geoapify resolver strips clarification ID from resolved area for st
   assert.ok(eventResultsSchema.safeParse({ mode: 'live', retrievedAt: stamp, area: resolved.area, query, ...evaluateEvents(fixture().events, resolved.area, query, demoPlaceSummary()) }).success);
   assert.equal(calls, 3, 'event resolution does not request places');
 });
+
+test('uses only a matching, non-fallback Ticketmaster image from the public CDN', async () => {
+  const base=upstreamEvent();
+  const eventImage={url:'https://s1.ticketm.net/dam/event/fixture.jpg',fallback:false,attribution:'Fixture photographer'};
+  const venueImage={url:'https://s1.ticketm.net/dam/venue/fixture.jpg',fallback:false,ratio:'16_9'};
+  const venue={...base._embedded.venues[0],id:'synthetic-venue',images:[venueImage]};
+  const payload=envelope([
+    {...base,images:[eventImage],_embedded:{venues:[venue]}},
+    {...base,images:[eventImage],_embedded:{venues:[venue,{...venue,id:'other-venue'}]}},
+    {...base,images:[{...eventImage,url:eventImage.url+'?apikey=synthetic-secret'}, {...eventImage,fallback:true},
+      {...eventImage,url:'https://s1.ticketm.net.evil.example/dam/fixture.jpg'}]},
+  ]);
+  const provider=new TicketmasterProvider('unused',async()=>Response.json(payload),()=>Date.parse(stamp));
+  const results=await provider.search(providerQuery,new AbortController().signal);
+  assert.equal(results[0].photo?.kind,'venue');
+  assert.equal(results[0].photo?.entityId,'synthetic-venue');
+  assert.equal(results[1].photo?.kind,'event');
+  assert.equal(results[1].photo?.entityId,base.id);
+  assert.equal(results[1].photo?.attribution,'Fixture photographer');
+  assert.equal(results[1].photo?.expiresAt,'2026-11-08T12:00:00.000Z');
+  assert.equal(results[2].photo,undefined);
+});

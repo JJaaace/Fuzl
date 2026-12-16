@@ -17,14 +17,14 @@ import PlaceCard from './PlaceCard';
 import ManualPlace from './ManualPlace';
 export interface FinderProps { demoTravel?: import('@fuzl/planning').TravelContext; demoScope?: import('@fuzl/planning').ParticipationScope; participationVersion?: number; participationBlocked?: boolean; demoRanking?: Pick<ReturnType<typeof import('@fuzl/planning').discoveryFixture>, 'found' | 'history' | 'memories'>; token?: string; loaded?: SavedSession; summary: PlanningSummary; getEditRevision: () => number; initialQuery?: PlaceQuery; previewOnly?: boolean; onApplyAdjustment?: ApplyAdjustment; ideasVersion?: number; onSaveIdea?: (v: CardIdeaSelection) => void }
 const initial: PlaceQuery = { area: '', radiusKm: 5, category: 'any', date: null, start: null, end: null, timeZone: null };
-export default function PlaceFinder({ token, loaded, summary, getEditRevision, initialQuery = initial, previewOnly = false, onApplyAdjustment, ideasVersion, onSaveIdea, demoRanking, participationVersion, participationBlocked = false, demoScope, demoTravel }: FinderProps) {
+export default function PlaceFinder({ token, loaded, summary, getEditRevision, initialQuery, previewOnly = false, onApplyAdjustment, ideasVersion, onSaveIdea, demoRanking, participationVersion, participationBlocked = false, demoScope, demoTravel }: FinderProps) {
   const discovered=useDiscovered();
   const [balance, setBalance] = useState(false), [travelVersion, setTravelVersion] = useState(0);
   useEffect(() => { const invalidate = () => setTravelVersion(v => v + 1); window.addEventListener('fuzl-travel-history-change', invalidate); return () => window.removeEventListener('fuzl-travel-history-change', invalidate); }, []);
   const [preference, setPreference] = useState<DiscoveryPreference>('balanced');
   const [open, setOpen] = useState(previewOnly);
   const [discovery, setDiscovery] = useState<'places' | 'events'>('places');
-  const [query, setQuery] = useState<PlaceQuery>(initialQuery);
+  const [query, setQuery] = useState<PlaceQuery>(()=>initialQuery??{...initial,area:discovered.initialArea??''});
   const [savedIdeas, setSavedIdeas] = useState<IdeaReference[]>([]);
   const [manual, setManual] = useState<PlaceSearch['manual']>([]);
   const [corrections, setCorrections] = useState<PlaceCorrection[]>([]);

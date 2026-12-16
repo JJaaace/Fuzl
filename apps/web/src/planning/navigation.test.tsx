@@ -403,9 +403,9 @@ for (const reduced of [false, true]) for (const [index, example] of examples.ent
 test('returning to the gallery and declining another card preserves an unapplied summary editor',async t=>{
   await mount(t);await click(document.querySelector('.sample-card'));await reviewFacts();await click(button('Edit fact'));
   const form=document.querySelector('.summary-panel .fact-form')!,field=form.querySelector<HTMLInputElement>('input')!;await enter(field,'Unapplied synthetic correction');
-  await stage('Conversation');t.mock.method(window,'confirm',()=>false);await click(document.querySelectorAll('.sample-card')[2]);
+  await click(document.querySelector('.back-home'));t.mock.method(window,'confirm',()=>false);await click(document.querySelectorAll('.sample-card')[2]);
   assert.equal(document.querySelector('.summary-panel .fact-form'),form);assert.equal(field.value,'Unapplied synthetic correction');
-  assert.equal(document.querySelector<HTMLTextAreaElement>('#draft')!.value,examples[0].conversation);await stage('Plan');assert.ok(visible(form));
+  assert.equal(document.querySelector<HTMLTextAreaElement>('#draft')!.value,examples[0].conversation);await click(button('Resume plan'));assert.ok(visible(form));
 });
 
 test('scenery pause keeps the mounted artwork, draft, focus and sample cards intact', async t => {
@@ -467,15 +467,18 @@ test('conflict shortcut opens its existing question and never resolves requireme
   assert.equal(document.querySelectorAll('.fact-status.status-conflicting').length, 2);
 });
 
-test('blank summary has an immediate manual-entry action and keeps its unapplied fields on repeated navigation', async t => {
+test('scratch intake opens the manual editor and keeps its unapplied fields on repeated navigation', async t => {
   const { calls } = await mount(t); await click(button('Start a plan from scratch'));
+  assert.ok(visible(document.querySelector('.scratch-intake')!));
+  await enter(input('Outing idea'),'Night market');await enter(input('Location'),'Nashville, TN');
+  await click(button('Continue to plan'));
   assert.ok(document.querySelector('.plan-outings')?.textContent?.includes('Outings to consider'));
-  await click(button('Add planning details'));
+  await click(button('Add availability'));
   await act(async () => { await new Promise(r => setTimeout(r, 25)); });
   const form = document.querySelector('.new-fact .fact-form')!;
   assert.equal(form.querySelector<HTMLInputElement>('input[type=date]')?.value, '');
   const description = form.querySelector<HTMLInputElement>('input')!;
-  await enter(description, 'Unapplied availability'); await click(button('Add planning details'));
+  await enter(description, 'Unapplied availability'); await click(button('Add availability'));
   assert.equal(document.querySelector('.new-fact .fact-form'), form); assert.equal(description.value, 'Unapplied availability');
   assert.equal(calls.filter(url => url !== '/api/ai-config').length, 0);
 });
@@ -560,7 +563,10 @@ test('open-question overview leads with the specific Friday issue and manual tit
   await mount(t); await sample();
   assert.ok(document.querySelector('.outing-clarification p')?.textContent?.startsWith('Which Friday works for everyone?')); assert.equal(document.querySelector<HTMLDetailsElement>('.open-questions')?.open,false); assert.equal(document.querySelector('.open-questions > summary')?.textContent,'Open questions (3)');
   await stage('Conversation'); await click(button('Start a plan from scratch'));
-  assert.equal(document.querySelector('#summary-title')?.textContent,'Manual summary');
+  assert.ok(visible(document.querySelector('.scratch-intake')!));
+  await enter(input('Outing idea'),'Night market');await enter(input('Location'),'Nashville, TN');
+  await click(button('Continue to plan'));
+  assert.equal(document.querySelector('#summary-title')?.textContent,'Night market');
   assert.ok(!document.querySelector('.summary-panel > .draft-heading')?.textContent?.includes('Sample plan'));
 });
 

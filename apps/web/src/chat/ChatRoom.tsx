@@ -48,7 +48,8 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
   const invite=useRef<HTMLDetailsElement>(null);
   const ready=!!thread&&!revoked;
   const [privateSession,setPrivateSession]=useState<{key:string;data:SavedSession|null;error:string}|null>(null);
-  const active=useSiteNavigation()?.destination!=='workspace';
+  const screen=useSiteNavigation()?.destination;
+  const active=!screen||screen==='conversations';
   const ownedId=thread?.me.role==='organizer'&&!revoked?thread.sessionId:null;
   const ownedKey=ownedId?ownedId+':'+thread?.sharedVersion:null;
   useEffect(()=>{

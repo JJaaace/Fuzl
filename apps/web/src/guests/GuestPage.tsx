@@ -108,7 +108,7 @@ export default function GuestPage({ inviteToken }: {
                 setBusy(false);
         }
     }
-    return <div className="page guest-page"><DotField active dimmed /><header className="app-header"><div className="brand"><Logo /><span>Fuzl</span></div><span className="badge">Guest response · no account</span></header><main>
+    return <div className="page guest-page"><DotField active dimmed /><header className="app-header"><a className="brand" href="/" aria-label="Fuzl Home"><Logo /><span>Fuzl</span></a><span className="badge">Guest response · no account</span></header><main>
     {loading && <p role="status">Opening your form…</p>}
     {error && <div ref={errorNotice} tabIndex={-1} role="alert" className="validation-error">{error}</div>}
     {!loading && !form && <button onClick={() => (setLoading(true), setError(''), setLoadVersion(v => v + 1))}>Retry opening form</button>}

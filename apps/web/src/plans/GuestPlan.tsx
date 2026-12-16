@@ -38,7 +38,7 @@ export default function GuestPlan({ inviteToken, request = planRequest, embedded
     finally { sending.current = false; if (!c.signal.aborted) setBusy(false); }
   }
   const Content = embedded ? 'section' : 'main';
-  return <div className="page guest-page plan-guest"><header className="app-header"><div className="brand"><Logo/><span>Fuzl</span></div><span className="badge">Shared plan · no account</span></header><Content>
+  return <div className="page guest-page plan-guest"><header className="app-header"><a className="brand" href="/" aria-label="Fuzl Home"><Logo/><span>Fuzl</span></a><span className="badge">Shared plan · no account</span></header><Content>
     {loading && <p role="status">Opening shared plan…</p>}{error && <p role="alert" className="validation-error">{error}</p>}
     {page && <><h1>{page.details.activity}</h1><p className="eyebrow">{page.status === 'cancelled' ? 'Plan cancelled' : page.status === 'completed' ? 'Plan completed' : page.status} · Plan version {page.version}</p><p className="notice" role="status"><strong>{page.version > 1 ? 'Plan update: ' : ''}{page.changeNotice}</strong></p><PlanEssentials details={page.details} sample={page.sample}/>
       {own?.needsReconfirmation && <p className="notice" role="status">Your previous {own.choice === 'cant' ? 'Can’t make it' : own.choice} response was for earlier plan details. {page.rsvpOpen ? 'It needs reconfirmation and is not counted as current until you review and submit again.' : 'Responses are closed; it remains a historical response.'}</p>}

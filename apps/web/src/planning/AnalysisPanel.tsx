@@ -11,9 +11,10 @@ import Icon from '../ui/Icon';
 import SummaryOverview from './SummaryOverview';
 import { factValue, kindLabels, subjectLabel } from './model';
 
-export default function AnalysisPanel({ makePlan = false, draft, sourceVersion = 0, draftIssue, onAccept, controlsVisible = true, previewVisible = true, onPreview, onPreviewCleared, onDismiss, showCharacterCount = true, onReviewSummary }: {
+export default function AnalysisPanel({ makePlan = false, draft, sourceVersion = 0, draftIssue, onAccept, controlsVisible = true, previewVisible = true, onPreview, onPreviewCleared, onDismiss, showCharacterCount = true, onReviewSummary, viewKey }: {
   makePlan?: boolean; draft: string; sourceVersion?: number; draftIssue?: string | null; onAccept: (result: AnalysisResponse, request: AnalysisRequest) => boolean | void;
-  onReviewSummary?: () => void; showCharacterCount?: boolean; controlsVisible?: boolean; previewVisible?: boolean; onPreview?: (activation: 'auto' | 'open' | 'stale') => void; onPreviewCleared?: () => void; onDismiss?: () => void;
+  viewKey?: string;
+  onReviewSummary?: () => void; showCharacterCount?: boolean; controlsVisible?: boolean; previewVisible?: boolean; onPreview?: (activation: 'auto' | 'open' | 'stale' | 'ready') => void; onPreviewCleared?: () => void; onDismiss?: () => void;
 }) {
   const hosted = typeof window !== 'undefined' && window.location.protocol === 'https:';
   const [loadingLine, setLoadingLine] = useState(0);
@@ -34,6 +35,8 @@ export default function AnalysisPanel({ makePlan = false, draft, sourceVersion =
   const focusNewPreview = useRef(false);
   const latestPreviewCallback = useRef(onPreview);
   useEffect(() => { latestPreviewCallback.current = onPreview; }, [onPreview]);
+  const latestView = useRef(viewKey);
+  useEffect(()=>{latestView.current=viewKey;},[viewKey]);
   const latestSource = useRef({ draft, sourceVersion, referenceDate, provider: configuration?.provider });
   useEffect(() => { latestSource.current = { draft, sourceVersion, referenceDate, provider: configuration?.provider }; }, [draft, sourceVersion, referenceDate, configuration?.provider]);
   useEffect(() => () => pending.current?.abort(), []);
@@ -71,8 +74,9 @@ export default function AnalysisPanel({ makePlan = false, draft, sourceVersion =
       if (pending.current !== controller || controller.signal.aborted) return;
       const latest = latestSource.current;
       const stillCurrent = latest.sourceVersion === sourceVersion && sameAnalysisSource(request, latest.draft, latest.referenceDate || null, latest.provider);
-      focusNewPreview.current = stillCurrent;
-      setResult(response); setStatus('done'); latestPreviewCallback.current?.(stillCurrent ? 'auto' : 'stale');
+      const sameView = latestView.current === viewKey;
+      focusNewPreview.current = stillCurrent && sameView;
+      setResult(response); setStatus('done'); latestPreviewCallback.current?.(stillCurrent ? (sameView ? 'auto' : 'ready') : 'stale');
     } catch (failure) {
       if (pending.current !== controller || controller.signal.aborted) return;
       setStatus('error');

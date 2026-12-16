@@ -83,7 +83,7 @@ test('fixture UI resolves leading-zero second-metro/suburb inputs and sparse/amb
   await mount(t, <PlaceFinder previewOnly summary={summary} initialQuery={{ ...demoPlaceQuery, area: '02108' }} getEditRevision={() => 0} />);
   assert.equal(control('Search area').value, '02108');
   await click(button('Show demo results')); assert.ok(document.body.textContent?.includes('Resolved area: Demo Boston'));
-  assert.ok(document.body.textContent?.includes('Venue location: Cambridge, MA'));
+  assert.ok(document.body.textContent?.includes('Cambridge, MA'));
   await enter(control('Search area'), '02445'); await click(button('Show demo results')); assert.ok(document.body.textContent?.includes('Resolved area: Demo Brookline'));
   await enter(control('Search area'), '79843'); await click(button('Show demo results')); assert.ok(document.body.textContent?.includes('Sparse coverage'));
   await click(button('Increase radius by 5 km (search when ready)')); assert.equal(control('Search radius').value, '10');

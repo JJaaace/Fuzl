@@ -1,4 +1,4 @@
-export type WorkspaceStage = 'conversation' | 'transcript' | 'understanding';
+export type WorkspaceStage = 'conversation' | 'transcript' | 'understanding' | 'scratch';
 export type InputMode = 'paste' | 'screenshots';
 export interface WorkspaceNavigation { stage: WorkspaceStage; mode: InputMode; transcriptReady: boolean; previewReady: boolean }
 export const initialNavigation: WorkspaceNavigation = { stage: 'conversation', mode: 'paste', transcriptReady: false, previewReady: false };

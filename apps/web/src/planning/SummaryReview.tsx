@@ -114,7 +114,7 @@ export default function SummaryReview({ planned, proposalStale = false, summary,
       const card=[...(root.current?.querySelectorAll<HTMLElement>('.fact-card')??[])].find(card=>card.dataset.factId===id);
       const text=card?.querySelector<HTMLDetailsElement>('.supporting-text');if(text)text.open=true;focusAndReveal(text?.querySelector('summary')??card??null);
     }}/>
-    <details className="group-details compact-disclosure" ref={group}><summary>Group details · {summary.participants.length} people</summary>
+    <details className="group-details compact-disclosure" ref={group}><summary>Group details{summary.participants.length>0&&' · '+summary.participants.length+' people'}</summary>
     <PeopleCards summary={summary} sourceKind={sourceKind} transcript={transcript} provenance={provenance} availableScreenshots={availableScreenshots} changed={changed}
       onEditFact={(id,personId) => takeNextStep({kind:'fact',id,label:'Edit fact',hint:''}, personId)}
       onEditName={id => { if (root.current?.querySelector('.fact-form')) {setShortcutNotice('Apply or cancel the open edit first. Your fields were kept.');return;} revealDetails(people.current); focusAndReveal(people.current?.querySelectorAll<HTMLInputElement>('.participant-fields input')[summary.participants.findIndex(p=>p.id===id)] ?? null); }}/>

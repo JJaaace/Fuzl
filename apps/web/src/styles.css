@@ -1029,3 +1029,18 @@ button.sample-card:focus-visible { outline: 3px solid #6f472a; outline-offset: 3
   .composer-topbar .input-modes {flex-basis:100%;width:100%;min-width:0;}
   .composer-topbar .input-modes button {flex:1;min-width:0;white-space:normal;}
 }
+
+.back-home {display:inline-flex;align-items:center;min-height:44px;color:var(--muted);font-size:.9rem}
+.scratch-intake {width:min(100%,540px);margin:18px auto 40px;padding:clamp(18px,4vw,32px)}
+.scratch-intake h1 {font-size:clamp(1.6rem,5vw,2.3rem);margin:0 0 16px}
+.scratch-intake form {display:grid;gap:16px}
+.scratch-intake .primary {justify-self:start}
+.recommendation-media {margin:0}
+.recommendation-image {position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:12px 12px 0 0;background:var(--surface)}
+.recommendation-image svg,.recommendation-image img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.recommendation-image img {opacity:0}
+.recommendation-image img[data-loaded="true"] {opacity:1}
+.recommendation-media figcaption {padding:5px 10px;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
+.place-card>.recommendation-media {margin-bottom:14px}
+.chat-idea>.outing-art {display:block;width:100%;height:auto;max-height:100px;border-radius:7px;margin-bottom:6px}
+.chat-ideas-note {grid-column:1/-1}

@@ -111,3 +111,7 @@ If needed, run `npm run dev` from the root, then open <http://127.0.0.1:5173>. T
 8. Repeat steps 1–5 at **360×800** and **320px wide**. Capture empty, active and sample-summary states. Check page-level horizontal scrolling, long participant names, expanded fields/sources, touch targets, account controls, and that warnings stay readable. Real viewport/layout screenshots and Safari motion remain pending until these steps are observed. Safari is installed locally but no controllable browser is connected; no recording or rendered app inspection was possible.
 
 Real waiting/error/cancel/stale and screenshot-review paths were exercised with mocked synthetic responses in `npm test`. This milestone did not call a provider to demonstrate motion. Real hosted callback/identity, original-tab preservation, save/reload/reopen, edit/delete, expiry/sign-out, two-account isolation and stale-save conflict checks remain pending in [ACCOUNTS](ACCOUNTS.md); do not infer they passed from the redesigned UI or DOM tests.
+
+## Home and the standalone planner
+
+Home is `/`, the chat-import planner is `/planner`, and scratch intake is `/planner?stage=scratch`. Sample links use `/planner?stage=plan&sample=tentative` (or `straightforward` / `conflicts`). The logo and **Back to home** return to the hero and gallery. Home, the planner and Conversations share mounted owners so drafts survive in-app navigation. A sample can reopen after reload, while private unsaved work stays in memory. Scratch intake asks for an idea and search area before opening the existing manual editor.

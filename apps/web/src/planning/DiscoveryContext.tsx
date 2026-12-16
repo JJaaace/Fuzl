@@ -12,6 +12,7 @@ export interface DiscoveredEvent {
     mode: 'demo' | 'live';
 }
 interface Discovery {
+    initialArea?: string;
     items: (DiscoveredOption | DiscoveredEvent)[];
     stale: boolean;
     hasResults?: boolean;
@@ -30,9 +31,10 @@ interface Discovery {
 }
 const Context = createContext<Discovery>({ items: [], stale: false, revision: 0, blocked: false });
 export const useDiscovered = () => useContext(Context);
-export function DiscoveryProvider({ summary, sessionId, children }: {
+export function DiscoveryProvider({ summary, sessionId, initialArea, children }: {
     summary: PlanningSummary;
     sessionId?: string;
+    initialArea?: string;
     children: ReactNode;
 }) {
     const key = JSON.stringify([summary, sessionId]);
@@ -48,5 +50,5 @@ export function DiscoveryProvider({ summary, sessionId, children }: {
     const invalidate = useCallback(() => setResult(value => value ? { ...value, key: 'stale' } : null), []);
     const onPlaces = useCallback((data: PlaceResults) => setResult({ key, kind: 'place', scope: { label: data.participation?.mode === 'available' ? 'Reviewed opted-in attendees' : 'Everyone together', count: data.participation ? data.participation.attendeeCount : summary.participants.length }, items: [...data.verified, ...data.promising, ...data.excluded].map(value => ({ kind: 'place', value, mode: data.mode })) }), [key, summary.participants.length]);
     const onEvents = useCallback((data: EventResults) => setResult({ key, kind: 'event', scope: { label: data.participation?.mode === 'available' ? 'Reviewed opted-in attendees' : 'Everyone together', count: data.participation ? data.participation.attendeeCount : summary.participants.length }, items: [...data.verified, ...data.promising, ...data.excluded].map(value => ({ kind: 'event', value, mode: data.mode })) }), [key, summary.participants.length]);
-    return <Context value={{ hasResults: result?.key === key, kind: result?.kind, revision, blocked, onScopeChange, scope: result?.key === key ? result.scope : undefined, items: result?.key === key ? result.items : [], stale: !!result && result.key !== key, onPlaces, onEvents, clear, invalidate }}>{children}</Context>;
+    return <Context value={{ initialArea, hasResults: result?.key === key, kind: result?.kind, revision, blocked, onScopeChange, scope: result?.key === key ? result.scope : undefined, items: result?.key === key ? result.items : [], stale: !!result && result.key !== key, onPlaces, onEvents, clear, invalidate }}>{children}</Context>;
 }

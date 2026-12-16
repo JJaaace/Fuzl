@@ -1,3 +1,4 @@
+import { listingPhotoSchema } from './listing-photo.js';
 import { scopeResultSchema } from './participation-contract.js';
 import { discoveryEvidenceSchema } from './discovery.js';
 import { ideaReferencesSchema, savedIdeaLabelSchema } from './idea-reference.js';
@@ -18,10 +19,12 @@ export const scheduledEventSchema = z.strictObject({
   id: z.string().min(1).max(300), title: z.string().min(1).max(300),
   source: z.enum(['ticketmaster', 'demo', 'organizer']), sourceUrl: sourceLinkSchema.nullable(), savedIdea: savedIdeaLabelSchema.optional(), retrievedAt: z.string().datetime(),
   visit: visitEvidenceSchema.optional(), providerStatus: z.string().min(1).max(100).nullable(),
-  venue: z.strictObject({ name: z.string().max(160).nullable(), address: z.string().max(300).nullable(), city: z.string().max(100).nullable(), state: z.string().max(100).nullable(), lat: z.number().min(-90).max(90).nullable(), lon: z.number().min(-180).max(180).nullable() }),
+  photo: listingPhotoSchema.optional(),
+  venue: z.strictObject({ id: z.string().min(1).max(300).optional(), name: z.string().max(160).nullable(), address: z.string().max(300).nullable(), city: z.string().max(100).nullable(), state: z.string().max(100).nullable(), lat: z.number().min(-90).max(90).nullable(), lon: z.number().min(-180).max(180).nullable() }),
   schedule: z.strictObject({ date: localDateSchema.nullable(), time: clockSchema.nullable(), endDate: localDateSchema.nullable(), endTime: clockSchema.nullable(), timeZone: zoneSchema.nullable(), utcStart: z.string().datetime().nullable(), dateUncertain: z.boolean(), timeUncertain: z.boolean(), zoneConflict: z.boolean() }),
   price: z.strictObject({ amount: z.number().finite().min(0).max(1000000).nullable(), currency: z.string().regex(/^[A-Z]{3}$/).nullable(), kind: z.enum(['starting', 'total', 'unknown']), basis: z.enum(['per-person', 'unknown']), fees: z.enum(['included', 'unknown']) }),
-});
+}).refine(event => !event.photo || event.source === 'ticketmaster' && event.photo.entityId ===
+  (event.photo.kind === 'event' ? event.id : event.venue.id));
 export type ScheduledEvent = z.infer<typeof scheduledEventSchema>;
 // A source's onsale/offsale status never establishes remaining ticket inventory.
 export const eventCheckSchema = z.strictObject({ kind: z.enum(['budget', 'private-budget', 'timing', 'travel', 'constraint', 'address', 'radius', 'booking', 'event-status']), status: z.enum(['fits', 'needs-checking', 'does-not-fit']), detail: z.string().max(700), blocking: z.boolean().optional() });

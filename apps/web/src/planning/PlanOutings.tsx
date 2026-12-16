@@ -11,7 +11,8 @@ import { ideaChoices } from './ideaCatalog';
 import type { ProposalContext } from './PlanSuggestions';
 import { localActionsAvailable, localWorkspaceUrl } from './localActions';
 import { focusAndReveal } from '../ui/presentation';
-import OutingArt from './OutingArt';
+import RecommendationMedia from './RecommendationMedia';
+import type { ListingPhoto } from '@fuzl/planning';
 import { availabilityHeading, overviewQuestion } from './planPresentation';
 interface View {
     key: string;
@@ -24,6 +25,8 @@ interface View {
     option: () => BallotOption;
     checks: string[];
     art: string;
+    photo?: ListingPhoto;
+    photoName?: string;
     cost: BallotOption['cost'];
     time: string | null;
     location: string | null;
@@ -129,9 +132,9 @@ export default function PlanOutings({ summary, sampleId, sample, context, saveAc
     function ideaView(item: AssessedPlace): View {
         const index = Number(item.candidate.id.replace('manual-', '')), choice = choices[index] ?? choices.find(c => c.candidate.name === item.candidate.name), price = choice?.candidate.price ?? item.candidate.price;
         const make = () => ballotOptionSchema.parse({ id: newRecordId(), kind: 'idea', name: item.candidate.name, time: timing.date ? `Proposed: ${timing.date} · ${timing.start ?? 'time unknown'}–${timing.end ?? 'end unknown'}` : null, location: null, cost: { amount: price.amount, currency: price.currency, kind: price.coverage === 'total' ? 'total' : 'unknown', basis: price.basis }, links: [], unresolved: ['General idea; no venue or reservation selected', ...(summary.facts.some(f => f.status === 'conflicting') ? ['Conflicting requirements need organizer review'] : []), ...(!timing.date ? ['Exact date and time are unresolved'] : ['Confirm attendance for this window']), 'Cost, fees, hours, travel and availability need checking'], sample });
-        return { key: item.candidate.id, name: item.candidate.name, kind: 'idea', reason: [choice?.reason ?? 'A supplied activity idea.',item.memory?.reason].filter(Boolean).join(' '), status: item.status, sample, source: checked?.selectedId === item.candidate.id ? 'Gemini choice · unreviewed' : sample ? 'Sample activity idea' : 'General activity idea', option: make, checks: [...new Set(item.checks.filter(c => c.status !== 'fits').sort((a,b)=>Number(b.status==='does-not-fit')-Number(a.status==='does-not-fit')).map(c => c.detail))], art: choice?.art ?? item.candidate.category, cost: make().cost, time: make().time, location: null, links: [] };
+        return { key: item.candidate.id, name: item.candidate.name, kind: 'idea', reason: item.status==='does-not-fit'?'Conflicts with a firm requirement.':choice?.reason ?? 'A supplied activity idea.', status: item.status, sample, source: checked?.selectedId === item.candidate.id ? 'Gemini choice · unreviewed' : sample ? 'Sample activity idea' : 'General activity idea', option: make, checks: [...new Set(item.checks.filter(c => c.status !== 'fits' && c.kind !== 'address').sort((a,b)=>Number(b.status==='does-not-fit')-Number(a.status==='does-not-fit')).map(c => c.detail))], art: choice?.art ?? item.candidate.category, cost: make().cost, time: make().time, location: null, links: [] };
     }
-    const sourced: View[] = discovery.items.map(item => { const option = item.kind === 'place' ? shortlistPlace(item.value, newRecordId()) : shortlistEvent(item.value, newRecordId()); return { key: option.kind + option.name, name: option.name, kind: item.kind, reason: [item.value.reason,item.value.memory?.reason].filter(Boolean).join(' '), status: item.value.status, sample: option.sample, source: item.mode === 'demo' ? 'Demo listing fixture' : item.kind === 'place' ? 'Sourced venue listing' : 'Sourced event listing', option: () => ({ ...option, id: newRecordId() }), checks: option.unresolved, art: item.kind === 'event' ? 'any' : item.value.candidate.category, cost: option.cost, time: option.time, location: option.location, links: option.links }; });
+    const sourced: View[] = discovery.items.map(item => { const option = item.kind === 'place' ? shortlistPlace(item.value, newRecordId()) : shortlistEvent(item.value, newRecordId()); return { key: item.kind==='place'?item.value.candidate.id:item.value.event.id, name: option.name, kind: item.kind, reason: [item.value.reason,item.value.memory?.reason].filter(Boolean).join(' '), status: item.value.status, sample: option.sample, source: item.mode === 'demo' ? 'Demo listing fixture' : item.kind === 'place' ? 'Sourced venue listing' : 'Sourced event listing', option: () => ({ ...option, id: newRecordId() }), checks: option.unresolved, art: item.kind === 'event' ? 'any' : item.value.candidate.category, ...(item.kind==='event'?{photo:item.value.event.photo,photoName:item.value.event.photo?.kind==='venue'?item.value.event.venue.name??undefined:item.value.event.title}:{}), cost: option.cost, time: option.time, location: option.location, links: option.links }; });
     const views = discovery.hasResults ? sourced : activityItems.map(ideaView), useful = views.filter(v => v.status !== 'does-not-fit').slice(0, 3), excluded = views.filter(v => v.status === 'does-not-fit').slice(0, 3);
     const conflict = summary.facts.some(f => f.extraction?.scope !== 'historical' && f.status === 'conflicting');
     function findLocal() { const finder = document.querySelector<HTMLElement>('[data-discovery-entry]'); if (!finder) {
@@ -141,12 +144,36 @@ export default function PlanOutings({ summary, sampleId, sample, context, saveAc
         if (p instanceof HTMLDetailsElement)
             p.open = true; const button = finder.querySelector<HTMLButtonElement>(':scope > button'); if (button?.getAttribute('aria-expanded') === 'false')
         button.click(); requestAnimationFrame(() => focusAndReveal(finder.querySelector('input') ?? finder)); }
-    const card = (view: View) => <article key={view.key} className={`outing-card fit-${view.status}`}><OutingArt kind={view.art}/><div className="outing-copy"><p className="eyebrow">{view.source}</p><h3>{view.name}</h3><p>{view.reason}</p><p className="outing-cost">{view.cost.amount === null ? 'Cost not known' : `${view.sample ? 'Sample ' : ''}${view.cost.kind === 'starting' ? 'Starting at ' : view.cost.kind === 'total' ? 'Supplied total ' : ''}${moneyText(view.cost.amount, view.cost.currency, view.cost.basis === 'per-person')}`}</p>{view.time && <p>{view.time}</p>}{view.location && <p>{view.location}</p>}<p className="outing-open">{view.status === 'does-not-fit' ? 'Excluded by firm checks' : view.status === 'fits' ? 'Fits the supplied checks' : 'Still needs checking'} · {view.checks[0] ?? 'Confirm current availability before deciding.'}</p><details><summary>Checks & sources</summary><ul>{view.checks.map((text, i) => <li key={i}>{text}</li>)}</ul>{view.links.map(link => <a key={link.url} href={link.url} target="_blank" rel="noreferrer">{link.label} ↗</a>)}</details><button className="primary" disabled={view.status === 'does-not-fit' || !ownedReady || busy} onClick={() => { if (add)
-        add(view.option);
-    else
-        setNotice('Open this plan in the workspace to keep a temporary shortlist.'); }}>Add to shortlist</button></div></article>;
-    return <section className={`plan-outings ${settled ? '' : 'is-revealing'}`} aria-label="Outing suggestions"><div className="outings-heading"><h3>{sample ? 'Sample outings' : 'Outings to consider'}</h3><span className="note">{scope ? `${scope.label} · ${scope.count} attendees` : `${summary.participants.length} people`} · {windowLabel}</span></div>
-    {conflict ? <div className="outing-clarification"><p>{overviewQuestion(summary).text}</p><button onClick={onClarify}>Review the conflict</button></div> : !timing.date && <div className="outing-clarification"><p>{overviewQuestion(summary)?.text ?? 'Which date and time works for everyone?'} You can compare general ideas now; event and availability checks need a specific date/window.</p><button className="quiet" onClick={onClarify}>{clarifyLabel}</button></div>}
+    const card = (view: View) => {
+      const general=view.kind==='idea', link=view.links[0];
+      return <article key={view.key} className={`outing-card fit-${view.status}`}>
+        <RecommendationMedia kind={view.art} photo={view.photo} name={view.photoName}/>
+        <div className="outing-copy">
+          <p className="eyebrow">{view.source}</p><h3>{view.name}</h3><p>{view.reason}</p>
+          {!general&&<>
+            {view.location&&<p>{view.location}</p>}
+            {view.time&&<p>{view.time}</p>}
+            <p className="outing-cost">{view.cost.amount===null?'Price to check':`${view.cost.kind==='starting'?'Starting at ':view.cost.kind==='total'?'Supplied total ':''}${moneyText(view.cost.amount,view.cost.currency,view.cost.basis==='per-person')}`}</p>
+            {link&&<a href={link.url} target="_blank" rel="noreferrer">{view.kind==='place'?'View place':'View event'} ↗</a>}
+          </>}
+          {view.checks.length>0&&(!general||view.status==='does-not-fit')&&<details><summary>Checks & sources</summary>
+            <ul>{view.checks.map((check,i)=><li key={i}>{check}</li>)}</ul>
+            {view.links.slice(1).map(source=><a key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.label} ↗</a>)}
+          </details>}
+          <button className="primary" disabled={view.status==='does-not-fit'||!ownedReady||busy} onClick={()=>{
+            if(add)add(view.option);
+            else setNotice('Open this plan in the workspace to keep a temporary shortlist.');
+          }}>Add to shortlist</button>
+        </div>
+      </article>;
+    };
+    const issue=overviewQuestion(summary);
+    return <section className={`plan-outings ${settled ? '' : 'is-revealing'}`} aria-label="Outing suggestions"><div className="outings-heading"><h3>{sample ? 'Sample outings' : 'Outings to consider'}</h3><span className="note">{scope ? `${scope.label} · ${scope.count} attendees` : `${summary.participants.length ? summary.participants.length+' people' : 'Group to decide'}`} · {windowLabel}</span></div>
+    {conflict ? <div className="outing-clarification"><p>{issue.text==='No open questions recorded'?'A planning detail has conflicting answers.':issue.text}</p><button onClick={onClarify}>Review the conflict</button></div> :
+      issue.text!=='No open questions recorded' && <div className="outing-clarification"><p>{issue.text}</p><button className="quiet" onClick={onClarify}>{clarifyLabel}</button></div>}
+    {issue.text==='No open questions recorded'&&clarifyLabel!=='Review save options'&&clarifyLabel!=='Review the date'&&
+      <button type="button" className="quiet" onClick={onClarify}>{clarifyLabel}</button>}
+    {!discovery.hasResults&&useful.length>0&&<p className="note">General ideas — choose a location to find actual places.</p>}
 
     {discovery.blocked && <p className="notice">Review the attendance scope before adding an option. Your shortlist choices were kept.</p>}
     {busy && <p role="status">Checking the current ideas… Your selections stay in place.</p>}{error && <div role="alert" className="notice"><p>{error}</p><button disabled={busy} onClick={() => void evaluate(false)}>Retry checks</button></div>}{notice && <p role="status">{notice} {saveAction && <button className="quiet" onClick={saveAction.onClick}>{saveAction.label}</button>}</p>}

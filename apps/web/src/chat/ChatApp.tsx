@@ -86,7 +86,7 @@ export default function ChatApp({client,initialId='',initialGroup='',initialSess
   }}>
     <DotField active dimmed/>
     <header className="chat-app-header">
-      <a className="brand" href="/" aria-label="Fuzl workspace"><Logo size={32}/><span>Fuzl</span></a>
+      <a className="brand" href="/" aria-label="Fuzl Home"><Logo size={32}/><span>Fuzl</span></a>
       <PrimaryNavigation current="conversations"/>
       {signOut?<ChatAccount client={client} logout={signOut} onSave={()=>setReload(n=>n+1)}/>:!demo&&<AccountSignIn/>}
     </header>

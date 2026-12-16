@@ -52,10 +52,10 @@ export function Ideas({plan,thread,demo,brief=false,onPlan}:{plan:ChatPlan;threa
   const add=useShortlist();
   const [expanded,setExpanded]=useState(false);
   const options=brief?plan.suggestions.filter(item=>item.status!=='does-not-fit'):plan.suggestions;
-  return <div className="chat-ideas">{options.slice(0,brief&&!expanded?2:3).map(item=><div className="chat-idea" key={item.candidate.id}>
-    <strong>{item.candidate.name}</strong>
-    <p>{item.status==='does-not-fit'?'Excluded by firm checks':'Price to check · venue to choose'}</p>
-    {thread.destination&&<a href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(item.candidate.name+' '+thread.destination.label)} target="_blank" rel="noreferrer">Search in {thread.destination.label} ↗</a>}
+  return <div className="chat-ideas"><p className="note chat-ideas-note">General ideas — choose a location to find actual places.</p>{options.slice(0,brief&&!expanded?2:3).map(item=><div className="chat-idea" key={item.candidate.id}>
+    <OutingArt kind={item.candidate.category}/><strong>{item.candidate.name}</strong>
+    <p>{item.status==='does-not-fit'?'Excluded by firm checks':item.candidate.category==='any'?'An activity to consider.':`A ${item.candidate.category} outing to consider.`}</p>
+    {thread.me.role!=='organizer'&&thread.destination&&<a href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(item.candidate.name+' '+thread.destination.label)} target="_blank" rel="noreferrer">Search in {thread.destination.label} ↗</a>}
     {thread.me.role==='organizer'&&<button disabled={item.status==='does-not-fit'} onClick={()=>{add?.(()=>{
       const choice=shortlistPlace(item,newRecordId());
       return {...choice,kind:'idea',sample:demo,unresolved:['General idea, no venue researched',...choice.unresolved].slice(0,12)};

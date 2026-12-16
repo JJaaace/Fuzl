@@ -55,7 +55,7 @@ export default function GuestBallot({ inviteToken, request = ballotRequest, embe
     finally { sending.current = false; if (!controller.signal.aborted) setBusy(false); }
   }
   const Content = embedded ? 'section' : 'main';
-  return <div className="page guest-page ballot-guest"><header className="app-header"><div className="brand"><Logo/><span>Fuzl</span></div><span className="badge">Guest ballot · no account</span></header><Content>
+  return <div className="page guest-page ballot-guest"><header className="app-header"><a className="brand" href="/" aria-label="Fuzl Home"><Logo/><span>Fuzl</span></a><span className="badge">Guest ballot · no account</span></header><Content>
     {loading && <p role="status">Opening ballot…</p>}{error && <p role="alert" className="validation-error">{error}</p>}
     {ballot && <><h1>{ballot.title}</h1><p className="eyebrow">Ballot version {ballot.version} · {ballot.state}</p><p className="provider-disclosure">Choose one preferred option. Voting does not confirm attendance, tickets, bookings or the final plan. You can change only your own vote while voting is open. You cannot see other guests’ votes or private planning information.</p>
       {ballot.state !== 'open' && <p role="status" className="notice">Voting is {ballot.state} for this version.{ballot.supersededByVersion && ` The organizer published v${ballot.supersededByVersion}; ask for its new link. Earlier votes do not transfer.`}</p>}

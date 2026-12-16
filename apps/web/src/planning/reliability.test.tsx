@@ -17,7 +17,7 @@ function action(label:string){const value=[...document.querySelectorAll('button,
 async function mount(t:TestContext,element?:React.ReactNode,provider?:(url:string)=>Promise<Response>){const calls:string[]=[];t.mock.method(globalThis,'fetch',async(input:string)=>{calls.push(input);if(input==='/api/ai-config')return Response.json({provider:'gemini',model:GEMINI_MODEL});if(provider)return provider(input);throw Error('No other network in this synthetic DOM test');});const host=document.createElement('div');document.body.append(host);const root=createRoot(host,{onCaughtError:()=>{}});t.after(async()=>{await act(async()=>root.unmount());host.remove();});await act(async()=>{root.render(element??<App/>);await tick();});return{host,root,calls};}
 test('regression: all sample cards, repeated replacement and blank-summary editor render when crypto.randomUUID is unavailable on HTTP LAN',async t=>{
  const descriptor=Object.getOwnPropertyDescriptor(crypto,'randomUUID');Object.defineProperty(crypto,'randomUUID',{value:undefined,configurable:true});t.after(()=>{if(descriptor)Object.defineProperty(crypto,'randomUUID',descriptor);else Reflect.deleteProperty(crypto,'randomUUID');});
- const{calls}=await mount(t);for(const name of ['Saturday bowling','Friday, maybe','Indoors or outdoors?','Friday, maybe']){const card=document.querySelector(`[aria-label="Open sample: ${name}"]`);await click(card);assert.equal(document.querySelector('#summary-title')!.textContent,name);assert.ok(document.querySelector('.outing-card'));await click(document.querySelector('.back-home'));}
+ const{calls}=await mount(t);for(const name of ['Saturday bowling','Friday, maybe','Indoors or outdoors?','Friday, maybe']){const card=document.querySelector(`[aria-label="Open sample: ${name}"]`);await click(card);if(document.querySelector('.replace-draft[open]'))await click(action('Use example'));assert.equal(document.querySelector('#summary-title')!.textContent,name);assert.ok(document.querySelector('.outing-card'));await click(document.querySelector('.back-home'));}
  await click(action('Start a plan from scratch'));assert.ok(visible(document.querySelector('.scratch-intake')!));assert.ok(calls.every(url=>url==='/api/ai-config'));
 });
 test('panel boundary retains the parent draft, hides exception content, exposes a stable diagnostic reference and recovers on retry',async t=>{
@@ -37,7 +37,8 @@ test('primary navigation has one active destination and back/forward popstate re
 test('standalone primary navigation marks Conversations current without making another destination active',async t=>{await mount(t,<PrimaryNavigation current="conversations"/>);assert.equal(document.querySelectorAll('[aria-current="page"]').length,1);assert.equal(document.querySelector('[aria-current="page"]')!.textContent,'Conversations');});
 
 test('a result arriving after navigation does not pull the visitor out of Conversations; explicit preview still opens Plan',async t=>{
- window.history.replaceState(null,'','/');let finish:((response:Response)=>void)|undefined;
+ const browser=window as unknown as {happyDOM:{setURL:(url:string)=>void}};const original=window.location.href;
+ browser.happyDOM.setURL('http://127.0.0.1:5173/');t.after(()=>browser.happyDOM.setURL(original));let finish:((response:Response)=>void)|undefined;
  await mount(t,<SiteWorkspace inviteToken={null}/>,()=>new Promise(resolve=>{finish=resolve;}));
  const draft=document.querySelector<HTMLTextAreaElement>('#draft')!;
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(draft,examples[1].conversation);draft.dispatchEvent(new Event('input',{bubbles:true}));await tick();});
@@ -54,8 +55,13 @@ test('hosted imports explain the membership-checked chat path before submission 
  browser.happyDOM.setURL('https://fuzl-beta.example/');t.after(()=>browser.happyDOM.setURL(original));
  const {calls}=await mount(t);const draft=document.querySelector<HTMLTextAreaElement>('#draft')!;
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(draft,'Synthetic planning discussion');draft.dispatchEvent(new Event('input',{bubbles:true}));await tick();});
- assert.equal((action('Make the plan') as HTMLButtonElement).disabled,true);assert.match(document.querySelector('.analysis-controls')!.textContent!,/signed-in group/);
- await click(document.querySelector('[aria-label="Open sample: Friday, maybe"]'));assert.equal(document.querySelector('#summary-title')!.textContent,'Friday, maybe');
+ assert.equal(document.querySelector('.analyze-button'),null);assert.equal(document.querySelector('.beta-chat-action')?.getAttribute('href'),'/chat');assert.match(document.querySelector('.analysis-controls')!.textContent!,/analyzed locally/);
+ await click(document.querySelector('.composer-examples summary'));await click(action('Load sample'));await click(action('Use example'));
+ assert.equal(draft.value,examples[0].conversation);assert.equal(document.querySelector('.beta-chat-action'),null);
+ await click(action('See example plan'));assert.equal(document.querySelector('#summary-title')!.textContent,'Saturday bowling');
+ await click([...document.querySelectorAll('.stage-nav button')].find(button=>button.textContent?.includes('Conversation'))!);
+ await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(draft,'Alex: Edited example');draft.dispatchEvent(new Event('input',{bubbles:true}));await tick();});
+ assert.equal(document.querySelector('.example-plan-action'),null);assert.equal(document.querySelector('.beta-chat-action')?.getAttribute('href'),'/chat');
  assert.ok(calls.every(url=>url==='/api/ai-config'),'no anonymous hosted analysis or provider request');
 });
 

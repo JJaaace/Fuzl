@@ -27,6 +27,8 @@ import SampleGallery, { sampleCards } from './planning/SampleGallery';
 import AnalysisPanel from './planning/AnalysisPanel';
 import Icon from './ui/Icon';
 import Logo from './ui/Logo';
+import ReplaceDraftDialog from './ui/ReplaceDraftDialog';
+import ChatAccount from './chat/ChatAccount';
 import DotField from './ui/DotField';
 import { focusAndReveal, sectionEntrances } from './ui/presentation';
 import type { WorkspaceStage } from './planning/navigation';
@@ -56,7 +58,10 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
   const [transcript, setTranscript] = useState<TranscriptSnapshot | null>(null);
   const [summaryTranscript, setSummaryTranscript] = useState<TranscriptSnapshot | null>(null);
   const [screenshotIds, setScreenshotIds] = useState<string[]>([]);
-  const [exampleId, setExampleId] = useState('tentative');
+  const [exampleId, setExampleId] = useState('straightforward');
+  const [exampleDraft, setExampleDraft] = useState<string | null>(null);
+  const [replaceExample, setReplaceExample] = useState<{id: string; entry: 'input' | 'gallery' | 'route'} | null>(null);
+  const saveDialog = useRef<HTMLDialogElement>(null);
   const [reviewVersion, setReviewVersion] = useState(0);
   const [localHome,setLocalHome]=useState(true);
   const [initialArea,setInitialArea]=useState('');
@@ -108,7 +113,7 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
     if ((workspaceEdits.current.hasWork() || planning.review || planning.draft.trim() || screenshotIds.length || dirty) && !window.confirm('Replace this workspace, including unapplied edits and temporary screenshots, with the saved session? Unsaved changes will be lost.')) return;
     workspaceEdits.current.change();
     setPlanning({ draft: '', review: { origin: saved.payload.origin, title: saved.title, sourceDraft: '', summary: saved.payload.summary } });
-    setOutingTarget(focusOuting ? saved.id : null);setInitialArea('');loadedSample.current=null;
+    setExampleDraft(null);setOutingTarget(focusOuting ? saved.id : null);setInitialArea('');loadedSample.current=null;
     setLoadedSession(saved); setTranscript(null); setSummaryTranscript(null); setScreenshotIds([]);
     setWorkspaceVersion((value) => value + 1); setReviewVersion((value) => value + 1); setSourceVersion((value) => value + 1);
     setDirty(false); setNavigation({ ...initialNavigation, stage: 'understanding' }); focusSummary(null,saved.id);
@@ -125,7 +130,7 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
     afterStageRender(() => {
       const heading = document.getElementById('summary-title');
       heading?.focus({ preventScroll: true });
-      heading?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'instant' });
     });
   }
   const routeSession=useRef(false),openRouteSession=useRef(openSaved);
@@ -140,27 +145,50 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
     void privateRequest<SavedSession>(session.access_token,`/sessions/${selected}`,controller.signal).then(saved=>{if(!controller.signal.aborted&&workspaceEdits.current.revision===at){openRouteSession.current(saved);completed=true;}}).catch(()=>{if(!controller.signal.aborted){routeSession.current=false;window.alert('This session could not be opened. Sign in with its organizer account and reopen it from Conversations → Manage groups. Your current work was kept.');}});
     return()=>{controller.abort();if(!completed)routeSession.current=false;};
   },[session?.access_token]);
-  function openExample(id: string, fromRoute = false) {
+  function applyExample(id: string, entry: 'input' | 'gallery' | 'route') {
     const example = examples.find(item => item.id === id);
-    if (!example) return false;
-    if ((planning.review || planning.draft.trim() || screenshotIds.length) && !window.confirm('Replace the current draft and summary, including unapplied edits, with this sample?')) return false;
-    loadedSample.current=id;setInitialArea('');setLoadedSession(null); setSourceVersion(value => value + 1); setTranscript(null); setSummaryTranscript(null);
+    if (!example) return;
     const loaded = loadExample({ ...example, title: sampleCards.find(card => card.id === id)?.name ?? example.title });
-    if(loaded.review){loaded.review.proposal=samplePlanFor(id,loaded.review.summary);loaded.review.proposalSummaryKey=proposalKey(loaded.review.summary);}
-    setPlanning(loaded); setReviewVersion(value => value + 1);
+    if (loaded.review) {
+      loaded.review.proposal = samplePlanFor(id, loaded.review.summary);
+      loaded.review.proposalSummaryKey = proposalKey(loaded.review.summary);
+    }
+    workspaceEdits.current.change();
+    setDirty(false); setInitialArea(''); setLoadedSession(null); setTranscript(null); setSummaryTranscript(null); setScreenshotIds([]);
+    setWorkspaceVersion(value => value + 1); setSourceVersion(value => value + 1); setReviewVersion(value => value + 1);
     document.querySelector<HTMLDetailsElement>('.composer-examples')?.removeAttribute('open');
-    transition({ type: 'mode', mode: 'paste' }); transition({ type: 'summary-opened' });
-    if(!fromRoute)focusSummary(id,null);
+    setLocalHome(false);
+    if (entry === 'input') {
+      loadedSample.current = null;
+      setExampleDraft(id); setPlanning({ draft: loaded.draft, review: null }); setNavigation(initialNavigation);
+      site?.navigate('workspace', 'conversation');
+      afterStageRender(() => focusAndReveal(document.querySelector<HTMLElement>('.example-plan-action')));
+    } else {
+      loadedSample.current = id;
+      setExampleDraft(id); setPlanning(loaded); setNavigation({ ...initialNavigation, stage: 'understanding' });
+      if (entry === 'gallery') focusSummary(id, null);
+    }
+  }
+  function openExample(id: string, entry: 'input' | 'gallery' | 'route' = 'gallery') {
+    if (!examples.some(example => example.id === id)) return false;
+    if (planning.review || planning.draft.trim() || screenshotIds.length || dirty) setReplaceExample({id, entry});
+    else applyExample(id, entry);
     return true;
   }
-  const openExampleRef=useRef(openExample), navigationRef=useRef(site);
-  useEffect(()=>{openExampleRef.current=openExample;navigationRef.current=site;});
-  const routeSample=site?.sampleId;
-  useEffect(()=>{
-    if(routeSample&&routeSample!==loadedSample.current&&!openExampleRef.current(routeSample,true)){
-      navigationRef.current?.navigate('workspace','conversation',true);
+  function showExamplePlan() {
+    const example = examples.find(item => item.id === exampleDraft);
+    if (!example || planning.draft !== example.conversation) return;
+    if (loadedSample.current === example.id && planning.review) { transition({ type: 'stage', stage: 'understanding' }); focusSummary(); }
+    else applyExample(example.id, 'gallery');
+  }
+  const openExampleRef = useRef(openExample), navigationRef = useRef(site);
+  useEffect(() => { openExampleRef.current = openExample; navigationRef.current = site; });
+  const routeSample = site?.sampleId;
+  useEffect(() => {
+    if (routeSample && routeSample !== loadedSample.current && !openExampleRef.current(routeSample, 'route')) {
+      navigationRef.current?.navigate('workspace', 'conversation', true);
     }
-  },[routeSample]);
+  }, [routeSample]);
   function beginManual(form:HTMLFormElement){
     const fields=new FormData(form);
     const idea=String(fields.get('idea')??'').trim(),area=String(fields.get('area')??'').trim();
@@ -179,6 +207,7 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
     if(!site){event.preventDefault();setLocalHome(true);}
   }
   const currentSaved = planning.review && loadedSession;
+  const preparedExample = exampleDraft !== null && examples.some(example => example.id === exampleDraft && example.conversation === planning.draft) && screenshotIds.length === 0;
   return (
     <div ref={page} className={`page ${compact ? 'is-working' : 'is-empty'}`}>
       <DotField active={site?.destination!=='conversations'} dimmed={stage !== 'conversation'} />
@@ -186,13 +215,19 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
       <header className="app-header">
         <a className="brand" href="/" aria-label="Fuzl Home" onClick={localHomeLink}><Logo playOnMount hoverReplay /><span className="wordmark">Fuzl</span></a>
         <PrimaryNavigation current={home?'home':'workspace'}/>
-        {session ? <details className="account-menu"><summary><span className="avatar">{session.user.email?.[0]?.toUpperCase() ?? 'O'}</span><span>Account</span><Icon name="chevron" /></summary><div className="account-popover"><p className="note">Signed in as</p><p>{session.user.email ?? 'Organizer'}</p><button className="danger quiet" onClick={() => {
+        {session ? <ChatAccount logout={() => {
           if ((planning.review || planning.draft || screenshotIds.length || dirty || document.querySelector('.saved-library form:not(.idea-form), .ballot-organizer[data-ballot-dirty="true"], [data-plan-dirty="true"]')) && !window.confirm('Sign out and clear this workspace, including unsaved private edits and temporary screenshots? Saved sessions remain on the server.')) return;
           void logout();
-        }}>Sign out</button></div></details> : <AccountSignIn triggerRef={openAccount}/>}
+        }}/> : <AccountSignIn triggerRef={openAccount}/>}
       </header>
       {accountError && <p className="notice" role="status">{accountError}</p>}
-      <main id="workspace-main" tabIndex={-1} onInputCapture={(event) => { if ((event.target as HTMLElement).closest('.make-work, .discovery-preference')) return; workspaceEdits.current.change(); setDirty(true); }} onClickCapture={(event) => {
+      <main id="workspace-main" tabIndex={-1} onInput={event => {
+        if ((event.target as HTMLElement).closest('.make-work, .discovery-preference')) return;
+        workspaceEdits.current.change();
+        // Track edits in the bubbling phase so a render cannot reset a
+        // controlled field before React processes the native input event.
+        setDirty(true);
+      }} onClickCapture={(event) => {
         const target = event.target as HTMLElement;
         if (!target.closest('.make-work, .discovery-preference, [data-workspace-navigation]') && target.closest('.summary-panel, .draft-panel, .screenshot-panel, .analysis-panel')) { workspaceEdits.current.change(); setDirty(true); }
         const source = target.closest<HTMLAnchorElement>('a[href^="#screenshot-"]');
@@ -211,9 +246,19 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
             <button className="primary">Continue to plan</button>
           </form>
         </section>
-        <div className="workspace-layout" hidden={stage==='scratch'}>
+        <div className={`workspace-layout ${compact && stage === 'conversation' ? 'planner-input-layout' : ''}`} hidden={stage==='scratch'}>
         <section data-section-entry className="intro" aria-labelledby="intro-title">
-          <h1 id="intro-title" className={!compact ? "hero-headline" : undefined} tabIndex={-1}>{compact ? stage === 'understanding' ? 'Plan' : stage === 'transcript' ? 'Review transcript' : 'Conversation' : <><span className="headline-line">{homepageCopy.headline[0]}</span><span className="headline-line"><span className="hero-brand-gradient">{homepageCopy.brand}</span>{homepageCopy.ending}</span></>}</h1>
+          <h1 id="intro-title" className={!compact ? "hero-headline" : stage === 'understanding' ? 'sr-only' : undefined} tabIndex={-1}>{compact ? stage === 'understanding' ? 'Plan' : stage === 'transcript' ? 'Review transcript' : <>Bring the chat.<br/>{' '}Get a plan.</> : <><span className="headline-line">{homepageCopy.headline[0]}</span><span className="headline-line"><span className="hero-brand-gradient">{homepageCopy.brand}</span>{homepageCopy.ending}</span></>}</h1>
+          {compact && stage === 'conversation' && <>
+            <p className="planner-intro-note">Paste what everyone said, or upload screenshots.</p>
+            <svg className="planner-chat-illustration" width="355" height="166" viewBox="0 0 355 166" aria-hidden="true">
+              <path d="M2 155Q37 112 86 126t72-19q24-41 73-34t101-66" fill="none" stroke="#938047" strokeWidth="2"/>
+              <path d="M76 125q-26 0-37-12 28-7 37 12m71-9q-21 9-37 0 17-12 37 0m93-43q-10-30 3-38 10 18-3 38m8-2q19-21 39-11-17 15-39 11" fill="#71663c"/>
+              <g fill="#f1d6b1"><path d="M48 79a18 18 0 0 1 18-18h34a18 18 0 0 1 0 36H72l-18 9 3-12Q48 90 48 79Z"/><path fill="#f3a45d" d="M135 53a18 18 0 0 1 18-18h34a18 18 0 0 1 0 36h-28l-18 9 3-12q-9-4-9-15Z"/><path fill="#ffcb61" d="M228 26a18 18 0 0 1 18-18h34a18 18 0 0 1 0 36h-28l-18 9 3-12q-9-4-9-15Z"/></g>
+              <g fill="#3c2818">{[71,83,95,158,170,182,251,263,275].map((x,i)=><circle key={x} cx={x} cy={79-26.5*Math.floor(i/3)} r="2.6"/>)}</g>
+              <g fill="#ffc66a"><circle cx="49" cy="128" r="3"/><circle cx="162" cy="103" r="2.5"/><circle cx="332" cy="8" r="3.2"/></g>
+            </svg>
+          </>}
           {!compact && <><p className="hero-tagline">{homepageCopy.tagline}</p><HeroTrail onOpen={()=>openExample('straightforward')}/></>}
         </section>
         <div className="workspace-content">
@@ -229,7 +274,7 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
         </div>
         <details className="sample-tools composer-examples" onKeyDown={(event) => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}><summary><Icon name="spark" />Try an example<span className="muted"> · no AI request</span></summary><div className="sample-popover"><div className="sample-loader">
           <label className="field"><span>Sample example</span><select value={exampleId} onChange={(event) => setExampleId(event.target.value)}>{examples.map((example) => <option key={example.id} value={example.id}>{sampleCards.find(card => card.id === example.id)?.name ?? example.title}</option>)}</select></label>
-          <button onClick={() => openExample(exampleId)}>Load sample</button></div><p className="note">Synthetic conversation and manually authored summary, not AI analysis. Loading replaces your draft and summary.</p></div></details>
+          <button onClick={() => openExample(exampleId, 'input')}>Load sample</button></div></div></details>
         </div>
         <ScreenshotPanel key={`screenshots-${workspaceVersion}`} inputVisible={stage === 'conversation' && mode === 'screenshots'} reviewVisible={stage === 'transcript'} onReady={() => {transition({ type: 'transcript-ready' });setLocalHome(false);site?.navigate('workspace','transcript');}} onShowInput={() => {transition({ type: 'mode', mode: 'screenshots' });site?.navigate('workspace','conversation');}} onFilesChange={setScreenshotIds} onClear={() => { setTranscript(null); setSummaryTranscript(null); setSourceVersion((value) => value + 1); transition({ type: 'transcript-cleared' }); }} onTranscriptChange={(next) => {
           if (transcript?.id !== next.id || planning.draft !== transcript.draft) return;
@@ -240,11 +285,12 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
         }} />
         <section className="draft-panel" hidden={stage !== 'conversation' || mode !== 'paste'} aria-labelledby="draft-label">
           <div className="draft-heading"><label className="sr-only" id="draft-label" htmlFor="draft">Your conversation</label></div>
-          <textarea id="draft" value={planning.draft} onChange={(event) => { setSourceVersion((value) => value + 1); setTranscript(null); setPlanning((current) => updateDraft(current, event.target.value)); }} aria-describedby="draft-note draft-count" aria-invalid={planning.draft.length > MAX_CONVERSATION_LENGTH || undefined} placeholder={homepageCopy.placeholder} />
-          <div className="composer-foot"><p id="draft-note" className="composer-note"><span className="state-dot" />Draft not saved</p><p id="draft-count" className={`character-count ${planning.draft.length > MAX_CONVERSATION_LENGTH ? 'validation-error' : ''}`}>{planning.draft.length} / {MAX_CONVERSATION_LENGTH} characters</p><button className="quiet" disabled={!planning.draft} onClick={() => { setSourceVersion((value) => value + 1); setTranscript(null); setPlanning((current) => updateDraft(current, '')); }}>Clear draft</button></div>
+          {preparedExample&&<span className="badge example-input-label">Example chat</span>}
+          <textarea id="draft" value={planning.draft} onChange={(event) => { setExampleDraft(null); setSourceVersion((value) => value + 1); setTranscript(null); setPlanning((current) => updateDraft(current, event.target.value)); }} aria-describedby="draft-note draft-count" aria-invalid={planning.draft.length > MAX_CONVERSATION_LENGTH || undefined} placeholder={homepageCopy.placeholder} />
+          <div className="composer-foot"><p id="draft-note" className="composer-note"><span className="state-dot" />Draft not saved</p><p id="draft-count" className={`character-count ${planning.draft.length > MAX_CONVERSATION_LENGTH ? 'validation-error' : ''}`}>{planning.draft.length} / {MAX_CONVERSATION_LENGTH} characters</p><button className="quiet" disabled={!planning.draft} onClick={() => { setExampleDraft(null); setSourceVersion((value) => value + 1); setTranscript(null); setPlanning((current) => updateDraft(current, '')); }}>Clear draft</button></div>
           {transcript && <p className="note">Linked to your reviewed screenshot transcript. Message edits update this draft; typing here detaches screenshot traceability.</p>}
         </section>
-        <AnalysisPanel viewKey={(site?.destination??(home?'home':'workspace'))+':'+stage+':'+mode} makePlan key={`analysis-${workspaceVersion}`} onReviewSummary={!home&&planning.review ? () => { transition({ type: 'stage', stage: 'understanding' }); focusSummary(); } : undefined} showCharacterCount={false} controlsVisible={stage === 'conversation' && mode === 'paste'} previewVisible={stage === 'understanding' && previewReady} onPreview={(activation) => {transition(activation === 'open' ? { type: 'preview-opened' } : { type: 'preview-ready', activate: activation === 'auto' });if(activation==='open'||activation==='auto'&&stage==='conversation'&&mode==='paste'){setLocalHome(false);site?.navigate('workspace','understanding');}}} onPreviewCleared={() => transition({ type: 'preview-cleared' })} onDismiss={() => { transition({ type: 'preview-cleared' }); if (!planning.review) transition({ type: 'stage', stage: 'conversation' }); }} draft={planning.draft} sourceVersion={sourceVersion} draftIssue={transcript?.draft === planning.draft ? transcriptInputError(transcript.messages) : null} onAccept={(result, request) => {
+        <AnalysisPanel standalone={compact} onSeeExample={preparedExample ? showExamplePlan : undefined} onExampleContextChange={() => setExampleDraft(null)} viewKey={(site?.destination??(home?'home':'workspace'))+':'+stage+':'+mode} makePlan key={`analysis-${workspaceVersion}`} onReviewSummary={!home&&planning.review ? () => { transition({ type: 'stage', stage: 'understanding' }); focusSummary(); } : undefined} showCharacterCount={false} controlsVisible={stage === 'conversation' && mode === 'paste'} previewVisible={stage === 'understanding' && previewReady} onPreview={(activation) => {transition(activation === 'open' ? { type: 'preview-opened' } : { type: 'preview-ready', activate: activation === 'auto' });if(activation==='open'||activation==='auto'&&stage==='conversation'&&mode==='paste'){setLocalHome(false);site?.navigate('workspace','understanding');}}} onPreviewCleared={() => transition({ type: 'preview-cleared' })} onDismiss={() => { transition({ type: 'preview-cleared' }); if (!planning.review) transition({ type: 'stage', stage: 'conversation' }); }} draft={planning.draft} sourceVersion={sourceVersion} draftIssue={transcript?.draft === planning.draft ? transcriptInputError(transcript.messages) : null} onAccept={(result, request) => {
           if (planning.draft !== request.conversation) return false;
           if (planning.review && !window.confirm('Replace the current summary, including unapplied edits, with unreviewed AI claims?')) return false;
           loadedSample.current=null;setInitialArea('');setLoadedSession(null); setSummaryTranscript(transcript?.draft === request.conversation ? structuredClone(transcript) : null);
@@ -259,10 +305,10 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
           }}>{homepageCopy.scratch} <Icon name="arrow" /></button>
         </div>
         {planning.review && <section className="summary-panel" hidden={stage !== 'understanding' || previewReady} aria-labelledby="summary-title" key={`summary-${reviewVersion}`}>
-          <div className="draft-heading"><div><p className="eyebrow">{planning.review.origin === 'sample' ? 'Sample plan · manually authored' : planning.review.origin === 'ai' ? 'AI-extracted claims · review required' : 'Entered manually'}</p><h2 id="summary-title" tabIndex={-1}>{planning.review.title}</h2>{initialArea&&<p className="note">Search area · {initialArea}</p>}</div><details className="summary-options"><summary>Summary options</summary><button className="danger quiet" onClick={() => { if (window.confirm('Remove this summary, including unapplied edits? Your draft will stay.')) { setPlanning((current) => ({ ...current, review: null })); setLoadedSession(null); transition({ type: 'stage', stage: 'conversation' }); } }}>Remove summary</button></details></div>
+          <div className="draft-heading"><div><div className="result-title-line"><h2 id="summary-title" tabIndex={-1}>{planning.review.title}</h2>{planning.review.origin === 'sample' && <span className="badge example-plan-badge">Example plan</span>}</div>{planning.review.origin === 'ai' && <p className="note">AI-extracted claims · review required</p>}{initialArea&&<p className="note">Search area · {initialArea}</p>}</div><details className="summary-options"><summary>Summary options</summary><button className="danger quiet" onClick={() => { if (window.confirm('Remove this summary, including unapplied edits? Your draft will stay.')) { setPlanning((current) => ({ ...current, review: null })); setLoadedSession(null); transition({ type: 'stage', stage: 'conversation' }); } }}>Remove summary</button></details></div>
 
-          <ShortlistProvider><DiscoveryProvider initialArea={initialArea} summary={planning.review.summary} sessionId={loadedSession?.id}><RenderBoundary resetKey={reviewVersion} onBack={()=>goStage('conversation')}><SummaryReview planned={planning.review.proposal} proposalStale={planning.review.proposalSummaryKey!==undefined&&planning.review.proposalSummaryKey!==proposalKey(planning.review.summary)} active={stage === 'understanding' && !previewReady} sampleId={planning.review.origin==='sample'?examples.find(example=>example.conversation===planning.review!.summary.sources.map(source=>source.text).join('\n'))?.id:undefined} summary={planning.review.summary} sourceKind={planning.review.origin} transcript={summaryTranscript} provenance={loadedSession?.payload.provenance} availableScreenshots={screenshotIds} onChange={(summary) => setPlanning((current) => current.review ? { ...current, review: { ...current.review, summary } } : current)} proposal={{ saved: loadedSession ? { id: loadedSession.id, revision: loadedSession.revision } : undefined, token: session?.access_token, getEditRevision: () => workspaceEdits.current.revision }} saveAction={{ label: 'Review save options', onClick: () => focusAndReveal(document.querySelector<HTMLElement>('.save-session')) }} />
-          <SaveSession onApplyAdjustment={(reply, revision, expected) => {
+          <ShortlistProvider><DiscoveryProvider initialArea={initialArea} summary={planning.review.summary} sessionId={loadedSession?.id}><RenderBoundary resetKey={reviewVersion} onBack={()=>goStage('conversation')}><SummaryReview planned={planning.review.proposal} proposalStale={planning.review.proposalSummaryKey!==undefined&&planning.review.proposalSummaryKey!==proposalKey(planning.review.summary)} active={stage === 'understanding' && !previewReady} sampleId={planning.review.origin==='sample'?examples.find(example=>example.conversation===planning.review!.summary.sources.map(source=>source.text).join('\n'))?.id:undefined} summary={planning.review.summary} sourceKind={planning.review.origin} transcript={summaryTranscript} provenance={loadedSession?.payload.provenance} availableScreenshots={screenshotIds} onChange={(summary) => setPlanning((current) => current.review ? { ...current, review: { ...current.review, summary } } : current)} proposal={{ saved: loadedSession ? { id: loadedSession.id, revision: loadedSession.revision } : undefined, token: session?.access_token, getEditRevision: () => workspaceEdits.current.revision }} saveAction={{ label: 'Save plan', onClick: () => saveDialog.current?.showModal() }} />
+          <SaveSession dialogRef={saveDialog} onApplyAdjustment={(reply, revision, expected) => {
             if (!planning.review || revision !== workspaceEdits.current.revision || JSON.stringify(supportingSummary(planning.review.summary)) !== expected || document.querySelector('.summary-panel .fact-form')) return false;
             setPlanning(current => current.review ? { ...current, review: { ...current.review, summary: { ...reply.summary, sources: current.review.summary.sources } } } : current); workspaceEdits.current.change(); setDirty(true); return true;
           }} onApplyGuest={(value) => {
@@ -277,6 +323,12 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
         <div hidden={!home}><SampleGallery onOpen={openExample}/></div>
 
       </main>
+      {replaceExample && <ReplaceDraftDialog example={sampleCards.find(card => card.id === replaceExample.id)?.name ?? 'Example chat'}
+        onKeep={() => {
+          if (replaceExample.entry === 'route') site?.navigate('workspace', planning.review ? 'understanding' : 'conversation', true, loadedSample.current, loadedSession?.id);
+          setReplaceExample(null);
+        }}
+        onReplace={() => { applyExample(replaceExample.id, replaceExample.entry); setReplaceExample(null); }}/>}
     </div>
   );
 }

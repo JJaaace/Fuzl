@@ -9,6 +9,11 @@ const paths = {
   car: 'M5 17H3v-6l2-6h14l2 6v6h-2M5 17h14M5 11h14M7 8h10M7 15h.01M17 15h.01M5 17v3M19 17v3',
   clock: 'M12 8v5l3 2m6-3a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   wallet: 'M20 8V5H5a2 2 0 0 0 0 4h15v11H5a2 2 0 0 1-2-2V7m17 6h-5v4h5M17 15h.01',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2',
+  refresh: 'M4 10a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-2m0 5v-5h5',
+  pin: 'M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Zm-5 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
+  send: 'M21 3 3 10l7 4 4 7 7-18ZM10 14 21 3',
+  bookmark: 'M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4-6 4Z',
   source: 'M9 7 4 12l5 5m6-10 5 5-5 5',
 } as const;
 export default function Icon({ name, className = '' }: { name: keyof typeof paths; className?: string }) {

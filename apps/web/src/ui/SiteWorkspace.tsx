@@ -1,6 +1,7 @@
 import {useRef,useState} from 'react';
 import type {SavedSession} from '@fuzl/planning';
 import App from '../App';
+import ChatProfileProvider from '../accounts/ChatProfileProvider';
 import ChatEntry from '../chat/ChatEntry';
 import {useAccount} from '../accounts/AccountProvider';
 import {SiteNavigationProvider,useSiteNavigation} from './SiteNavigation';
@@ -13,4 +14,4 @@ function Screens({inviteToken}:{inviteToken:string|null}){
   if(site.destination==='conversations'&&!chatOpened)setChatOpened(true);
   return <><div hidden={site.destination==='conversations'}><App openSessionRef={openSessionRef}/></div>{chatOpened&&<div hidden={site.destination!=='conversations'}><ChatEntry inviteToken={inviteToken} onOpenSession={(saved,focusOuting)=>openSessionRef.current?.(saved,focusOuting)}/></div>}</>;
 }
-export default function SiteWorkspace({inviteToken}:{inviteToken:string|null}){const{privacyEpoch}=useAccount();return <SiteNavigationProvider key={privacyEpoch}><Screens inviteToken={inviteToken}/></SiteNavigationProvider>;}
+export default function SiteWorkspace({inviteToken}:{inviteToken:string|null}){const{privacyEpoch}=useAccount();return <SiteNavigationProvider key={privacyEpoch}><ChatProfileProvider><Screens inviteToken={inviteToken}/></ChatProfileProvider></SiteNavigationProvider>;}

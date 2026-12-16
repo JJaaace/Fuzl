@@ -1,6 +1,6 @@
 import type { SavedGroup,SavedSession,SessionListItem } from '@fuzl/planning';
 import { guestTokenSchema } from '@fuzl/planning';
-import { privateRequest } from '../accounts/api';
+import { privateRequest, validateLoadedSession } from '../accounts/api';
 export interface ThreadItem{id:string;title:string;groupId:string;groupName:string;sessionId:string;preview?:string|null}
 export type Connection='connecting'|'live'|'reconnecting'|'disconnected'|'revoked';
 export interface ChatClient{
@@ -35,7 +35,7 @@ export function makeChatClient(token?:string,credential?:string,inviteToken?:str
     if(!response.ok||response.headers.get('content-type')!=='image/webp')throw new Error('Picture unavailable');
     return response.blob();
   }
-  return {token,call,image,groups:signal=>token?privateRequest<SavedGroup[]>(token,'/groups',signal):Promise.resolve([]),session:(id,signal)=>token?privateRequest<SavedSession>(token,`/sessions/${id}`,signal):Promise.reject(new ChatFailure('Only the organizer can open the private session.',403)),
+  return {token,call,image,groups:signal=>token?privateRequest<SavedGroup[]>(token,'/groups',signal):Promise.resolve([]),session:(id,signal)=>token?privateRequest<SavedSession>(token,`/sessions/${id}`,signal).then(validateLoadedSession):Promise.reject(new ChatFailure('Only the organizer can open the private session.',403)),
     sessions:(groupId,signal)=>token?privateRequest<SessionListItem[]>(token,`/groups/${groupId}/sessions`,signal):Promise.resolve([]),
     async watch(id,onVersion,onStatus,signal){
       let failures=0;

@@ -10,7 +10,7 @@ import PlanSoFar,{visibleChatPlan} from './PlanSoFar';
 import {useLayoutPreference} from './layout';
 import ChatRail from './ChatRail';
 import ChatTimeline from './ChatTimeline';
-import { Actions,Avatar,zoneName } from './ChatDetails';
+import { Actions,ChatAvatar,zoneName } from './ChatDetails';
 import Logo from '../ui/Logo';
 import Icon from '../ui/Icon';
 import { useSiteNavigation } from '../ui/SiteNavigation';
@@ -305,7 +305,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
       <button className="quiet mobile-only back-chats" aria-label="Conversation list" onClick={showList}>‹</button>
       <div className="chat-title"><h1 title={thread.title}>{thread.title}</h1>
         <div className="chat-title-meta"><div className="chat-roster-preview" aria-label="Current members">
-          {roster.slice(0,3).map(member=><Avatar key={member.id} id={member.id} name={member.name} client={client} path={avatarPath(id,member)}/>)}
+          {roster.slice(0,3).map(member=><ChatAvatar key={member.id} id={member.id} name={member.name} client={client} path={avatarPath(id,member)}/>)}
           {organizer&&<button type="button" className="quiet roster-invite" aria-label="Invite people" onClick={openInvite}>+</button>}
         </div><p><span className={'signal '+connection} role="status" aria-label={demo?'Simulated connection':connection} title={demo?'Simulated connection':connection}/>
           {[count+(count===1?' person':' people'),thread.destination?.label,zoneName(thread.destination?.timeZone)].filter(Boolean).join(' · ')}</p></div>
@@ -409,7 +409,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         <h2>People</h2>
         {organizer&&<ChatPeopleManagement thread={thread} invite={invite} client={client} demo={demo} onRefresh={async()=>{await refresh();}}/>}
         <div className="chat-members">{thread.members.map(member=><article key={member.id}>
-          <Avatar name={member.name} id={member.id} client={client} path={avatarPath(id,member)}/>
+          <ChatAvatar name={member.name} id={member.id} client={client} path={avatarPath(id,member)}/>
           <strong>{member.name}{member.id===thread.me.id&&<small> · You</small>}</strong>
           {member.role==='organizer'&&<span>Organizer</span>}
           {!member.active?<small>Access ended</small>:(organizer&&member.role!=='organizer'||!organizer&&member.id===thread.me.id)&&

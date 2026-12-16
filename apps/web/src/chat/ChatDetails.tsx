@@ -1,15 +1,11 @@
-import {ChatAsset} from './ChatImages';
-import type {ChatClient} from './client';
 import { useId,useRef } from 'react';
 import type { ReactNode } from 'react';
-import { personAccent } from '../planning/peoplePresentation';
+import Avatar from '../ui/Avatar';
 import Logo from '../ui/Logo';
+import type { ComponentProps } from 'react';
 
-export function Avatar({id,name,client,path}:{id:string|null; name:string;client?:ChatClient;path?:string}){
-  return <span className="chat-avatar" aria-hidden="true" style={id?{background:personAccent(id)}:undefined}>
-    {client&&path&&<ChatAsset key={path} client={client} path={path}/>}
-    {id?name.trim().split(/\s+/).slice(0,2).map(word=>word[0]).join('').toUpperCase():<Logo size={28}/>}
-  </span>;
+export function ChatAvatar(props: ComponentProps<typeof Avatar>) {
+  return props.id ? <Avatar {...props}/> : <span className="chat-avatar" aria-hidden="true"><Logo size={28}/></span>;
 }
 
 export function Actions({label,children}:{label:string;children:ReactNode}){

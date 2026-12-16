@@ -11,6 +11,7 @@ import { takeAuthDestination } from './accounts/google';
 import { captureChatEntry } from './chat/entry';
 import { captureMagicLink } from './accounts/magicLink';
 import './styles.css';
+import './ui/workspace-finish.css';
 import { installTabIcon } from './ui/tabIcon';
 
 const GuestPlan = lazy(() => import('./plans/GuestPlan'));

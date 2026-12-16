@@ -11,12 +11,15 @@ import Icon from '../ui/Icon';
 import SummaryOverview from './SummaryOverview';
 import { factValue, kindLabels, subjectLabel } from './model';
 
-export default function AnalysisPanel({ makePlan = false, draft, sourceVersion = 0, draftIssue, onAccept, controlsVisible = true, previewVisible = true, onPreview, onPreviewCleared, onDismiss, showCharacterCount = true, onReviewSummary, viewKey }: {
+export default function AnalysisPanel({ standalone = false, onSeeExample, onExampleContextChange, makePlan = false, draft, sourceVersion = 0, draftIssue, onAccept, controlsVisible = true, previewVisible = true, onPreview, onPreviewCleared, onDismiss, showCharacterCount = true, onReviewSummary, viewKey }: {
+  standalone?: boolean; onSeeExample?: () => void; onExampleContextChange?: () => void;
   makePlan?: boolean; draft: string; sourceVersion?: number; draftIssue?: string | null; onAccept: (result: AnalysisResponse, request: AnalysisRequest) => boolean | void;
   viewKey?: string;
   onReviewSummary?: () => void; showCharacterCount?: boolean; controlsVisible?: boolean; previewVisible?: boolean; onPreview?: (activation: 'auto' | 'open' | 'stale' | 'ready') => void; onPreviewCleared?: () => void; onDismiss?: () => void;
 }) {
   const hosted = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const lan = typeof window !== 'undefined' && window.location.protocol === 'http:' &&
+    !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
   const [loadingLine, setLoadingLine] = useState(0);
   const [referenceDate, setReferenceDate] = useState('');
   const [accepted, setAccepted] = useState(false);
@@ -51,6 +54,10 @@ export default function AnalysisPanel({ makePlan = false, draft, sourceVersion =
   }, [configurationVersion]);
   const mismatch = submitted !== null && (submittedVersion !== sourceVersion || !sameAnalysisSource(submitted, draft, referenceDate || null, configuration?.provider));
   const tooLong = draft.length > MAX_CONVERSATION_LENGTH;
+  const provider = configuration?.provider === 'gemini' ? 'Google Gemini' : configuration?.provider === 'openai' ? 'OpenAI' : 'the configured AI provider';
+  const disabledReason = draftIssue || (tooLong ? 'Shorten the chat to 6,000 characters or less.' :
+    !draft.trim() ? 'Paste a chat or try an example.' :
+    configurationLoading ? 'Checking the AI connection…' : !configuration ? 'The AI connection is unavailable. Try an example or retry the connection.' : '');
   useEffect(()=>{if(status!=='loading')return;const timer=setInterval(()=>setLoadingLine(n=>(n+1)%homepageCopy.loading.length),2400);return()=>clearInterval(timer);},[status]);
   useEffect(() => {
     if (!result || !focusNewPreview.current) return;
@@ -64,7 +71,7 @@ export default function AnalysisPanel({ makePlan = false, draft, sourceVersion =
   }, [result, previewVisible, mismatch]);
 
   async function analyze() {
-    if (pending.current || !configuration || configurationLoading || draftIssue || !draft.trim() || tooLong) return;
+    if (hosted || lan || onSeeExample || pending.current || !configuration || configurationLoading || draftIssue || !draft.trim() || tooLong) return;
     const controller = new AbortController();
     pending.current = controller;
     const request = { conversation: draft, referenceDate: referenceDate || null, expectedProvider: configuration.provider };
@@ -96,23 +103,28 @@ export default function AnalysisPanel({ makePlan = false, draft, sourceVersion =
     <div className="analysis-controls" hidden={!controlsVisible}>
 
       <form noValidate aria-describedby="analysis-disclosure" onSubmit={(event) => { event.preventDefault(); if(!hosted)void analyze(); }}>
-        {hosted&&<p className="notice">For the friends beta, <a href="/chat">open Conversations</a> to plan with your signed-in group. Pasted imports remain local-only; examples and manual summaries work here.</p>}
-
-        <details className="reference-details"><summary>Conversation date <span className="muted">· optional</span></summary><Field label="Date of the conversation (optional reference)" type="date" value={referenceDate} onChange={(event) => setReferenceDate(event.target.value)} /><p className="note">{makePlan?homepageCopy.dateHint:'When were the messages written? We never assume today or turn an ambiguous “Friday” into an exact date.'}</p></details>
-        <div className="analysis-action-row"><div className="actions"><button ref={submitButton} className="primary analyze-button" type="submit" aria-busy={status === 'loading'} disabled={hosted || !configuration || configurationLoading || status === 'loading' || !!draftIssue || !draft.trim() || tooLong}>{status === 'loading' ? <FuseDots /> : null}{status === 'loading' ? homepageCopy.loading[loadingLine] : homepageCopy.action}<Icon name="arrow" className={status === 'loading' ? 'loading-arrow' : ''} /></button>
+        <details className="reference-details"><summary>{standalone ? 'More options' : <>Conversation date <span className="muted">· optional</span></>}</summary><Field label="Date of the conversation (optional reference)" type="date" value={referenceDate} onChange={(event) => { setReferenceDate(event.target.value); onExampleContextChange?.(); }} /><p className="note">{makePlan?homepageCopy.dateHint:'Add the date the messages were written if you know it.'}</p></details>
+        <div className="analysis-action-row"><div className="actions">
+          {onSeeExample ? <button type="button" className="primary fuse-action analyze-button example-plan-action" onClick={onSeeExample}>See example plan<Icon name="arrow"/></button>
+            : hosted ? <a className="button-link fuse-action beta-chat-action" href="/chat">Plan with friends <Icon name="arrow"/></a>
+            : lan ? <a className="button-link beta-chat-action" href="http://127.0.0.1:5173" target="_blank" rel="noreferrer">Open Fuzl on this Mac <Icon name="arrow"/></a>
+            : <button ref={submitButton} className="primary analyze-button" type="submit" aria-describedby="analysis-action-note" aria-busy={status === 'loading'} disabled={!!disabledReason || status === 'loading'}>{status === 'loading' ? <FuseDots /> : null}{status === 'loading' ? homepageCopy.loading[loadingLine] : homepageCopy.action}<Icon name="arrow" className={status === 'loading' ? 'loading-arrow' : ''} /></button>}
           {status === 'loading' && <button type="button" onClick={() => { pending.current?.abort(); pending.current = null; setStatus('cancelled'); setResult(null); onPreviewCleared?.(); }}>Cancel analysis</button>}
           {result && <button type="button" className="quiet" onClick={() => onPreview?.('open')}>Review last AI result</button>}
         </div>{showCharacterCount && <p className={tooLong ? 'validation-error' : 'character-count'}>{draft.length} / {MAX_CONVERSATION_LENGTH} characters</p>}</div>
+        <p className="note analysis-action-note" id="analysis-action-note">{onSeeExample ? 'Example preview · No sign-in needed' : hosted ? 'Pasted chats can be analyzed locally. Use Conversations to plan together in the beta.' :
+          lan ? 'AI for pasted chats is available at the loopback address on the Mac running Fuzl.' :
+          disabledReason || `Sends your chat and optional date to ${provider}.`}</p>
 
         {errorNotice}
 
-        {draftIssue && <p className="validation-error">{draftIssue}</p>}
+        {(onSeeExample || hosted || lan) && draftIssue && <p className="validation-error">{draftIssue}</p>}
       </form>
       <details className="privacy-details"><summary>Privacy & provider details</summary><p id="analysis-disclosure" className="provider-disclosure">{makePlan?homepageCopy.privacy.intro:<>Sends this draft and optional date to {configuration?.provider==='gemini'?'Google Gemini':configuration?.provider==='openai'?'OpenAI':'the configured AI provider'}.</>}</p><p className="note">The full draft and reference-date input are not saved by Fuzl. Save session separately stores the summary and supporting excerpts. {configuration?.provider === 'gemini' ? 'Unpaid Google content may be used for improvement and human review. Do not send personal, sensitive, or confidential information. Check Free Tier eligibility and quotas in Google AI Studio.' : 'Share only content you intend to send. Review the provider’s data handling before use.'} No automatic provider fallback.</p>{configuration && <p className="note">Selected provider: {configuration.provider} · {configuration.model}</p>}</details>
     </div>
     <div role="status" aria-live="polite" aria-atomic="true" className="request-status">
-      {controlsVisible && configurationLoading && <p className="note">Checking the configured provider…</p>}
-      {configurationError && <><p className="validation-error">{configurationError}</p><button onClick={() => { setConfiguration(null); setConfigurationError(''); setConfigurationLoading(true); setConfigurationVersion((value) => value + 1); }}>Reload provider configuration</button></>}
+      {controlsVisible && !onSeeExample && !hosted && !lan && configurationLoading && <p className="note">Checking the configured provider…</p>}
+      {!onSeeExample && !hosted && !lan && configurationError && <><p className="validation-error">{configurationError}</p><button onClick={() => { setConfiguration(null); setConfigurationError(''); setConfigurationLoading(true); setConfigurationVersion((value) => value + 1); }}>Reload provider configuration</button></>}
       {status === 'loading' && <p className="notice">Analyzing the submitted draft. Your existing summary is kept.</p>}
       {status === 'cancelled' && <p className="notice">Analysis cancelled locally. Your summary was kept. A provider request already started may still use quota.</p>}
       {!controlsVisible && errorNotice}

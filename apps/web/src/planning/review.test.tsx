@@ -45,7 +45,7 @@ test('analysis disclosure precedes submission, reference date is optional, and s
   assert.match(panel, /Make the plan/);
   assert.match(panel, /6000 characters/);
   const app = renderToStaticMarkup(<App />);
-  assert.ok(app.includes('manually authored summary, not AI analysis'));
+  assert.ok(app.includes('Try an example'));
   assert.ok(!app.includes('Not sent or saved'));
 });
 

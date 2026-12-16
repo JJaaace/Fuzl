@@ -67,6 +67,8 @@ export default function SummaryReview({ planned, proposalStale = false, summary,
   },[changed]);
   const lastPerson = useRef<string | null>(null), localEdits = useRef(0), advanced = useRef<HTMLDetailsElement>(null), questions = useRef<HTMLDetailsElement>(null);
   const group = useRef<HTMLDetailsElement>(null);
+  const fullReview = useRef<HTMLDetailsElement>(null);
+  const otherIdeas = useRef<HTMLDetailsElement>(null);
   const root = useRef<HTMLDivElement>(null), facts = useRef<HTMLDetailsElement>(null), people = useRef<HTMLDetailsElement>(null);
   const focusFrame = useRef<number | null>(null);
   useEffect(() => () => { if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current); }, []);
@@ -75,6 +77,7 @@ export default function SummaryReview({ planned, proposalStale = false, summary,
     if (details) { if (advanced.current) advanced.current.open = true; details.open = true; focusAndReveal(details.querySelector('summary')); }
   }
   function takeNextStep(target: SummaryNextStep = next, personId?: string) {
+    if (fullReview.current) fullReview.current.open = true;
     if(target.kind==='tools'){const tools=root.current?.querySelector<HTMLDetailsElement>('.planning-tools');if(tools){tools.open=true;focusAndReveal(tools.querySelector('button:not(:disabled)')??tools.querySelector('summary'));}return;}
     if (target.kind === 'save') { if (saveAction) saveAction.onClick(); else revealDetails(facts.current); return; }
     let card: HTMLElement | undefined;
@@ -105,9 +108,22 @@ export default function SummaryReview({ planned, proposalStale = false, summary,
       focusAndReveal(container?.querySelector<HTMLElement>(date ? '.fact-form input[type=date]' : '.fact-form input') ?? null);
     });
   }
+  function reviewProposal() {
+    if (next.kind !== 'save') { takeNextStep(); return; }
+    if (fullReview.current) fullReview.current.open = true;
+    revealDetails(facts.current);
+  }
   return <div className="summary-review" data-active={active} ref={root} onInputCapture={() => {localEdits.current++;}} onClickCapture={() => { if (shortcutNotice) setShortcutNotice(''); }}>
-    {planned&&<PlannerResult plan={planned} stale={proposalStale} saveAction={saveAction} reviewLabel={next.label} onReview={()=>takeNextStep()}/>}
-    {planned?<details className="planner-other-ideas"><summary>{homepageCopy.proposal.other}</summary><PlanOutings summary={summary} sample={sourceKind==='sample'} sampleId={sampleId} context={{...proposal,getEditRevision:()=> (proposal?.getEditRevision?.()??0)+localEdits.current}} saveAction={saveAction} onClarify={()=>takeNextStep()} clarifyLabel={next.label}/></details>:<PlanOutings summary={summary} sample={sourceKind==='sample'} sampleId={sampleId} context={{...proposal,getEditRevision:()=> (proposal?.getEditRevision?.()??0)+localEdits.current}} saveAction={saveAction} onClarify={()=>takeNextStep()} clarifyLabel={next.label}/>}
+    {planned&&<PlannerResult plan={planned} stale={proposalStale} saveAction={saveAction}
+      reviewLabel={next.kind === 'save' ? 'Review planning facts' : next.label}
+      onReview={reviewProposal}
+      onFind={() => {
+        if (!otherIdeas.current) return;
+        otherIdeas.current.open = true;
+        otherIdeas.current.querySelector<HTMLButtonElement>('[data-find-local]')?.click();
+      }} localReview/>}
+    {planned?<details ref={otherIdeas} className="planner-other-ideas"><summary>{homepageCopy.proposal.other}</summary><PlanOutings summary={summary} sample={sourceKind==='sample'} sampleId={sampleId} context={{...proposal,getEditRevision:()=> (proposal?.getEditRevision?.()??0)+localEdits.current}} saveAction={saveAction} onClarify={()=>takeNextStep()} clarifyLabel={next.label}/></details>:<PlanOutings summary={summary} sample={sourceKind==='sample'} sampleId={sampleId} context={{...proposal,getEditRevision:()=> (proposal?.getEditRevision?.()??0)+localEdits.current}} saveAction={saveAction} onClarify={()=>takeNextStep()} clarifyLabel={next.label}/>}
+    <details ref={fullReview} className="plan-review-disclosure" open={planned ? undefined : true}><summary>Plan details</summary>
     {shortcutNotice&&<p role="status">{shortcutNotice}</p>}
     <AskFuzl summary={summary} sample={sourceKind==='sample'} context={{...proposal,getEditRevision:()=> (proposal?.getEditRevision?.()??0)+localEdits.current}} onEdit={id=>takeNextStep({kind:'fact',id,label:'Edit fact',hint:''})} onSource={id=>{
       if(advanced.current)advanced.current.open=true;if(facts.current)facts.current.open=true;
@@ -182,5 +198,6 @@ export default function SummaryReview({ planned, proposalStale = false, summary,
         <button onClick={() => setNewFact(blankFact(newKind, newRecordId()))}>Add information</button>
       </div>}
     </details></details>
+    </details>
   </div>;
 }

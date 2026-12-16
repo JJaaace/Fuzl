@@ -13,10 +13,13 @@ import { chatThreadSchema } from '@fuzl/planning';
 import type { ChatClient,ThreadItem } from './client';
 import type { OutboxMessage } from './messageState';
 import ChatRoom from './ChatRoom';
+import ChatWelcome from './ChatWelcome';
+import { useChatProfile } from '../accounts/ChatProfileProvider';
 import Icon from '../ui/Icon';
 import Logo from '../ui/Logo';
 import DotField from '../ui/DotField';
 export default function ChatApp({client,initialId='',initialGroup='',initialSession='',demo=false,signOut,onOpenSession}:{signOut?:()=>void;onOpenSession?:(saved:SavedSession,focusOuting?:boolean)=>void;client:ChatClient;initialId?:string;initialGroup?:string;initialSession?:string;demo?:boolean}){
+  const profile = useChatProfile();
   const [listOpen,setListOpen]=useState(!initialId&&!initialGroup);
   const [sidebarOpen,toggleSidebar]=useLayoutPreference('conversations');
   const sidebarDesktop=useDesktopRail(851);
@@ -69,7 +72,9 @@ export default function ChatApp({client,initialId='',initialGroup='',initialSess
     const existing=session&&threads.find(thread=>thread.sessionId===session);
     if(existing){open(existing.id);manageDialog.current?.close();return;}
     if(!canLeave())return;
+    if (!groups.length && client.token) { manageGroups(); return; }
     setGroupId(group);
+    setDisplayName(current => current || profile?.name || '');
     setSessionId(session);
     setSavedSessions([]);
     setSessionError('');
@@ -80,7 +85,7 @@ export default function ChatApp({client,initialId='',initialGroup='',initialSess
   function manageGroups(){setManaging(true);manageDialog.current?.showModal();}
   const existingChat=sessionId?threads.find(thread=>thread.sessionId===sessionId):undefined;
   const onGroupsChanged=()=>setReload(n=>n+1);
-  return <div ref={shell} className={'chat-shell'+(listOpen?' show-list':'')+(demo?' demo-shell':'')} onClickCapture={event=>{
+  return <div ref={shell} className={'chat-shell'+(listOpen?' show-list':'')+(demo?' demo-shell':'')+(!selected&&!creating?' is-chat-home':'')} onClickCapture={event=>{
     const anchor=(event.target as Element).closest('a');
     if(anchor&&anchor.getAttribute('href')?.startsWith('/')&&!canLeave())event.preventDefault();
   }}>
@@ -88,7 +93,7 @@ export default function ChatApp({client,initialId='',initialGroup='',initialSess
     <header className="chat-app-header">
       <a className="brand" href="/" aria-label="Fuzl Home"><Logo size={32}/><span>Fuzl</span></a>
       <PrimaryNavigation current="conversations"/>
-      {signOut?<ChatAccount client={client} logout={signOut} onSave={()=>setReload(n=>n+1)}/>:!demo&&<AccountSignIn/>}
+      {signOut?<ChatAccount logout={signOut} onSave={()=>setReload(n=>n+1)}/>:!demo&&<AccountSignIn/>}
     </header>
     <div className="chat-layout">
       <ChatRail id="chat-sidebar" side="left" open={!sidebarDesktop||!selected||creating||sidebarOpen}
@@ -100,9 +105,9 @@ export default function ChatApp({client,initialId='',initialGroup='',initialSess
           <Icon name="chat"/><span>{t.title}<small className="chat-choice-preview" title={t.groupName}>{t.preview??t.groupName}</small></span>
         </button>)}
         {!listReady&&!error&&<p role="status">Loading chats…</p>}
-        {listReady&&!threads.length&&<p>Start a chat in your group or open an invitation.</p>}
+
         <div className="chat-links">
-          <details><summary>Troubleshooting</summary><button className="quiet" onClick={()=>setReload(n=>n+1)}>Refresh conversations</button></details>
+          {error&&<button type="button" className="quiet" onClick={()=>{setError('');setReload(n=>n+1);}}>Retry loading chats</button>}
           {client.token&&<button type="button" className="quiet" onClick={manageGroups}>Manage groups</button>}
         </div>
         {error&&listOpen&&<p role="alert">{error}</p>}
@@ -121,6 +126,8 @@ export default function ChatApp({client,initialId='',initialGroup='',initialSess
       </select></label>}
       {sessionError&&<p role="status">{sessionError}</p>}
       {existingChat&&<button type="button" onClick={()=>open(existingChat.id)}>Open existing chat</button>}
-      <label className="field">Outing name<input required maxLength={100} value={title} placeholder="Friday night" onChange={e=>setTitle(e.target.value)}/></label><label className="field">Outing destination<input maxLength={100} value={destination} onChange={e=>setDestination(e.target.value)} placeholder="Nashville, TN"/></label><label className="field">Outing time zone<select value={timeZone} onChange={e=>setTimeZone(e.target.value)}><option>America/Chicago</option><option>America/New_York</option><option>America/Denver</option><option>America/Los_Angeles</option></select></label><label className="field">Your conversation name<input required maxLength={60} value={displayName} placeholder="Alex" onChange={e=>setDisplayName(e.target.value)}/></label>{sessionId&&<p className="note">Connected to the selected saved session. Its private facts and sources will not be copied into chat.</p>}<button className="primary" disabled={busy||!title.trim()||!displayName.trim()||!groupId||!!existingChat}>{busy?'Creating…':'Create chat'}</button><button type="button" className="quiet" onClick={()=>{setCreating(false);setListOpen(!selected);}}>Cancel</button></form></section>:selected?<ChatRoom showList={()=>setListOpen(true)} key={selected} id={selected} client={client} demo={demo} draft={drafts[selected]??''} media={media[selected]??emptyChatDraft} onMedia={value=>setMedia(old=>({...old,[selected]:value}))} onDraft={text=>setDrafts(old=>({...old,[selected]:text}))} outbox={outboxes[selected]??[]} onOutbox={updateOutbox} onRenamed={onGroupsChanged} onOpenSession={onOpenSession} onGroupConversation={create}/>:<section className="chat-welcome"><h1>A place to figure it out.</h1><p>Choose an outing conversation. Plans, votes and RSVPs stay connected to its saved session.</p>{groups.length>0?<button className="primary" onClick={()=>create()}>New chat</button>:client.token?<button className="primary" onClick={manageGroups}>Create a group</button>:<p>Ask the organizer to invite you to a conversation.</p>}</section>}{error&&!listOpen&&<p role="alert" className="validation-error">{error}</p>}</main></div>
+      <label className="field">Outing name<input required maxLength={100} value={title} placeholder="Friday night" onChange={e=>setTitle(e.target.value)}/></label><label className="field">Outing destination<input maxLength={100} value={destination} onChange={e=>setDestination(e.target.value)} placeholder="Nashville, TN"/></label><label className="field">Outing time zone<select value={timeZone} onChange={e=>setTimeZone(e.target.value)}><option>America/Chicago</option><option>America/New_York</option><option>America/Denver</option><option>America/Los_Angeles</option></select></label><label className="field">Your conversation name<input required maxLength={60} value={displayName} placeholder="Alex" onChange={e=>setDisplayName(e.target.value)}/></label>{sessionId&&<p className="note">Connected to the selected saved session. Its private facts and sources will not be copied into chat.</p>}<button className="primary" disabled={busy||!title.trim()||!displayName.trim()||!groupId||!!existingChat}>{busy?'Creating…':'Create chat'}</button><button type="button" className="quiet" onClick={()=>{setCreating(false);setListOpen(!selected);}}>Cancel</button></form></section>:selected?<ChatRoom showList={()=>setListOpen(true)} key={selected} id={selected} client={client} demo={demo} draft={drafts[selected]??''} media={media[selected]??emptyChatDraft} onMedia={value=>setMedia(old=>({...old,[selected]:value}))} onDraft={text=>setDrafts(old=>({...old,[selected]:text}))} outbox={outboxes[selected]??[]} onOutbox={updateOutbox} onRenamed={onGroupsChanged} onOpenSession={onOpenSession} onGroupConversation={create}/>:error ? <section className="chat-access"><h1>Couldn’t load chats</h1><p role="alert">{error}</p><button onClick={()=>{setError('');setReload(n=>n+1);}}>Try again</button></section>
+      :!listReady ? <p className="chat-access" role="status">Loading chats…</p>
+      :<ChatWelcome recent={threads[0]} onOpen={open} onCreate={groups.length || client.token && onOpenSession ? () => create() : undefined}/>}</main></div>
   </div>;
 }

@@ -6,7 +6,7 @@ import {avatarPath} from './MentionOptions';
 import { Fragment, useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import type { ChatMessage,ChatThread,ChatRequest } from '@fuzl/planning';
-import { Actions,Avatar,zoneName } from './ChatDetails';
+import { Actions,ChatAvatar,zoneName } from './ChatDetails';
 
 interface Props {
   client:ChatClient; thread:ChatThread; metadata?:string|null; messages:ChatMessage[]; demo:boolean;
@@ -57,7 +57,7 @@ export default function ChatTimeline({client,thread,metadata,messages,demo,onDel
     const message=<Fragment key={m.id}>
       {separator&&<div className="chat-date">{date===today?'Today':date}</div>}
       <article className={'chat-message kind-'+m.kind+(mine?' is-mine':'')+(grouped?' is-grouped':'')} data-chat-message={m.id}>
-        {!mine&&<Avatar id={m.memberId} name={author} client={client} path={avatarPath(thread.id,member)}/>}
+        {!mine&&<ChatAvatar id={m.memberId} name={author} client={client} path={avatarPath(thread.id,member)}/>}
         <div className="chat-line">
           {!grouped&&<header><strong>{mine?'You':author}</strong><time dateTime={m.createdAt}>{time.format(stamp)}</time></header>}
           <div className="chat-bubble">

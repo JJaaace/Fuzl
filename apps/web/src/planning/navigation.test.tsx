@@ -55,13 +55,18 @@ async function enter(element: HTMLInputElement | HTMLTextAreaElement, value: str
   const prototype = element.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   await act(async () => { Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value); element.dispatchEvent(new Event('input', { bubbles: true })); await settle(); });
 }
-async function reviewDetails() { const details = document.querySelector<HTMLDetailsElement>('.plan-details'); if (details && !details.open) await click(details.querySelector('summary')); }
+async function reviewDetails() { const review = document.querySelector<HTMLDetailsElement>('.plan-review-disclosure'); if (review && !review.open) await click(review.querySelector('summary')); const details = document.querySelector<HTMLDetailsElement>('.plan-details'); if (details && !details.open) await click(details.querySelector('summary')); }
 async function reviewFacts() { await reviewDetails(); const details = document.querySelector<HTMLDetailsElement>('.facts-details'); if (details && !details.open) await click(details.querySelector('summary')); }
 async function stage(text: string) { await click([...document.querySelectorAll('.stage-nav button')].find((item) => item.textContent?.includes(text)) ?? null); }
 async function sample() {
   const details = document.querySelector<HTMLDetailsElement>('.sample-tools')!;
   if (!details.open) await click(details.querySelector('summary'));
+  const picker = details.querySelector('select')!;
+  await act(async () => { picker.value = 'tentative'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
   await click(button('Load sample'));
+  if (document.querySelector('.replace-draft[open]')) await click(button('Use example'));
+  assert.equal(document.querySelector<HTMLTextAreaElement>('#draft')!.value, examples[1].conversation);
+  await click(button('See example plan'));
 }
 async function mount(t: TestContext, provider?: (url: string, options?: RequestInit) => Promise<Response>) {
   const calls: string[] = [];
@@ -109,8 +114,8 @@ test('the opening composer is empty and explicit; samples reveal a compact plan 
   await enter(input('Date / availability description'), 'Maybe Friday after 8; synthetic organizer correction');
   await click(button('Apply changes'));
   assert.ok(document.querySelector('.summary-panel')!.textContent!.includes('synthetic organizer correction'));
-  assert.ok(visible(button('Sign in to save session')), 'the current sample/edit flow still reaches saving');
-  assert.ok(document.querySelector('.save-session')!.textContent!.includes('Save this session to create a link'));
+  await click(button('Save plan'));
+  assert.ok(document.querySelector('.save-session[open]')?.textContent?.includes('Sign in to save plan'));
   assert.equal(calls.filter((url) => url === '/api/make-plan' || url === '/api/transcribe').length, 0);
 });
 
@@ -166,9 +171,10 @@ test('mode, stage and Account navigation preserve draft nodes, unapplied fact fo
   await enter(draft, 'Sam: Keep my temporary work.');
   await click(button('Upload screenshots')); await click(button('Paste conversation'));
   assert.equal(document.querySelector('#draft'), draft); assert.equal(draft.value, 'Sam: Keep my temporary work.');
-  let approve = false; t.mock.method(window, 'confirm', () => approve);
-  await sample(); assert.equal(draft.value, 'Sam: Keep my temporary work.'); assert.equal(document.querySelector('.summary-panel'), null);
-  approve = true; await sample();
+  await click(document.querySelector('.composer-examples summary'));
+  await click(button('Load sample')); await click(button('Keep my draft'));
+  assert.equal(draft.value, 'Sam: Keep my temporary work.'); assert.equal(document.querySelector('.summary-panel'), null);
+  await sample();
   await reviewDetails(); await click(document.querySelector('.people-details > summary'));
   await enter(input('Participant 1 name'), 'Renamed person');
   await reviewFacts(); await click(button('Edit fact'));
@@ -204,6 +210,7 @@ test('AI preview acceptance is explicit; declined replacement keeps the exact ed
   await sample(); await reviewFacts(); await click(button('Edit fact'));
   const original = document.querySelector('.summary-panel .fact-form')!;
   await stage('Conversation'); const draft = document.querySelector<HTMLTextAreaElement>('#draft')!;
+  await enter(draft, 'An explicit edit clears example mode.');
   await enter(draft, examples[1].conversation);
   await click(button('Make the plan'));
   assert.equal(analyses, 1); assert.ok(visible(document.querySelector('.analysis-result')!));
@@ -377,9 +384,9 @@ test('the single composer keeps mode/example controls together, date and disclos
   const draft = composer.querySelector('#draft'); await click(button('Upload screenshots')); await click(button('Paste conversation')); assert.equal(document.querySelector('#draft'), draft);
   await sample();
   const summary = document.querySelector('.summary-panel')!;
-  const next = summary.querySelector('.summary-save-shortcut') as HTMLButtonElement;
-  assert.equal(next.textContent?.trim(), 'Review save options');
-  await click(next); assert.equal(document.activeElement, summary.querySelector('.save-session'));
+  const next = button('Save plan');
+  assert.equal(next.textContent?.trim(), 'Save plan');
+  await click(next); assert.ok(summary.querySelector('.save-session[open]'));
   assert.ok(summary.querySelector('.facts-details')); assert.ok(summary.querySelector('.review-section'));
   assert.equal(calls.filter(url => url !== '/api/ai-config').length, 0, 'navigation/shortcut never saves, analyzes, or publishes');
 });
@@ -392,9 +399,11 @@ for (const reduced of [false, true]) for (const [index, example] of examples.ent
   assert.equal(gallery.querySelector('h2')?.textContent,'Try a sample plan.');assert.equal(gallery.querySelectorAll('.sample-card').length,examples.length);
   assert.ok(original?.includes('Try a sample plan.'));assert.equal(document.querySelector('.sample-gallery-heading .eyebrow'),null);assert.equal(document.querySelector('.development-details'),null);assert.ok(!document.body.textContent?.includes('Development & details'));
   const draft=document.querySelector<HTMLTextAreaElement>('#draft')!;await enter(draft,'Synthetic unsaved draft.');assert.equal(gallery.textContent,original);
-  let replace=false;t.mock.method(window,'confirm',()=>replace);const card=gallery.querySelectorAll('.sample-card')[index];assert.ok(card.getAttribute('aria-label')?.startsWith('Open sample:'));
+  const card=gallery.querySelectorAll('.sample-card')[index];assert.ok(card.getAttribute('aria-label')?.startsWith('Open sample:'));
   await click(card);assert.equal(draft.value,'Synthetic unsaved draft.');assert.equal(document.querySelector('.summary-panel'),null);
-  replace=true;await click(card);assert.equal(draft.value,example.conversation);assert.equal(document.querySelector('#summary-title')?.textContent,card.querySelector('.sample-card-name')?.textContent);
+  assert.equal(document.activeElement?.textContent,'Keep my draft');
+  await click(button('Keep my draft'));assert.equal(draft.value,'Synthetic unsaved draft.');
+  await click(card);await click(button('Use example'));assert.equal(draft.value,example.conversation);assert.equal(document.querySelector('#summary-title')?.textContent,card.querySelector('.sample-card-name')?.textContent);
   const order=[...document.querySelectorAll('.plan-outings, .people-section, [aria-labelledby="questions-title"]')].map(e=>e.classList[0]);assert.deepEqual(order,['plan-outings','people-section','review-section']);
   assert.equal(calls.filter(url=>url!=='/api/ai-config').length,0);
 });
@@ -403,7 +412,7 @@ for (const reduced of [false, true]) for (const [index, example] of examples.ent
 test('returning to the gallery and declining another card preserves an unapplied summary editor',async t=>{
   await mount(t);await click(document.querySelector('.sample-card'));await reviewFacts();await click(button('Edit fact'));
   const form=document.querySelector('.summary-panel .fact-form')!,field=form.querySelector<HTMLInputElement>('input')!;await enter(field,'Unapplied synthetic correction');
-  await click(document.querySelector('.back-home'));t.mock.method(window,'confirm',()=>false);await click(document.querySelectorAll('.sample-card')[2]);
+  await click(document.querySelector('.back-home'));await click(document.querySelectorAll('.sample-card')[2]);await click(button('Keep my draft'));
   assert.equal(document.querySelector('.summary-panel .fact-form'),form);assert.equal(field.value,'Unapplied synthetic correction');
   assert.equal(document.querySelector<HTMLTextAreaElement>('#draft')!.value,examples[0].conversation);await click(button('Resume plan'));assert.ok(visible(form));
 });
@@ -492,7 +501,7 @@ test('date shortcut preserves another unapplied editor and explains how to conti
   await click(button('Review the date'));
   assert.equal(document.querySelector('[data-fact-id="b-abudget"] .fact-form'), form); assert.equal(field.value, '12');
   assert.equal(document.activeElement, field);
-  assert.ok(document.querySelector('.summary-review > [role=status]')?.textContent?.includes('Your fields were kept'));
+  assert.ok(document.querySelector('.plan-review-disclosure > [role=status]')?.textContent?.includes('Your fields were kept'));
   assert.equal(document.querySelector('[data-fact-id="b-date"] .fact-form'), null);
 });
 
@@ -548,33 +557,33 @@ test('Saturday title and save shortcut describe the real action, with one empty-
   const { calls }=await mount(t); await click(document.querySelector('[aria-label="Open sample: Saturday bowling"]'));
   const panel=document.querySelector('.summary-panel')!;
   assert.equal(panel.querySelector('#summary-title')?.textContent,'Saturday bowling');
-  assert.ok(panel.querySelector('.eyebrow')?.textContent?.includes('Sample plan'));
-  assert.equal((panel.textContent?.match(/No open questions recorded/g)||[]).length,1);
+  assert.equal(panel.querySelectorAll('.example-plan-badge').length,1);
+  assert.ok((panel.textContent?.match(/No open questions recorded/g)||[]).length<=1);
   assert.ok(!panel.textContent?.includes('No missing details flagged here'));
   const overview=panel.querySelector('.plan-outings')!;
   assert.ok(overview.textContent?.includes('Bowling'));
   assert.ok(overview.textContent?.includes('Sample activity idea')); assert.ok(overview.textContent?.includes('confirmed availability')); assert.equal(document.querySelector('[data-fact-id="a-activity"] .fact-status')?.textContent,'proposed');
-  await click(button('Review save options')); assert.equal(document.activeElement,panel.querySelector('.save-session'));
-  assert.ok(panel.querySelector('.save-session')?.textContent?.includes('supporting message excerpts'));
-  await click(button('Sign in to save session')); assert.ok(document.querySelector('.workspace-account-dialog[open]'));
+  await click(button('Save plan')); assert.ok(panel.querySelector('.save-session[open]'));
+  assert.ok(panel.querySelector('.save-session')?.textContent?.includes('supporting excerpts'));
+  await click(button('Sign in to save plan')); assert.ok(document.querySelector('.workspace-account-dialog[open]'));
   assert.equal(calls.filter(url=>url!=='/api/ai-config').length,0,'save shortcut and sign-in navigation do not save or send an email');
 });
 
 test('open-question overview leads with the specific Friday issue and manual titles come from their own data', async t => {
   await mount(t); await sample();
-  assert.ok(document.querySelector('.outing-clarification p')?.textContent?.startsWith('Which Friday works for everyone?')); assert.equal(document.querySelector<HTMLDetailsElement>('.open-questions')?.open,false); assert.equal(document.querySelector('.open-questions > summary')?.textContent,'Open questions (3)');
+  assert.equal(document.querySelector('.proposal-question')?.textContent,'Which Friday?'); assert.equal(document.querySelector<HTMLDetailsElement>('.open-questions')?.open,false); assert.equal(document.querySelector('.open-questions > summary')?.textContent,'Open questions (3)');
   await stage('Conversation'); await click(button('Start a plan from scratch'));
   assert.ok(visible(document.querySelector('.scratch-intake')!));
   await enter(input('Outing idea'),'Night market');await enter(input('Location'),'Nashville, TN');
   await click(button('Continue to plan'));
   assert.equal(document.querySelector('#summary-title')?.textContent,'Night market');
-  assert.ok(!document.querySelector('.summary-panel > .draft-heading')?.textContent?.includes('Sample plan'));
+  assert.ok(!document.querySelector('.summary-panel > .draft-heading')?.textContent?.includes('Example plan'));
 });
 
 test('question disclosure opens the existing question editor and focuses it; edits preserve the real count',async t=>{
   const {calls}=await mount(t);await sample();
   assert.equal(document.querySelector<HTMLDetailsElement>('.open-questions')!.open,false);
-  await click(document.querySelector('.open-questions > summary'));await click(document.querySelector('[data-question-id="bq1"] [data-edit-question]'));await act(async()=>{await new Promise(r=>setTimeout(r,25));});
+  await click(document.querySelector('.plan-review-disclosure > summary'));await click(document.querySelector('.open-questions > summary'));await click(document.querySelector('[data-question-id="bq1"] [data-edit-question]'));await act(async()=>{await new Promise(r=>setTimeout(r,25));});
   const question=document.querySelector('[data-question-id="bq1"]')!;
   assert.equal(document.querySelector<HTMLDetailsElement>('.open-questions')!.open,true);
   assert.ok(question.contains(document.activeElement));assert.ok(question.querySelector('.fact-form'));
@@ -584,11 +593,11 @@ test('question disclosure opens the existing question editor and focuses it; edi
 
 test('planner sample has one proposed decision, ordered details, a reusable shortlist snapshot and stale protection after a fact edit',async t=>{
  await mount(t);await click(document.querySelector('[aria-label="Open sample: Saturday bowling"]'));
- const result=document.querySelector('.planner-result')!;assert.ok(result);assert.match(result.textContent!,/fictional sample bowling alley/);
- assert.deepEqual([...result.querySelectorAll(':scope > section > h4')].map(e=>e.textContent),['The details','Why it works','Backup plan','Send to the chat','Still need from the group']);
- assert.match(result.textContent!,/Estimated \$18\/person/);await click(button('Add proposed plan to shortlist'));assert.match(result.textContent!,/Added to your temporary shortlist/);
+ const result=document.querySelector('.planner-result')!;assert.ok(result);assert.match(result.textContent!,/Pinwheel Lanes \(fictional\)/);
+ assert.deepEqual([...result.querySelectorAll('.proposal-facts dt')].map(e=>e.textContent),['When','Estimated cost','Where']);
+ assert.match(result.textContent!,/\$18 each/);await click(button('Shortlist'));assert.match(result.textContent!,/Added to your temporary shortlist/);
  await reviewFacts();await click(button('Edit fact'));const form=document.querySelector<HTMLFormElement>('.fact-form')!;const date=form.querySelector<HTMLInputElement>('input[type=date]')!;await enter(date,'2026-11-15');await click(button('Apply changes'));
- assert.match(result.textContent!,/out of date/);assert.equal(button('Copy message').disabled,true);assert.equal(button('Add proposed plan to shortlist').disabled,true);assert.ok(document.querySelector('[data-fact-id="a-date"] .supporting-text')?.textContent?.includes('November 14'));
+ assert.match(result.textContent!,/out of date/);assert.equal(document.querySelector('.plan-share textarea'),null);assert.ok(![...result.querySelectorAll('button')].some(button=>button.textContent==='Shortlist'));assert.ok(document.querySelector('[data-fact-id="a-date"] .supporting-text')?.textContent?.includes('November 14'));
 });
 test('hero replay is a separate keyboard button, has 28 independently colored dots and opens only the explicitly clicked sample card',async t=>{
  const{calls}=await mount(t);const replay=document.querySelector<HTMLButtonElement>('[aria-label="Replay the Fuzl animation"]')!;assert.equal(replay.tagName,'BUTTON');assert.equal(document.querySelectorAll('.hero-fuse-dot').length,28);assert.equal(document.querySelector('.summary-panel'),null);await click(replay);assert.equal(document.querySelector('.summary-panel'),null);

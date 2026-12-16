@@ -37,7 +37,7 @@ export function ChatAsset({client,path,alt='',width,height,thumbnail=false}:{
     return()=>{observer?.disconnect();controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
   },[client,path]);
   return <span className={thumbnail?'chat-attachment-asset':'chat-image-asset'} ref={host} style={thumbnail&&width&&height?{aspectRatio:`${width} / ${height}`}:undefined}>
-    {url?<img src={url} alt={alt} width={width} height={height}/>:thumbnail?<small>{failed?'Image unavailable':'Loading image…'}</small>:null}
+    {url&&!failed?<img src={url} alt={alt} width={width} height={height} onError={()=>setFailed(true)}/>:thumbnail?<small>{failed?'Image unavailable':'Loading image…'}</small>:null}
   </span>;
 }
 

@@ -330,3 +330,18 @@ main.chat-main {margin:0;max-width:none;overflow:auto;min-height:0}
 @media(max-width:850px){.chat-account {font-size:12px}.chat-app-header nav {column-gap:9px}}
 .chat-choice>span {min-width:0}
 .chat-choice-preview {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-profile-dialog form {display:grid;gap:12px}
+.chat-profile-dialog h2,.chat-profile-dialog p,.chat-profile-dialog .profile-preview {margin:0}
+@media(max-width:700px){
+  .chat-shell .chat-app-header {flex-wrap:wrap;column-gap:8px}
+  .chat-shell .chat-app-header .workspace-nav {width:auto;margin:0;order:0;column-gap:8px}
+  .chat-shell .chat-app-header .brand {margin-right:0}
+  .chat-shell .chat-app-header .nav-button {white-space:nowrap}
+  .chat-shell .chat-account {margin-left:auto}
+  .chat-shell .chat-account summary::after {display:none}
+}
+@media(max-width:390px){
+  .chat-shell .chat-app-header .nav-button {font-size:11px;min-height:44px;display:flex;align-items:center}
+  .chat-shell .chat-app-header .workspace-nav {column-gap:6px}
+  .chat-shell .chat-account {font-size:11px}
+}

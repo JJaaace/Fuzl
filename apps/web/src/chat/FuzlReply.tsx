@@ -1,9 +1,18 @@
 import type { ChatRequest,ChatThread } from '@fuzl/planning';
 import { Ideas,presentChatPlan } from './PlanCard';
 
-export default function FuzlReply({request,thread,demo,onPlan,onDraft,onSource,onTime}:{
-  request:ChatRequest;thread:ChatThread;demo:boolean;onPlan:()=>void;onDraft:(text:string)=>void;onSource:(id:string)=>void;onTime?:()=>void;
+export default function FuzlReply({request,thread,demo,onPlan,onDraft,onSource,onTime,onAsk}:{
+  request:ChatRequest;thread:ChatThread;demo:boolean;onPlan:()=>void;onDraft:(text:string)=>void;onSource:(id:string)=>void;onTime?:()=>void;onAsk:(id:string)=>void;
 }){
+  if(request.state==='stale')return <><p>Chat or planning details changed after this reply.</p>
+    <button className="quiet" onClick={onPlan}>View current plan →</button></>;
+  if(request.answer){
+    const answer=request.answer;
+    return <><p>{answer.text}</p>
+      {answer.choices.map(person=><button key={person.id} onClick={()=>onAsk(person.id)}>Ask about {person.name}</button>)}
+      {answer.items.map(item=><div key={item.factId}><p>{item.text}</p>{item.sourceIds.map(source=>request.sourceMessages[source]&&
+        <button className="quiet" key={source} onClick={()=>onSource(request.sourceMessages[source])}>Source →</button>)}</div>)}</>;
+  }
   if(request.image)return <div className="chat-vision-reply">
     <strong>{demo?'Simulated image reading':'Image reading · review needed'}</strong>
     {request.image.observations.length ? <ul>{request.image.observations.map((entry,index)=><li key={index}>
@@ -21,8 +30,8 @@ export default function FuzlReply({request,thread,demo,onPlan,onDraft,onSource,o
     <p><strong>{request.state==='applied'?'Applied by the organizer':idea?details.title:'Planning facts ready'}</strong></p>
     {idea&&<p>{idea.fit==='does-not-fit'?'This idea conflicts with a firm requirement.':idea.why} {details.date?details.when+'. ':''}{plan.followUp}</p>}
     {idea&&<Ideas plan={plan} thread={thread} demo={demo} brief onPlan={onPlan}/>}
-    <button className="quiet" onClick={onPlan}>View plan →</button>
-    {onTime&&plan.summary.facts.some(f=>f.kind==='schedule'&&f.extraction?.scope!=='historical')&&<button className="quiet" onClick={onTime}>Change time</button>}
-    {idea&&<button className="quiet" onClick={()=>onDraft(`What about ${idea.activity}?${details.date?' '+details.when+'.':''} ${plan.followUp}`)}>Draft group message</button>}
+    <div className="fuzl-reply-actions"><button className="quiet fuzl-reply-chip" onClick={onPlan}>View plan →</button>
+    {onTime&&plan.summary.facts.some(f=>f.kind==='schedule'&&f.extraction?.scope!=='historical')&&<button className="quiet fuzl-reply-chip" onClick={onTime}>Change time</button>}
+    {idea&&<button className="quiet fuzl-reply-chip" onClick={()=>onDraft(`What about ${idea.activity}?${details.date?' '+details.when+'.':''} ${plan.followUp}`)}>Draft group message</button>}</div>
   </>;
 }

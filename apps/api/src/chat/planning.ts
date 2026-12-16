@@ -58,9 +58,13 @@ export class ChatPlanner{
   async run(actor:ChatActor,id:string,input:ChatRequestInput,outer:AbortSignal){
     const snapshot=await this.store.begin(actor,id,input);
     if(snapshot.existing)return this.store.requestDTO(snapshot.job,snapshot.thread);
-    const controller=new AbortController(),signal=AbortSignal.any([controller.signal,outer,AbortSignal.timeout(50000)]),abort=()=>controller.abort();outer.addEventListener('abort',abort,{once:true});this.running.set(input.requestId,controller);
+    const controller=new AbortController(),signal=AbortSignal.any([controller.signal,outer,AbortSignal.timeout(50000)]),abort=()=>controller.abort();
+    if(outer.aborted)abort();else outer.addEventListener('abort',abort,{once:true});
+    this.running.set(input.requestId,controller);
     let stage:'recorded_answer'|'image_reading'|'extraction'|'validation'|'idea_selection'|'fit_check'|'receipt'='recorded_answer';
+    let reusableExtraction:AnalysisResponse|undefined;
     try{
+      signal.throwIfAborted();
       if(input.kind==='question'&&!input.imageId){
         const shared=normalizeNativeMeaning(savedSummarySchema.parse(snapshot.thread.sharedSummary),snapshot.thread.members);
         const answer=answerRecordedPlan(shared,input.question!,input.participantId);
@@ -91,7 +95,13 @@ export class ChatPlanner{
       const context=nativeContext(snapshot);await this.store.db.chatRequest.update({where:{id:input.requestId},data:{contextHash:baseline.version,sourceVersions:context.lines.map(line=>({id:line.messageId,version:snapshot.messages.find(m=>m.id===line.messageId)!.changeVersion}))}});if(!context.lines.length)throw new ExtractionError(422,'chat_messages_needed','Add an outing message first. Questions and Fuzl responses are not extracted as new claims.');
       this.total++;this.attempts.push({at:time,member:snapshot.me.id});
       stage='extraction';
-      let response=analysisResponseSchema.parse(await this.extract({conversation:context.conversation,expectedProvider:'gemini',referenceDate:input.referenceDate??null},signal));
+      const previous=input.retryOf?await this.store.db.chatRequest.findFirst({
+        where:{id:input.retryOf,threadId:id,memberId:snapshot.me.id,state:'failed',contextHash:baseline.version},
+        select:{result:true},
+      }):null;
+      const cached=analysisResponseSchema.safeParse((previous?.result as {extraction?:unknown}|null)?.extraction);
+      let response=cached.success?cached.data:
+        analysisResponseSchema.parse(await this.extract({conversation:context.conversation,expectedProvider:'gemini',referenceDate:input.referenceDate??null},signal));
       stage='validation';
       const bound=bindNativeSummary(response.summary,snapshot,context),shared=mergeNativeSummary(savedSummarySchema.parse(snapshot.thread.sharedSummary),bound.summary);
       const ideas=ideaChoices(shared,undefined,0).map(({candidate})=>({
@@ -102,6 +112,7 @@ export class ChatPlanner{
       // Extraction supplies facts only. Select by ID, never ask for free-form prices.
       if(response.proposal)throw new ExtractionError(502,'invalid_proposal','Unexpected suggestion in the extraction stage. No plan was applied.');
       if(publicOptions.some(option=>option.status!=='does-not-fit')){
+        reusableExtraction={...response,warnings:[]};
         stage='idea_selection';
         const extraction={...response,summary:bound.summary};
         response=await makeConversationPlan(
@@ -122,9 +133,22 @@ export class ChatPlanner{
       signal.throwIfAborted();
       stage='receipt';
       return await this.store.finish(actor,id,input.requestId,{plan},{...snapshot.thread.sharedSources as Record<string,string>,...bound.sourceMap});
-    }catch(error){await this.store.fail(actor,id,input.requestId,controller.signal.aborted).catch(()=>{});if(error instanceof ExtractionError){
-      error.chatStage=stage;throw error;
-    }if(controller.signal.aborted)throw new ExtractionError(499,'chat_cancelled','Request cancelled; already-started AI may use quota. Your messages and plan were kept.');throw new ExtractionError(502,'chat_generation_failed','Fuzl could not verify a response. Your messages and plan were kept; retry deliberately.');}
+    }catch(error){
+      const failure=error instanceof ExtractionError?error:controller.signal.aborted
+        ?new ExtractionError(499,'chat_cancelled','Request cancelled. Your messages and plan were kept.')
+        :new ExtractionError(502,'chat_generation_failed','Fuzl couldn’t verify a response. Your messages and plan were kept.');
+      failure.chatStage=stage;
+      const upstream=failure.serverFailure?.upstreamStatus;
+      const retryable=failure.serverFailure?.action==='provider_service_failure'&&[500,502,503,504].includes(upstream??0)||
+        ['timeout','network'].includes(failure.serverFailure?.category??'')&&failure.serverFailure?.action!=='check_tls_trust';
+      await this.store.fail(actor,id,input.requestId,controller.signal.aborted,{
+        failure:{code:failure.code,status:failure.status,reference:failure.reference,stage,retryable,
+          ...(upstream&&upstream>=400&&upstream<=599?{upstreamStatus:upstream}:{})},
+        ...(input.retryOf?{retriedFrom:input.retryOf}:{}),
+        ...(retryable&&stage==='idea_selection'&&reusableExtraction?{extraction:reusableExtraction}:{}),
+      },retryable?'Fuzl couldn’t get a response just now. Your chat and plan are safe.':failure.message).catch(()=>{});
+      throw failure;
+    }
     finally{if(process.env.NODE_ENV==='production')await this.store.db.aiRequestLease.updateMany({where:{id:input.requestId},data:{expiresAt:new Date(this.now())}}).catch(()=>{});outer.removeEventListener('abort',abort);this.running.delete(input.requestId);}
   }
   async cancel(actor:ChatActor,id:string,requestId:string){if(await this.store.fail(actor,id,requestId,true))this.running.get(requestId)?.abort();}

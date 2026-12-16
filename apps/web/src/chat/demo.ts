@@ -8,7 +8,7 @@ import { planDemo } from '../plans/demo';
 export const demoThreadId='a1111111-1111-4111-8111-111111111111',groupId='b1111111-1111-4111-8111-111111111111',sessionId='c1111111-1111-4111-8111-111111111111';
 const ids=['d1111111-1111-4111-8111-111111111111','d2222222-2222-4222-8222-222222222222','d3333333-3333-4333-8333-333333333333'];
 export function conversationDemo(delay=450){
-  let version=1,contentVersion=1,sharedVersion=0,title='Friday night',sequence=0,shared=emptySummary(),offline=false,mode:'success'|'fast'|'error'='success',voteToken:string|null=null,planToken:string|null=null;
+  let version=1,contentVersion=1,sharedVersion=0,title='Friday night',sequence=0,shared=emptySummary(),offline=false,mode:'success'|'fast'|'slow'|'error'='success',voteToken:string|null=null,planToken:string|null=null;
   const ballots=ballotDemo(token=>{voteToken=token;notify();}),plans=planDemo(()=>ballots.owner('','GET'),token=>{planToken=token;notify();});
   const earlier=[
     ['s2','Anyone up for a night out in Nashville?'],
@@ -77,7 +77,13 @@ export function conversationDemo(delay=450){
         if(parts[4]==='apply'){if(actor!==0||!request||request.state!=='ready'||request.contentVersion!==contentVersion||request.sharedVersion!==sharedVersion)throw new ChatFailure('The proposal is stale or this identity cannot apply it.',409);shared=structuredClone(body.summary) as PlanningSummary;sharedVersion++;contentVersion++;version++;request.state='applied';notify();return{sessionId,revision:sharedVersion+1} as T;}
         const input=body as unknown as ChatRequestInput,old=requests.find(r=>r.id===input.requestId);if(old)return structuredClone(old) as T;if(input.contentVersion!==contentVersion||input.sharedVersion!==sharedVersion)throw new ChatFailure('The conversation changed. Refresh and ask again.',409);if(input.kind==='plan'&&actor!==0)throw new ChatFailure('The fixture organizer controls planning.',403);
         const result:ChatRequest={id:input.requestId,memberId:ids[actor],kind:input.kind,state:'pending',contentVersion,sharedVersion,plan:null,answer:null,sourceMessages:{},message:'Simulated request in progress.',createdAt:new Date().toISOString()};requests.push(result);version++;notify();
-        if(input.kind==='plan'){await new Promise<void>((resolve,reject)=>{const timer=setTimeout(resolve,mode==='fast'?0:delay);signal?.addEventListener('abort',()=>{clearTimeout(timer);result.state='cancelled';version++;notify();reject(new DOMException('Cancelled','AbortError'));},{once:true});});if(mode==='error'){result.state='failed';version++;notify();throw new ChatFailure('Simulated Gemini failure. No provider was called; your plan was kept.',503);}const fixture=authored();result.plan=fixture.plan;result.sourceMessages=fixture.sourceMessages;}
+        if(input.kind==='plan'){await new Promise<void>((resolve,reject)=>{const timer=setTimeout(resolve,mode==='fast'?0:mode==='slow'?13400:delay);signal?.addEventListener('abort',()=>{clearTimeout(timer);result.state='cancelled';version++;notify();reject(new DOMException('Cancelled','AbortError'));},{once:true});});if(mode==='error'){
+          result.state='failed';
+          result.message='Simulated temporary provider error. Your plan was kept.';
+          result.failure={code:'provider_http_error',stage:'extraction',status:502,upstreamStatus:503,reference:newRecordId(),retryable:true};
+          version++;notify();
+          throw new ChatFailure(result.message,502,result.failure.reference,result.failure.code);
+        }const fixture=authored();result.plan=fixture.plan;result.sourceMessages=fixture.sourceMessages;}
         else if(input.imageId){
           const item=pictures.get(input.imageId);
           if(!item||actor!==0){result.state='failed';throw new ChatFailure('Simulated image reading is unavailable.',403);}

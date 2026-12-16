@@ -1,0 +1,68 @@
+.fuzl-turn {position:relative;margin:12px 0;min-width:0}
+.fuzl-turn-indicator {display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:56px;color:var(--muted);font-size:14px}
+.fuzl-turn-indicator.after-pop {position:absolute;inset:0 auto auto 0;min-height:0;pointer-events:none;z-index:1}
+.fuzl-turn-indicator.after-pop .fuzl-thinking-mark {visibility:hidden}
+.fuzl-announcement {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.fuzl-mark-stage {display:grid;place-items:center;position:relative;isolation:isolate;width:56px;height:56px;flex:none;pointer-events:none}
+.fuzl-thinking-mark {display:block;overflow:visible}
+.thinking-body,.thinking-smile,.thinking-dot,.thinking-ember,.thinking-spark {transform-box:fill-box;transform-origin:center}
+.thinking-flat,.thinking-ember,.thinking-spark {opacity:0}
+.typing .thinking-body {animation:fuzl-bob var(--typing-ms) ease-in-out infinite}
+.typing .thinking-dot {animation:fuzl-type-dot var(--typing-ms) ease-in-out infinite;animation-delay:calc(var(--dot-index)*var(--typing-dot-ms))}
+.igniting .thinking-body {animation:fuzl-build var(--plan-cycle-ms) infinite}
+.igniting .thinking-smile {animation:fuzl-grin var(--plan-cycle-ms) infinite}
+.igniting .thinking-ember,.igniting .thinking-spark {animation-duration:var(--plan-cycle-ms);animation-iteration-count:infinite;animation-delay:calc(var(--dot-index)*var(--ignite-step-ms))}
+.igniting .thinking-ember {animation-name:fuzl-ignite}
+.igniting .thinking-spark {animation-name:fuzl-sparkle}
+.popping .thinking-body {animation:fuzl-reappear var(--pop-ms) both}
+.popping .thinking-ember {opacity:1}
+.fizzled .thinking-dot {opacity:.18;animation:fuzl-fizzle 520ms both;animation-delay:calc(var(--dot-index)*80ms)}
+.fizzled .thinking-smile {animation:fuzl-flatten 370ms both}
+.fizzled .thinking-flat {animation:fuzl-fade-in 180ms 270ms both}
+.fuzl-pop-ring,.fuzl-flash,.fuzl-smoke,.fuzl-particles {position:absolute;top:56%;left:55%;pointer-events:none}
+.fuzl-pop-ring {border:2px solid #fff1a2;border-radius:50%;width:46px;height:46px;margin:-23px;animation:fuzl-ring 400ms ease-out both}
+.fuzl-flash {background:#fff5c8;border-radius:50%;width:26px;height:26px;margin:-13px;filter:blur(4px);animation:fuzl-flash 280ms ease-out both}
+.fuzl-smoke {background:#b4ada1;border-radius:50%;width:13px;height:13px;margin:-6px;filter:blur(3px);animation:fuzl-smoke 650ms ease-out both}
+.fuzl-particle {position:absolute;width:5px;height:5px;margin:-2.5px;border-radius:50%}
+.fuzl-particle.star {width:9px;height:9px;margin:-4.5px;border-radius:0;clip-path:polygon(50% 0,63% 37%,100% 50%,63% 63%,50% 100%,37% 63%,0 50%,37% 37%)}
+.fuzl-reveal .kind-fuzl .chat-bubble {animation:fuzl-fade-in 180ms ease-out both}
+.fuzl-reveal.plan-reveal .kind-fuzl .chat-bubble {transform-origin:top left;animation:fuzl-reply-spring 340ms both}
+.fuzl-reveal.plan-reveal .chat-idea,.fuzl-reveal.plan-reveal .fuzl-reply-chip {animation:fuzl-detail-in 270ms ease-out both}
+.fuzl-reveal.plan-reveal .chat-idea:nth-child(1) {animation-delay:calc(1*var(--reveal-stagger-ms))}
+.fuzl-reveal.plan-reveal .chat-idea:nth-child(2) {animation-delay:calc(2*var(--reveal-stagger-ms))}
+.fuzl-reveal.plan-reveal .fuzl-reply-chip:nth-child(1) {animation-delay:calc(3*var(--reveal-stagger-ms))}
+.fuzl-reveal.plan-reveal .fuzl-reply-chip:nth-child(2) {animation-delay:calc(4*var(--reveal-stagger-ms))}
+.fuzl-reveal.plan-reveal .fuzl-reply-chip:nth-child(3) {animation-delay:calc(5*var(--reveal-stagger-ms))}
+.fuzl-reply-actions {display:flex;flex-wrap:wrap;gap:0 14px}
+@keyframes fuzl-bob {50%{transform:translateY(-2px)}}
+@keyframes fuzl-type-dot {0%,75%,100%{opacity:.4;transform:scale(.9)}35%{opacity:1;transform:scale(1.16)}}
+@keyframes fuzl-build {
+  0%,24%,100%{transform:none}
+  28%{transform:scale(1.04,.95);animation-timing-function:cubic-bezier(.34,1.6,.55,1)}
+  35%{transform:translate(-1px,-1px) scale(1.06,1.12) rotate(-2deg)}
+  39%{transform:translate(2px,-2px) scale(1.12,1.08) rotate(3deg)}
+  43%{transform:translate(-2px,-2px) scale(1.12) rotate(-4deg)}
+  47%{transform:translate(2px,0) scale(1.12,1.07) rotate(4deg)}
+  54%{transform:scale(1.04,.98)}
+  67%{transform:none}
+}
+@keyframes fuzl-grin {0%,23%,100%{transform:none}35%{transform:scale(1.16,1.12) rotate(-4deg)}46%{transform:scale(1.18,1.06) rotate(4deg)}62%{transform:none}}
+@keyframes fuzl-ignite {0%,100%{opacity:0;transform:scale(1);filter:none}5%{opacity:1;transform:scale(1.55);filter:drop-shadow(0 0 4px var(--ignite-color))}16%,49%{opacity:1;transform:scale(1.1);filter:drop-shadow(0 0 2px var(--ignite-color))}67%{opacity:0;transform:none;filter:none}}
+@keyframes fuzl-sparkle {0%,9%,100%{opacity:0;transform:scale(.3) rotate(-30deg)}4%{opacity:.88;transform:scale(1.2) rotate(12deg)}}
+@keyframes fuzl-reappear {0%,24%{opacity:0;transform:scale(.4)}74%{opacity:1;transform:scale(1.08)}100%{opacity:1;transform:scale(1)}}
+@keyframes fuzl-ring {from{opacity:.85;transform:scale(.34)}to{opacity:0;transform:scale(2.7)}}
+@keyframes fuzl-flash {0%{opacity:0;transform:scale(.6)}22%{opacity:.95;transform:scale(1.65)}100%{opacity:0;transform:scale(2.6)}}
+@keyframes fuzl-fizzle {0%,35%{opacity:1}19%{opacity:.3}53%{opacity:.42;transform:scale(1.13)}100%{opacity:.18;transform:scale(.9)}}
+@keyframes fuzl-flatten {0%{opacity:1}78%,100%{opacity:0;transform:scaleY(.1)}}
+@keyframes fuzl-smoke {0%{opacity:0;transform:scale(.4)}28%{opacity:.45}100%{opacity:0;transform:translate(-7px,-23px) scale(2.2)}}
+@keyframes fuzl-fade-in {from{opacity:0}to{opacity:1}}
+@keyframes fuzl-reply-spring {0%{opacity:0;transform:scale(.6)}68%{opacity:1;transform:scale(1.04)}100%{opacity:1;transform:scale(1)}}
+@keyframes fuzl-detail-in {from{opacity:0;transform:translateY(4px) scale(.97)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion: reduce) {
+  .fuzl-thinking-mark * {animation:none!important}
+  .igniting .thinking-ember {opacity:1}
+  .fizzled .thinking-smile {opacity:0}
+  .fizzled .thinking-flat {opacity:1}
+  .fuzl-reveal .kind-fuzl .chat-bubble,.fuzl-reveal.plan-reveal .kind-fuzl .chat-bubble {animation:fuzl-fade-in 150ms ease-out both!important}
+  .fuzl-reveal.plan-reveal .chat-idea,.fuzl-reveal.plan-reveal .fuzl-reply-chip {animation:none}
+}

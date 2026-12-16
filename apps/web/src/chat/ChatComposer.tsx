@@ -52,7 +52,7 @@ export default function ChatComposer({thread,client,input,text,media,busy,disabl
     if(!query)return;
     const chosen=mentionOptions(thread,query.query)[i];
     if(!chosen)return;
-    replace(query.start,query.end,chosen.id?'@'+chosen.name+' ':'@Fuzl any ideas?',chosen.id??undefined);
+    replace(query.start,query.end,chosen.id?'@'+chosen.name+' ':'@Fuzl ',chosen.id??undefined);
   }
   function openMention(){
     const at=input.current?.selectionStart??text.length;
@@ -72,7 +72,7 @@ export default function ChatComposer({thread,client,input,text,media,busy,disabl
       <SplitCost onDraft={message=>{if(!text.trim()||window.confirm('Replace the current draft?'))replace(0,text.length,message);}}/>
     </div>
     {(loading||notice||command&&!command.question||command?.kind==='plan')&&
-      <p className="chat-compose-status" role="status">{loading?'Preparing images…':notice||(!command?.question?'Add a question for Fuzl.':disabledReason||'Sending this request shares eligible chat messages with Gemini.')}</p>}
+      <p className="chat-compose-status" role="status">{loading?'Preparing images…':notice||(!command?.question?'Try Any ideas? or ask when someone is available.':disabledReason||'Sending shares recent chat with Gemini.')}</p>}
     {media.images.length>0&&<ul className="chat-attachment-tray" aria-label="Images ready to send">
       {media.images.map((image,i)=><li key={image.key}>
         <img src={`data:${image.fileType};base64,${image.data}`} alt={`Selected image ${i+1}`}/>

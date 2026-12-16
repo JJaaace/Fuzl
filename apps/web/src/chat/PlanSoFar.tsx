@@ -23,7 +23,7 @@ export default function PlanSoFar({ thread, latest, onPlan, close }: {
   const data = current && presentChatPlan(thread, current.summary, current.plan);
   const draft = data && `${current?.applied ? 'Our working plan' : 'What about'} ${data.title}?${data.date ? ' ' + data.when + '.' : ' Which date works?'} ${data.where}. Can we check the price before deciding?`;
   return <aside id="chat-plan-so-far" className="chat-plan-so-far" aria-label="Plan so far">
-    <header><h2>Plan so far</h2><button type="button" className="quiet" aria-label="Collapse plan panel" onClick={close}>−</button></header>
+    <header><h2>Plan so far</h2><button type="button" className="quiet" onClick={close}>Hide plan</button></header>
     {data ? <>
       <p className="plan-state">{current?.applied ? 'Applied by the organizer' : 'Suggestion for review'}</p>
       <dl>

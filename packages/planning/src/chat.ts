@@ -19,10 +19,19 @@ export const chatSendSchema=z.strictObject({submissionId:recordId,text:z.string(
 export const chatMemberSchema=z.strictObject({id:recordId,name,role:z.enum(['organizer','member']),identity:z.enum(['account','guest']),canAI:z.boolean(),active:z.boolean(),avatar:recordId.nullable().optional(),planningParticipantId:z.string().max(80).nullable()});
 export const chatMessageSchema=z.strictObject({id:recordId,submissionId:recordId,memberId:recordId.nullable(),author:name,kind:z.enum(['person','fuzl','system']),sequence:revision,changeVersion:revision,text:z.string().max(2000).nullable(),createdAt:z.string().datetime(),deleted:z.boolean(),requestId:recordId.nullable(),attachments:z.array(chatAttachmentSchema).max(chatImageLimit).optional(),mentions:z.array(chatMentionSchema).max(20).optional()});
 export const chatPlanResultSchema=z.strictObject({proposal:outingProposalSchema.optional(),summary:savedSummarySchema.refine(summaryReferencesValid),suggestions:z.array(assessedPlaceSchema).max(3),followUp:z.string().max(600),usedMessages:z.number().int().nonnegative().max(40)});
-export const chatRequestResultSchema=z.strictObject({id:recordId,memberId:recordId,kind:z.enum(['plan','question']),state:z.enum(['pending','ready','stale','failed','cancelled','applied']),contentVersion:revision,sharedVersion:revision,plan:chatPlanResultSchema.nullable(),answer:planAnswerSchema.nullable(),image:chatImageReplySchema.optional(),message:z.string().max(1000),sourceMessages:z.record(z.string(),recordId).default({}),createdAt:z.string().datetime()});
+export const chatFailureSchema=z.strictObject({
+  code:z.string().regex(/^[a-z_]{1,64}$/),
+  reference:recordId,
+  stage:z.enum(['recorded_answer','image_reading','extraction','validation','idea_selection','fit_check','receipt']),
+  status:z.number().int().min(400).max(599),
+  upstreamStatus:z.number().int().min(400).max(599).optional(),
+  retryable:z.boolean(),
+});
+export type ChatRequestFailure=z.infer<typeof chatFailureSchema>;
+export const chatRequestResultSchema=z.strictObject({id:recordId,memberId:recordId,kind:z.enum(['plan','question']),state:z.enum(['pending','ready','stale','failed','cancelled','applied']),contentVersion:revision,sharedVersion:revision,plan:chatPlanResultSchema.nullable(),answer:planAnswerSchema.nullable(),image:chatImageReplySchema.optional(),failure:chatFailureSchema.optional(),message:z.string().max(1000),sourceMessages:z.record(z.string(),recordId).default({}),createdAt:z.string().datetime()});
 export const chatThreadSchema=z.strictObject({id:recordId,groupId:recordId,groupName:z.string(),sessionId:recordId,title:z.string(),destination:chatDestinationSchema.nullable().default(null),version:revision,contentVersion:revision,sharedVersion:revision,sharedSummary:savedSummarySchema.refine(summaryReferencesValid),me:chatMemberSchema,members:z.array(chatMemberSchema).max(20),requests:z.array(chatRequestResultSchema).max(12)});
 export const chatPageSchema=z.strictObject({messages:z.array(chatMessageSchema).max(100),version:revision,hasOlder:z.boolean(),reset:z.boolean()});
-export const chatRequestInput=z.strictObject({requestId:recordId,kind:z.enum(['plan','question']),question:z.string().trim().min(1).max(300).optional(),contentVersion:revision,sharedVersion:revision,participantId:z.string().min(1).max(80).optional(),referenceDate:analysisRequestSchema.shape.referenceDate.optional(),imageId:recordId.optional()}).refine(v=>v.kind==='plan'?!v.imageId:!!v.question);
+export const chatRequestInput=z.strictObject({requestId:recordId,kind:z.enum(['plan','question']),question:z.string().trim().min(1).max(300).optional(),contentVersion:revision,sharedVersion:revision,participantId:z.string().min(1).max(80).optional(),referenceDate:analysisRequestSchema.shape.referenceDate.optional(),imageId:recordId.optional(),retryOf:recordId.optional()}).refine(v=>v.kind==='plan'?!v.imageId:!!v.question);
 export const chatApplySchema=z.strictObject({contentVersion:revision,sharedVersion:revision,summary:savedSummarySchema.refine(summaryReferencesValid),approved:z.literal(true)});
 export const chatMappingSchema=z.strictObject({avatar:recordId.nullable().optional(),planningParticipantId:z.string().min(1).max(80).nullable(),contentVersion:revision});
 export type ChatThread=z.infer<typeof chatThreadSchema>;

@@ -5,12 +5,24 @@ import type {ChatClient} from './client';
 import {ChatAsset,imageData} from './ChatImages';
 
 export default function ChatAccount({client,logout,onSave}:{client:ChatClient;logout:()=>void;onSave:()=>void}){
+  const account=useRef<HTMLDetailsElement>(null);
   const dialog=useRef<HTMLDialogElement>(null),pending=useRef<AbortController|null>(null);
   const [profile,setProfile]=useState<ChatProfile|null>(null),[name,setName]=useState('');
   const [replacement,setReplacement]=useState<{data:string;type:string}|null|undefined>();
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   useEffect(()=>()=>pending.current?.abort(),[]);
+  useEffect(()=>{
+    function closeOutside(event:PointerEvent){
+      if(account.current?.open&&event.target instanceof Node&&!account.current.contains(event.target))account.current.open=false;
+    }
+    document.addEventListener('pointerdown',closeOutside);
+    return ()=>document.removeEventListener('pointerdown',closeOutside);
+  },[]);
+  function closeMenu(){
+    if(account.current){account.current.open=false;account.current.querySelector('summary')?.focus();}
+  }
   async function open(){
+    closeMenu();
     const controller=new AbortController();
     pending.current?.abort();pending.current=controller;
     setBusy(true);setError('');setProfile(null);setName('');setReplacement(undefined);
@@ -35,11 +47,13 @@ export default function ChatAccount({client,logout,onSave}:{client:ChatClient;lo
     finally{setBusy(false);}
   }
   return <>
-    <details className="chat-account"><summary>Account</summary><div>
+    <details ref={account} className="chat-account" onKeyDown={event=>{
+      if(event.key==='Escape'&&account.current?.open){event.preventDefault();closeMenu();}
+    }}><summary>Account</summary><div>
       <button type="button" className="quiet" onClick={()=>void open()}>Edit profile</button>
-      <button type="button" className="quiet" onClick={logout}>Sign out</button>
+      <button type="button" className="quiet" onClick={()=>{closeMenu();logout();}}>Sign out</button>
     </div></details>
-    <dialog className="chat-profile-dialog" ref={dialog} aria-labelledby="chat-profile-title" onClose={()=>pending.current?.abort()}>
+    <dialog className="chat-profile-dialog" ref={dialog} aria-labelledby="chat-profile-title" onClose={()=>{pending.current?.abort();account.current?.querySelector('summary')?.focus();}}>
       <form onSubmit={event=>{event.preventDefault();void save();}}>
         <h2 id="chat-profile-title">Edit profile</h2>
         <p>Your current chat members can see your name and picture.</p>

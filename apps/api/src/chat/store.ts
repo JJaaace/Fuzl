@@ -1,14 +1,15 @@
 import { normalizeChatImage } from './images.js';
 import { loadPlaceContext } from '../places/store.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatDestinationSchema } from '@fuzl/planning';
-import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput } from '@fuzl/planning';
+import { nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatFailureSchema, chatDestinationSchema } from '@fuzl/planning';
+import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput, ChatRequestFailure, AnalysisResponse } from '@fuzl/planning';
 import { Prisma } from '../generated/prisma/client.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { ExtractionError } from '../extraction/errors.js';
 import { mergeNativeSummary, removeNativeSources } from './summary.js';
 export const digest=(text:string)=>createHash('sha256').update(text).digest('hex');
 const json=(value:unknown)=>JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+interface RequestFailureReceipt {failure:ChatRequestFailure;extraction?:AnalysisResponse;retriedFrom?:string}
 const denied=()=>new ExtractionError(403,'chat_access_revoked','Conversation access is unavailable, expired or revoked. Your unsent text was kept. Ask the organizer for access.');
 const stale=()=>new ExtractionError(409,'chat_stale','The conversation or plan changed. Refresh and review the current version; nothing was replaced.');
 const attachmentFields={id:true,width:true,height:true} as const;
@@ -77,17 +78,17 @@ export class ChatStore {
         planningParticipantId:me.role==='organizer'?member.planningParticipantId:null};
     });
     const named={...t,members:t.members.map((member,index)=>({...member,displayName:roster[index].name}))};
-    return chatThreadSchema.parse({id:t.id,groupId:t.groupId,groupName:t.group.name,sessionId:t.sessionId,title:t.title,destination:t.destination?chatDestinationSchema.parse(t.destination):null,version:t.version,contentVersion:t.contentVersion,sharedVersion:t.sharedVersion,sharedSummary:normalizeNativeMeaning(savedSummarySchema.parse(t.sharedSummary),named.members),me:roster.find(m=>m.id===me.id),members:roster,requests:requests.map(r=>this.requestDTO(r,named))});
+    return chatThreadSchema.parse({id:t.id,groupId:t.groupId,groupName:t.group.name,sessionId:t.sessionId,title:t.title,destination:t.destination?chatDestinationSchema.parse(t.destination):null,version:t.version,contentVersion:t.contentVersion,sharedVersion:t.sharedVersion,sharedSummary:normalizeNativeMeaning(savedSummarySchema.parse(t.sharedSummary),named.members),me:roster.find(m=>m.id===me.id),members:roster,requests:requests.map(r=>this.requestDTO(r,named,r.memberId===me.id))});
   });}
   memberDTO(m:MemberRow){return {id:m.id,name:m.displayName,role:m.role,identity:m.authSubject?'account':'guest',canAI:m.canAI,active:this.active(m),planningParticipantId:m.planningParticipantId};}
   messageDTO(m:MessageRow & {attachments?:{id:string;width:number;height:number}[]}){return chatMessageSchema.parse({id:m.id,submissionId:m.submissionId,memberId:m.memberId,author:m.author,kind:m.kind,sequence:m.sequence,changeVersion:m.changeVersion,text:m.deletedAt?null:m.body,createdAt:m.createdAt.toISOString(),deleted:!!m.deletedAt,requestId:m.requestId,...(!m.deletedAt&&m.mentions?{mentions:m.mentions}:{}),...(!m.deletedAt&&m.attachments?.length?{attachments:m.attachments}:{})});}
-  requestDTO(r:RequestRow,t:ThreadRow):ChatRequest{
-    const result=r.result as {plan?:ChatPlan;answer?:PlanAnswer;image?:ChatImageReply}|null;
+  requestDTO(r:RequestRow,t:ThreadRow,includeFailure=true):ChatRequest{
+    const result=r.result as {plan?:ChatPlan;answer?:PlanAnswer;image?:ChatImageReply;failure?:ChatRequestFailure}|null;
     const summary=result?.plan?normalizeNativeMeaning(result.plan.summary,t.members):null;
     const friendly=(value:unknown):unknown=>typeof value==='string'?nativeNames(value,t.members):Array.isArray(value)?value.map(friendly):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,friendly(v)])):value;
     const expired=r.state==='pending'&&this.now()-r.createdAt.getTime()>60000;
     const changed=r.contentVersion!==t.contentVersion||r.sharedVersion!==t.sharedVersion;
-    return chatRequestResultSchema.parse({id:r.id,memberId:r.memberId,kind:r.kind,state:expired?'failed':r.state==='ready'&&changed?'stale':r.state,contentVersion:r.contentVersion,sharedVersion:r.sharedVersion,plan:result?.plan?{...result.plan,summary,suggestions:friendly(result.plan.suggestions),followUp:summary?.questions.find(q=>!q.resolution)?.text??nativeNames(result.plan.followUp,t.members),...(result.plan.proposal?{proposal:friendly(result.plan.proposal)}:{})}:null,answer:friendly(result?.answer??null),...(result?.image?{image:friendly(result.image)}:{}),sourceMessages:r.sourceMap,message:expired?'The request lease ended. Check its receipt or request a new plan deliberately; nothing was applied.':r.state==='ready'&&changed?'New discussion or planning changes since this response. Review a new proposal before applying.':nativeNames(r.message,t.members),createdAt:r.createdAt.toISOString()});
+    return chatRequestResultSchema.parse({id:r.id,memberId:r.memberId,kind:r.kind,state:expired?'failed':r.state==='ready'&&changed?'stale':r.state,contentVersion:r.contentVersion,sharedVersion:r.sharedVersion,plan:result?.plan?{...result.plan,summary,suggestions:friendly(result.plan.suggestions),followUp:summary?.questions.find(q=>!q.resolution)?.text??nativeNames(result.plan.followUp,t.members),...(result.plan.proposal?{proposal:friendly(result.plan.proposal)}:{})}:null,answer:friendly(result?.answer??null),...(result?.image?{image:friendly(result.image)}:{}),sourceMessages:r.sourceMap,...(includeFailure&&result?.failure?{failure:chatFailureSchema.parse(result.failure)}:{}),message:expired?'The request stopped reporting progress. Check the current Plan before starting another request.':r.state==='ready'&&changed?'New discussion or planning changes since this response. Review a new proposal before applying.':r.state==='failed'&&(!includeFailure||!result?.failure)?'This request ended without a result. The existing plan is safe.':nativeNames(r.message,t.members),createdAt:r.createdAt.toISOString()});
   }
   async page(actor:ChatActor,id:string,input:{before?:number;changesAfter?:number}={}){return this.locked(id,actor,async(tx,t)=>{
     const changes=input.changesAfter!==undefined;
@@ -219,6 +220,16 @@ export class ChatStore {
     const session=await tx.planningSession.findUniqueOrThrow({where:{id:t.sessionId}});
     if(old){if(old.threadId!==id||old.memberId!==me.id||old.inputHash!==hash)throw stale();return{thread:t,me,sessionRevision:session.revision,messages:[],job:old,existing:true};}
     if(t.contentVersion!==input.contentVersion||t.sharedVersion!==input.sharedVersion)throw stale();
+    if(input.retryOf){
+      const {retryOf, ...fields}=input;
+      const previous=await tx.chatRequest.findFirst({where:{id:retryOf,threadId:id,memberId:me.id,state:'failed'}});
+      const receipt=previous?.result as RequestFailureReceipt|null;
+      // A retry is the same action against the same revisions. Chain retries may
+      // themselves have a predecessor, which was part of their original hash.
+      if(!previous||!receipt?.failure.retryable||previous.contentVersion!==t.contentVersion||
+        previous.sharedVersion!==t.sharedVersion||previous.sessionRevision!==session.revision||
+        previous.inputHash!==digest(JSON.stringify({...fields,requestId:retryOf,...(receipt.retriedFrom?{retryOf:receipt.retriedFrom}:{})})))throw stale();
+    }
     if(usesProvider&&t.activeUntil&&t.activeUntil.getTime()>this.now())throw new ExtractionError(429,'chat_ai_busy','Fuzl is already planning for this thread. Wait or cancel your current request.');
     if(usesProvider&&process.env.NODE_ENV==='production'){
       if(!actor.subject)throw new ExtractionError(401,'chat_account_required','Sign in to request AI planning. Guest messaging remains available.');
@@ -253,7 +264,20 @@ export class ChatStore {
     await tx.chatMessage.create({data:{threadId:id,submissionId:randomUUID(),submissionHash:digest(jobId),author:'Fuzl',kind:'fuzl',body:message,requestId:jobId,sequence:t.nextSequence+1,changeVersion:version}});
     await tx.chatThread.update({where:{id},data:{version,nextSequence:{increment:1},...(t.activeRequestId===jobId?{activeRequestId:null,activeUntil:null}:{})}});return this.requestDTO(next,t);
   });}
-  async fail(actor:ChatActor,id:string,jobId:string,cancelled:boolean){return this.locked(id,actor,async(tx,t,me)=>{const owned=await tx.chatRequest.findFirst({where:{id:jobId,threadId:id,memberId:me.id}});if(!owned)throw denied();const result=await tx.chatRequest.updateMany({where:{id:jobId,threadId:id,memberId:me.id,state:'pending'},data:{state:cancelled?'cancelled':'failed',message:cancelled?'Request cancelled. An already-started provider call may use quota.':'Fuzl could not complete this request. No plan was replaced; retry deliberately.'}});if(result.count)await tx.chatThread.update({where:{id},data:{version:{increment:1},...(t.activeRequestId===jobId?{activeRequestId:null,activeUntil:null}:{})}});return result.count>0;});}
+  async fail(actor:ChatActor,id:string,jobId:string,cancelled:boolean,receipt?:RequestFailureReceipt,message?:string){
+    return this.locked(id,actor,async(tx,t,me)=>{
+      const job=await tx.chatRequest.findFirst({where:{id:jobId,threadId:id,memberId:me.id}});
+      if(!job)throw new ExtractionError(404,'chat_receipt_missing','The request has no accessible receipt yet.');
+      if(job.state!=='pending')return false;
+      await tx.chatRequest.update({where:{id:jobId},data:{
+        state:cancelled?'cancelled':'failed',
+        message:cancelled?'Request cancelled. An already-started provider call may use quota.':message??'Fuzl couldn’t complete this request. Your existing plan is safe.',
+        ...(receipt&&!cancelled?{result:json(receipt)}:{}),
+      }});
+      await tx.chatThread.update({where:{id},data:{version:{increment:1},...(t.activeRequestId===jobId?{activeRequestId:null,activeUntil:null}:{})}});
+      return true;
+    });
+  }
   async apply(actor:ChatActor,id:string,jobId:string,input:ChatApply){return this.locked(id,actor,async(tx,t,me)=>{
     this.owner(t,me);const job=await tx.chatRequest.findFirst({where:{id:jobId,threadId:id,kind:'plan'}});if(job?.state==='applied'&&(job.result as {acceptedHash?:string})?.acceptedHash===digest(JSON.stringify(input)))return{sessionId:t.sessionId,revision:job.sessionRevision+1};if(!job||job.state!=='ready'||job.contentVersion!==t.contentVersion||job.sharedVersion!==t.sharedVersion||input.contentVersion!==t.contentVersion||input.sharedVersion!==t.sharedVersion)throw stale();
     await tx.$queryRaw`SELECT id FROM fuzl.fuzl_sessions WHERE id=${t.sessionId}::uuid FOR UPDATE`;

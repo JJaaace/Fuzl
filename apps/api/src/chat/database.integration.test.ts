@@ -8,6 +8,7 @@ import { ChatStore } from './store.js';
 import { ChatPlanner } from './planning.js';
 import { authoredChatExtraction, fixtureChoice } from './fixtures.js';
 import { createApp } from '../app.js';
+import { httpFailure } from '../extraction/provider-diagnostics.js';
 import { ExtractionError } from '../extraction/errors.js';
 import { GEMINI_MODEL, emptySummary, savedSummarySchema } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
@@ -193,4 +194,40 @@ test('private media, stable mentions, profile changes and deliberate image recei
   await assert.rejects(store.attachment(actor,thread,image.id));
   assert.equal(await db.chatAttachment.count({where:{messageId:message.id}}),0);
   assert.equal((await store.message(actor,thread,message.id)).mentions,undefined);
+});
+
+test('selection retry reads an owned failed receipt and reuses validated extraction once', {skip:!enabled},async t=>{
+  const url=process.env.FUZL_TEST_DATABASE_URL!;
+  assert.equal(new URL(url).hostname,'127.0.0.1');
+  const db=new PrismaClient({adapter:new PrismaPg({connectionString:url,max:1},{schema:'fuzl'}),log:[]});
+  t.after(()=>db.$disconnect());
+  const store=new ChatStore(db),owners=new OrganizerStore(db),subject=crypto.randomUUID(),actor={subject};
+  const group=await owners.createGroup(subject,{name:'Synthetic retry group',aliases:[]});
+  const id=await store.create(subject,{creationId:crypto.randomUUID(),groupId:group.id,title:'Synthetic retry outing',displayName:'Alex'});
+  await store.send(actor,id,{submissionId:crypto.randomUUID(),text:'Bowling Friday? My firm budget is USD 25.'});
+  const current=await store.thread(actor,id);
+  const input={requestId:crypto.randomUUID(),kind:'plan' as const,contentVersion:current.contentVersion,sharedVersion:current.sharedVersion};
+  let extractions=0, selections=0;
+  const extract:ConstructorParameters<typeof ChatPlanner>[1]=async data=>{extractions++;return authoredChatExtraction(data);};
+  const configure=()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'} as const);
+  const failing=new ChatPlanner(store,extract,configure,Date.now,async()=>{
+    selections++;
+    throw new ExtractionError(502,'provider_http_error','Temporary synthetic failure',undefined,httpFailure(503,{error:{status:'UNAVAILABLE'}}));
+  });
+  const signal=new AbortController().signal;
+  await assert.rejects(failing.run(actor,id,input,signal),e=>e instanceof ExtractionError&&e.chatStage==='idea_selection');
+  const failed=await store.receipt(actor,id,input.requestId);
+  assert.equal(failed.failure?.stage,'idea_selection');
+  assert.equal(failed.failure?.upstreamStatus,503);
+  assert.equal(failed.failure?.retryable,true);
+  assert.equal(failed.plan,null);
+  assert.ok(!('extraction' in failed));
+  const restarted=new ChatPlanner(new ChatStore(db),extract,configure,Date.now,async(...args)=>{selections++;return fixtureChoice(...args);});
+  const retry={...input,requestId:crypto.randomUUID(),retryOf:input.requestId};
+  await assert.rejects(restarted.run(actor,id,{...retry,question:'Different action'},signal),e=>e instanceof ExtractionError&&e.code==='chat_stale');
+  assert.equal((await restarted.run(actor,id,retry,signal)).state,'ready');
+  assert.equal((await restarted.run(actor,id,retry,signal)).state,'ready');
+  assert.equal(extractions,1);
+  assert.equal(selections,2);
+  assert.equal((await store.page(actor,id)).messages.filter(message=>message.kind==='fuzl').length,1);
 });

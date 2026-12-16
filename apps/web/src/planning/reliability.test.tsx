@@ -56,6 +56,11 @@ test('hosted imports explain the membership-checked chat path before submission 
  const {calls}=await mount(t);const draft=document.querySelector<HTMLTextAreaElement>('#draft')!;
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(draft,'Synthetic planning discussion');draft.dispatchEvent(new Event('input',{bubbles:true}));await tick();});
  assert.equal(document.querySelector('.analyze-button'),null);assert.equal(document.querySelector('.beta-chat-action')?.getAttribute('href'),'/chat');assert.match(document.querySelector('.analysis-controls')!.textContent!,/analyzed locally/);
+ await click(action('Upload screenshots'));
+ assert.equal(document.querySelector('.upload-workspace a.fuse-action')?.getAttribute('href'),'/chat');
+ assert.ok(![...document.querySelectorAll('.upload-workspace button')].some(button=>button.textContent?.trim()==='Read screenshots'));
+ assert.match(document.querySelector('#screenshot-privacy')!.textContent!,/only in the local app/);
+ await click(action('Paste conversation'));
  await click(document.querySelector('.composer-examples summary'));await click(action('Load sample'));await click(action('Use example'));
  assert.equal(draft.value,examples[0].conversation);assert.equal(document.querySelector('.beta-chat-action'),null);
  await click(action('See example plan'));assert.equal(document.querySelector('#summary-title')!.textContent,'Saturday bowling');

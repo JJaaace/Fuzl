@@ -11,12 +11,15 @@ import { fileBase64, moveImage, prepareFiles, selectionKey, readStillCurrent, re
 import type { ScreenshotFile } from './files';
 import Icon from '../ui/Icon';
 import TranscriptMessage from './TranscriptMessage';
+import { localActionsAvailable, localWorkspaceUrl } from '../planning/localActions';
 
 export default function ScreenshotPanel({ onUse, onTranscriptChange, onFilesChange, onClear, inputVisible = true, reviewVisible = true, onReady, onShowInput }: {
   onUse: (snapshot: TranscriptSnapshot) => boolean; onTranscriptChange: (snapshot: TranscriptSnapshot) => void;
   onFilesChange: (ids: string[]) => void; onClear: () => void;
   inputVisible?: boolean; reviewVisible?: boolean; onReady?: () => void; onShowInput?: () => void;
 }) {
+  const local = typeof window === 'undefined' || localActionsAvailable(window.location.origin);
+  const hosted = typeof window !== 'undefined' && window.location.protocol === 'https:';
   const [files, setFiles] = useState<ScreenshotFile[]>([]);
   const [snapshot, setSnapshot] = useState<TranscriptSnapshot | null>(null);
   const [result, setResult] = useState<TranscriptionResponse | null>(null);
@@ -58,7 +61,7 @@ export default function ScreenshotPanel({ onUse, onTranscriptChange, onFilesChan
     revision.current += 1; setSnapshot(next); onTranscriptChange(next);
   }
   async function read() {
-    if (pending.current || !configuration || configuration.provider !== 'gemini' || !files.length) return;
+    if (!local || pending.current || !configuration || configuration.provider !== 'gemini' || !files.length) return;
     if (snapshot && !window.confirm('Replace the current transcript edits if this new read succeeds? Your conversation draft and summary stay until you explicitly replace them.')) return;
     const controller = new AbortController(); pending.current = controller;
     const submitted = revision.current; const key = selectionKey(files);
@@ -98,15 +101,21 @@ export default function ScreenshotPanel({ onUse, onTranscriptChange, onFilesChan
         <details><summary>Image reference</summary><p className="note">{file.id}</p></details>
       </li>)}</ol>
       <p className="composer-note"><span className="state-dot" />Temporary screenshots · not saved</p>
-      <p id="screenshot-privacy" className="provider-disclosure"><Icon name="spark" /><span><strong>Read screenshots</strong> sends these images to <strong>Google Gemini</strong>. Synthetic images only.</span></p><ProviderPrivacy><p>Read screenshots sends the selected images for transcription. Reading images and analyzing the reviewed transcript are separate, explicit AI requests. Raw images remain temporary in Fuzl; saving a session stores only approved summary details and supporting excerpts.</p></ProviderPrivacy>
-      {!configuration && <p className="notice">Provider configuration unavailable. <button onClick={() => setConfigurationVersion((value) => value + 1)}>Reload screenshot provider</button></p>}
-      {configuration && configuration.provider !== 'gemini' && <p className="notice">Screenshot reading requires Gemini selected on the backend. Pasted-text analysis with OpenAI is available. No automatic provider switch.</p>}
-      <div className="actions"><button ref={readButton} className="primary" disabled={!files.length || status === 'loading' || preparing || configuration?.provider !== 'gemini'} aria-busy={status === 'loading'} onClick={() => void read()}>{status === 'loading' ? <FuseDots /> : <Icon name="image" />}{status === 'loading' ? 'Reading screenshots…' : 'Read screenshots'}</button>
+      <p id="screenshot-privacy" className="provider-disclosure"><Icon name="spark" /><span>{local ?
+        <><strong>Read screenshots</strong> sends these images to <strong>Google Gemini</strong>. Synthetic images only.</> :
+        'Screenshots can be previewed here. Reading them with AI is available only in the local app.'}</span></p>
+      <ProviderPrivacy><p>Read screenshots sends the selected images for transcription. Reading images and analyzing the reviewed transcript are separate, explicit AI requests. Raw images remain temporary in Fuzl; saving a session stores only approved summary details and supporting excerpts.</p></ProviderPrivacy>
+      {local && !configuration && <p className="notice">Provider configuration unavailable. <button onClick={() => setConfigurationVersion(value => value + 1)}>Reload screenshot provider</button></p>}
+      {local && configuration && configuration.provider !== 'gemini' && <p className="notice">Select Gemini on the backend to read screenshots.</p>}
+      <div className="actions">{local ?
+        <button ref={readButton} className="primary" aria-describedby="screenshot-read-note" disabled={!files.length || status === 'loading' || preparing || configuration?.provider !== 'gemini'} aria-busy={status === 'loading'} onClick={() => void read()}>{status === 'loading' ? <FuseDots /> : <Icon name="image" />}{status === 'loading' ? 'Reading screenshots…' : 'Read screenshots'}</button> :
+        <a className="button-link fuse-action" href={hosted ? '/chat' : localWorkspaceUrl} target={hosted ? undefined : '_blank'} rel={hosted ? undefined : 'noreferrer'}>{hosted ? 'Plan with friends' : 'Open Fuzl on this Mac'} <Icon name="arrow"/></a>}
         {status === 'loading' && <button onClick={() => { pending.current?.abort(); pending.current = null; setStatus('cancelled'); }}>Cancel reading</button>}
         <button className="quiet" disabled={!files.length && !snapshot && !preparing} onClick={() => {
           if (snapshot && !window.confirm('Clear all screenshots and transcript edits? Your existing conversation draft and summary stay. The temporary screenshot transcript trail will be cleared. Explicitly saved summaries and excerpts remain saved.')) return;
           pending.current?.abort(); pending.current = null; replaceFiles([]); setSnapshot(null); setResult(null); setStatus('idle'); setMessage(''); onClear();
         }}>Clear screenshots and transcript</button></div>
+      <p id="screenshot-read-note" className="note">{local && !files.length ? 'Choose at least one screenshot to read.' : !local ? 'Selected images stay in this tab.' : ''}</p>
       <details className="privacy-details"><summary>Image limits & privacy</summary><p className="note">5 MiB each / 15 MiB total · 4096 pixels per side · 8 megapixels each / 20 total. Image uploads stay in memory. Save session stores the summary and supporting excerpts, never raw images. Clearing Fuzl does not delete provider-held data. Names and bubble positions are not verified identities.</p></details>
     </div>
     <div role="status" aria-live="polite" className="request-status">{preparing && <p className="notice">Checking local previews…</p>}{message && <p className={status === 'draft_ready' ? 'notice' : 'validation-error'}>{message}</p>}

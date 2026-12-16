@@ -8,6 +8,7 @@ import type { AIConfiguration, AnalysisRequest, AnalysisResponse } from '@fuzl/p
 import { AnalysisRequestError, analyzeConversation, fetchAIConfiguration, sameAnalysisSource } from '../lib/analysis';
 import { Field } from './FactEditor';
 import Icon from '../ui/Icon';
+import { localActionsAvailable, localWorkspaceUrl } from './localActions';
 import SummaryOverview from './SummaryOverview';
 import { factValue, kindLabels, subjectLabel } from './model';
 
@@ -18,8 +19,7 @@ export default function AnalysisPanel({ standalone = false, onSeeExample, onExam
   onReviewSummary?: () => void; showCharacterCount?: boolean; controlsVisible?: boolean; previewVisible?: boolean; onPreview?: (activation: 'auto' | 'open' | 'stale' | 'ready') => void; onPreviewCleared?: () => void; onDismiss?: () => void;
 }) {
   const hosted = typeof window !== 'undefined' && window.location.protocol === 'https:';
-  const lan = typeof window !== 'undefined' && window.location.protocol === 'http:' &&
-    !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+  const lan = typeof window !== 'undefined' && !hosted && !localActionsAvailable(window.location.origin);
   const [loadingLine, setLoadingLine] = useState(0);
   const [referenceDate, setReferenceDate] = useState('');
   const [accepted, setAccepted] = useState(false);
@@ -95,7 +95,7 @@ export default function AnalysisPanel({ standalone = false, onSeeExample, onExam
   }
 
   const errorNotice = status === 'error' && error && <div className="analysis-error" role="alert">
-    {error.localOnly ? hosted ? <><strong>Use a signed-in group for hosted AI planning.</strong><p><a href="/chat">Open Conversations</a>. Your pasted draft stays in this workspace; no provider was called.</p></> : <><strong>This address can’t run analysis.</strong><p>On the Mac running Fuzl, open <a href="http://127.0.0.1:5173" target="_blank" rel="noreferrer">http://127.0.0.1:5173</a>. Keep this tab open; drafts do not transfer between addresses.</p><p>Your draft is intact. Nothing was sent to the AI provider. The built-in samples work in this preview.</p></> : <p>{error.message}</p>}
+    {error.localOnly ? hosted ? <><strong>Use a signed-in group for hosted AI planning.</strong><p><a href="/chat">Open Conversations</a>. Your pasted draft stays in this workspace; no provider was called.</p></> : <><strong>This address can’t run analysis.</strong><p>On the Mac running Fuzl, open <a href={localWorkspaceUrl} target="_blank" rel="noreferrer">http://127.0.0.1:5173</a>. Keep this tab open; drafts do not transfer between addresses.</p><p>Your draft is intact. Nothing was sent to the AI provider. The built-in samples work in this preview.</p></> : <p>{error.message}</p>}
     {onReviewSummary && controlsVisible && <button type="button" data-workspace-navigation onClick={onReviewSummary}>Open Plan</button>}
     {error.reference && <p className="error-reference">Error reference: <code>{error.reference}</code></p>}
   </div>;
@@ -107,7 +107,7 @@ export default function AnalysisPanel({ standalone = false, onSeeExample, onExam
         <div className="analysis-action-row"><div className="actions">
           {onSeeExample ? <button type="button" className="primary fuse-action analyze-button example-plan-action" onClick={onSeeExample}>See example plan<Icon name="arrow"/></button>
             : hosted ? <a className="button-link fuse-action beta-chat-action" href="/chat">Plan with friends <Icon name="arrow"/></a>
-            : lan ? <a className="button-link beta-chat-action" href="http://127.0.0.1:5173" target="_blank" rel="noreferrer">Open Fuzl on this Mac <Icon name="arrow"/></a>
+            : lan ? <a className="button-link beta-chat-action" href={localWorkspaceUrl} target="_blank" rel="noreferrer">Open Fuzl on this Mac <Icon name="arrow"/></a>
             : <button ref={submitButton} className="primary analyze-button" type="submit" aria-describedby="analysis-action-note" aria-busy={status === 'loading'} disabled={!!disabledReason || status === 'loading'}>{status === 'loading' ? <FuseDots /> : null}{status === 'loading' ? homepageCopy.loading[loadingLine] : homepageCopy.action}<Icon name="arrow" className={status === 'loading' ? 'loading-arrow' : ''} /></button>}
           {status === 'loading' && <button type="button" onClick={() => { pending.current?.abort(); pending.current = null; setStatus('cancelled'); setResult(null); onPreviewCleared?.(); }}>Cancel analysis</button>}
           {result && <button type="button" className="quiet" onClick={() => onPreview?.('open')}>Review last AI result</button>}

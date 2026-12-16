@@ -1,6 +1,6 @@
 ## Nashville beta finishing pass (December 16, 2026)
 
-The example picker opens a labelled draft and **See example plan**. Changing the text or its reference date clears example mode. Gallery cards still open their matching Plan directly. The themed replacement dialog defaults to **Keep my draft** and keeps the text, screenshots, and date when dismissed. The hosted paste composer offers **Plan with friends**, which opens Conversations. Live pasted-chat analysis stays on the development loopback.
+The example picker opens a labelled draft and **See example plan**. Changing the text or its reference date clears example mode. Gallery cards still open their matching Plan directly. The themed replacement dialog defaults to **Keep my draft** and keeps the text, screenshots, and date when dismissed. The hosted paste and screenshot composer offers **Plan with friends**, which opens Conversations. Pasted-chat analysis and screenshot transcription stay on the development loopback.
 
 The Plan leads with the recommendation, when, where, estimated price, and the next action. Details and supporting facts stay available. **Copy message** copies a short suggestion, and **Save plan** opens the explicit, group-scoped save dialog. A missing date or a firm conflict goes to the existing review editor. The Saturday sample uses a fictional venue and an illustrative USD estimate. Friday’s exact date and price remain open.
 

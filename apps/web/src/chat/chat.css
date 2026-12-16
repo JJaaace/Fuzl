@@ -345,3 +345,5 @@ main.chat-main {margin:0;max-width:none;overflow:auto;min-height:0}
   .chat-shell .chat-app-header .workspace-nav {column-gap:6px}
   .chat-shell .chat-account {font-size:11px}
 }
+.chat-split {white-space:normal}
+.chat-quick-actions:has(>button:last-of-type:focus-visible) {scrollbar-width:thin}

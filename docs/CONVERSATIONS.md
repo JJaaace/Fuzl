@@ -78,7 +78,7 @@ Remaining real-account and device checks for the redesigned build:
 
 ## Mentions, images and profiles
 
-In Chat, type **@** or use **Mention someone**. Use arrow keys and Enter or select a person directly. Duplicate names are distinguished by their roster positions. The server saves stable member references alongside the original text. Mentions do not notify people or change access. The Fuzl option and quick actions prepare an editable request for explicit sending.
+In Chat, type **@** or use **Mention someone**. Use arrow keys and Enter or select a person directly. Duplicate names are distinguished by their roster positions. The server saves stable member references alongside the original text. Mentions do not notify people or change access. The Fuzl option and quick actions prepare an editable request for explicit sending. **Split costs** drafts an even USD split of the amount and headcount you enter. Label it as an estimate or an actual bill before drafting.
 
 Use **Attach images**, paste a raster image, or drop images on the composer. Choose up to two PNG, JPEG or WebP images, each at most 1 MiB before upload and at most 4096 pixels on either edge. The API validates decoded content and stores re-encoded WebP without EXIF metadata. A single transaction saves the message and images, so there is no unattached upload to clean up. Retry reuses the submission ID. Message deletion removes the image bytes. Deleting the thread also removes its messages and images.
 

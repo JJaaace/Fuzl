@@ -1,3 +1,4 @@
+import SplitCost from './SplitCost';
 import {useId,useState,useRef} from 'react';
 import type {ChatMention,ChatThread} from '@fuzl/planning';
 import {chatImageLimit,newRecordId} from '@fuzl/planning';
@@ -68,6 +69,7 @@ export default function ChatComposer({thread,client,input,text,media,busy,disabl
       {(!disabledReason?[['@Fuzl any ideas?','@Fuzl any ideas?'],['Suggest a spot','@Fuzl suggest a spot']]:[])
         .concat([['Find a time','@Fuzl when is the group available?']]).map(([label,body])=>
           <button key={label} type="button" className="quiet" onClick={()=>{if(!text.trim()||window.confirm('Replace the current draft?'))replace(0,text.length,body);}}>{label}</button>)}
+      <SplitCost onDraft={message=>{if(!text.trim()||window.confirm('Replace the current draft?'))replace(0,text.length,message);}}/>
     </div>
     {(loading||notice||command&&!command.question||command?.kind==='plan')&&
       <p className="chat-compose-status" role="status">{loading?'Preparing images…':notice||(!command?.question?'Add a question for Fuzl.':disabledReason||'Sending this request shares eligible chat messages with Gemini.')}</p>}

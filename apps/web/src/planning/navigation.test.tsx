@@ -473,6 +473,7 @@ test('scratch intake opens the manual editor and keeps its unapplied fields on r
   await enter(input('Outing idea'),'Night market');await enter(input('Location'),'Nashville, TN');
   await click(button('Continue to plan'));
   assert.ok(document.querySelector('.plan-outings')?.textContent?.includes('Outings to consider'));
+  assert.equal(document.querySelector('.outing-card h3')?.textContent,'Night market');
   await click(button('Add availability'));
   await act(async () => { await new Promise(r => setTimeout(r, 25)); });
   const form = document.querySelector('.new-fact .fact-form')!;

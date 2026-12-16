@@ -170,7 +170,7 @@ function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
     setPlanning(current=>{
       const next=startManualReview(current);
       return {...next,review:{...next.review!,title:idea,summary:{...next.review!.summary,
-        facts:[{...blankFact('activity',id),kind:'activity',description:idea}]}}};
+        facts:[{...blankFact('activity',id),kind:'activity',subject:{kind:'group'},description:idea}]}}};
     });
     loadedSample.current=null;setInitialArea(area);setLoadedSession(null);setSummaryTranscript(null);
     setReviewVersion(current=>current+1);transition({type:'summary-opened'});focusSummary(null,null);

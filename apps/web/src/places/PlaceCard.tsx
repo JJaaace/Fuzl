@@ -14,7 +14,7 @@ export default function PlaceCard({ place, balanceReason, busy = false, onReview
   const c = place.candidate, details = placeEvidence(c), current = details.effective, p = details.recordedPrice, h = current.hours;
   return <article className={`place-card fit-${place.status}`}><RecommendationMedia kind={c.category}/><div className="fact-heading"><h4>{c.name}</h4><span className="badge">{place.status === 'fits' ? 'Fits checked constraints' : place.status === 'does-not-fit' ? 'Doesn’t fit' : 'Needs checking'}</span></div>
     <p className="note">{[c.category==='any'?'Venue':c.category, [current.city,current.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</p>
-    <p>{place.reason}</p><p className="outing-cost">{p.amount===null?'Price to check':moneyText(p.amount,p.currency,p.basis==='per-person')}</p>
+    <p>{place.reason}</p><p className="outing-cost">{current.price.amount===null?'Price to check':moneyText(current.price.amount,current.price.currency,current.price.basis==='per-person')}</p>
     {(details.official?.value||c.sourceUrl)&&<a className="place-next" href={details.official?.value??c.sourceUrl??undefined} target="_blank" rel="noreferrer">View place ↗</a>}
     {details.addressConflict&&<p className="notice"><strong>Address needs checking</strong> · Sources disagree. Review both values below.</p>}
     <details><summary>Address, cost &amp; venue details</summary><p>{current.address ?? 'Address unknown'}</p>{details.addressNeedsChecking&&!details.addressConflict&&<p className="note">Address needs checking</p>}{c.source === 'geoapify' && <p className="note">Provider-reported location; confirm the venue’s current address before traveling.</p>}

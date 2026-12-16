@@ -4,6 +4,14 @@ import type { PlanProposalRequest } from './plan-proposals.js';
 import type { PlanningSummary } from './model.js';
 type Manual = PlanProposalRequest['manual'][number];
 const catalog = [['Bowling', 'bowling'], ['Café catch-up', 'cafe'], ['Park walk', 'park'], ['Museum visit', 'museum'], ['Board-game session', 'any'], ['Shared meal', 'restaurant']] as const;
+const descriptions: Record<string, string> = {
+  'Bowling': 'Share a lane and play at your own pace.',
+  'Café catch-up': 'Meet over coffee and leave time to talk.',
+  'Park walk': 'Take a walk and pick a meeting point together.',
+  'Museum visit': 'Choose an exhibit to explore together.',
+  'Board-game session': 'Pick a game everyone can join.',
+  'Shared meal': 'Get together over a meal.',
+};
 export interface GeneralIdeaChoice {
     candidate: Manual;
     reason: string;
@@ -16,11 +24,11 @@ export function ideaChoices(summary: PlanningSummary, sampleId: string | undefin
         name: string;
         category: Manual['category'];
         reason: string;
-    }[] = page === 0 ? proposed.slice(0, 3).map(name => ({ name, category: /bowling/i.test(name) ? 'bowling' : /hike|walk/i.test(name) ? 'park' : 'any', reason: 'An activity already proposed in the conversation; its remaining details still need checking.' })) : [];
+    }[] = page === 0 ? proposed.slice(0, 3).map(name => ({ name, category: /bowling/i.test(name) ? 'bowling' : /hike|walk/i.test(name) ? 'park' : 'any', reason: 'An activity proposed in this plan.' })) : [];
     for (let n = 0; n < sample.length && choices.length < 3; n++) {
         const [name, category] = sample[(n + page * 3) % sample.length];
         if (!choices.some(c => c.name.toLowerCase() === name.toLowerCase()))
-            choices.push({ name, category, reason: 'A general activity idea to compare. Venue, cost and availability have not been researched.' });
+            choices.push({ name, category, reason: descriptions[name] });
     }
     if (sampleId === 'straightforward' && page === 0) {
         choices = choices.slice(0, 2);

@@ -1,14 +1,16 @@
+import FactEditor from '../planning/FactEditor';
 import PlanCard,{Ideas} from './PlanCard';
 import Logo from '../ui/Logo';
-import { useEffect,useRef,useState } from 'react';
+import { useEffect,useImperativeHandle,useRef,useState } from 'react';
 import { savedSummarySchema,chatRequestResultSchema } from '@fuzl/planning';
 import type { ChatThread,ChatRequest,PlanningSummary,SavedSession } from '@fuzl/planning';
 import SummaryReview from '../planning/SummaryReview';
 import OrganizerBallot from '../ballots/OrganizerBallot';
 import { useShortlistDraft } from '../ballots/context';
 import type { ChatClient } from './client';
-export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=false,onChat}:{onChat:()=>void;thread:ChatThread;client:ChatClient;proposal:ChatRequest|null;onRefresh:()=>Promise<void>;demo?:boolean}){
+export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=false,onChat,timing}:{timing?:React.RefObject<(()=>void)|null>;onChat:()=>void;thread:ChatThread;client:ChatClient;proposal:ChatRequest|null;onRefresh:()=>Promise<void>;demo?:boolean}){
   const [working,setWorking]=useState<{requestId:string;summary:PlanningSummary}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState<SavedSession|null>(null),[approved,setApproved]=useState(false);
+  const [timeId,setTimeId]=useState<string|null>(null);
   const approvalHeading=useRef<HTMLHeadingElement|null>(null);
   const edits=useRef(0),life=useRef<AbortController|null>(null),shortlist=useShortlistDraft()!;
   const current=proposal&&proposal.plan&&proposal.state==='ready'&&proposal.contentVersion===thread.contentVersion&&proposal.sharedVersion===thread.sharedVersion?proposal:null;
@@ -19,7 +21,20 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
   const hasShared=thread.sharedVersion>0&&!!(applied||thread.sharedSummary.facts.length);
   const choices=current?.plan??applied;
   const summary=working?.summary??thread.sharedSummary;
-  function review(){if(!current?.plan)return;if(working&&JSON.stringify(working.summary)!==JSON.stringify(current.plan.summary)&&!window.confirm('Replace the unapplied proposal edits with this response?'))return;setWorking({requestId:current.id,summary:structuredClone(current.plan.summary)});setApproved(false);setMessage('');requestAnimationFrame(()=>{approvalHeading.current?.focus();approvalHeading.current?.scrollIntoView?.({block:'start'});});}
+  function review(changeTime=false){
+    if(!current?.plan)return;
+    if(working&&working.requestId!==current.id&&!window.confirm('Replace the unapplied plan edits with this suggestion?'))return;
+    const next=working?.requestId===current.id?working.summary:structuredClone(current.plan.summary);
+    setWorking({requestId:current.id,summary:next});setApproved(false);setMessage('');
+    const schedule=changeTime?next.facts.find(fact=>fact.kind==='schedule'&&fact.extraction?.scope!=='historical'):null;
+    setTimeId(schedule?.id??null);
+    requestAnimationFrame(()=>{
+      const target=approvalHeading.current?.parentElement?.querySelector<HTMLInputElement>('input[type=date]')??approvalHeading.current;
+      target?.focus();target?.scrollIntoView?.({block:'start'});
+    });
+  }
+  useImperativeHandle(timing,()=>()=>review(true));
+  const timeFact=working?.summary.facts.find(fact=>fact.id===timeId);
   return <div className="chat-plan-editor" onInputCapture={()=>{edits.current++;}}>
     {hasShared&&<PlanCard thread={thread} summary={thread.sharedSummary} plan={applied} applied/>}
     {!hasShared&&!current&&!working&&proposal?.state!=='pending'&&<div className="chat-empty"><Logo size={48}/>
@@ -29,14 +44,17 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
     {proposal?.state==='pending'&&<p role="status">Making a plan…</p>}
     {proposal?.state==='stale'&&<p role="status">The conversation changed. Request a fresh suggestion from Chat.</p>}
     {current?.plan&&<PlanCard thread={thread} summary={working?.requestId===current.id?working.summary:current.plan.summary} plan={current.plan}>
-      {owner?(working?.requestId!==current.id&&<button className="primary" onClick={review}>{current.plan.proposal?'Review suggestion':'Review facts'}</button>):<p>Waiting for organizer review</p>}
+      {owner?(working?.requestId!==current.id&&<button className="primary" onClick={()=>review()}>{current.plan.proposal?'Review suggestion':'Review facts'}</button>):<p>Waiting for organizer review</p>}
     </PlanCard>}
     {message&&<p role="status">{message}</p>}
     {owner&&<>
     {working&&!current&&<p role="alert">The discussion or plan changed. These edits are kept locally, but the old proposal cannot be applied. Make a new plan.</p>}
     {working&&current&&working.requestId!==current.id&&<p role="status">A different proposal is available. Open it explicitly; your current edits were kept.</p>}
     {hasShared&&!working&&!current&&<button disabled={busy||!!working} onClick={()=>{setBusy(true);void client.call(`/threads/${thread.id}/review`,'POST',{contentVersion:thread.contentVersion,sharedVersion:thread.sharedVersion},life.current?.signal).then(async raw=>{const value=chatRequestResultSchema.parse(raw);if(!value.plan)return;setWorking({requestId:value.id,summary:value.plan.summary});setApproved(false);await onRefresh();}).catch(e=>setMessage(e instanceof Error?e.message:'Could not open shared corrections.')).finally(()=>setBusy(false));}}>Edit shared plan</button>}
-    {working&&<section className="chat-approval"><h3 tabIndex={-1} ref={approvalHeading}>Review before sharing</h3><p className="note">Check the facts and sources below. Only shared details will be visible to members.</p><label className="check-label"><input type="checkbox" checked={approved} onChange={e=>setApproved(e.target.checked)}/>I reviewed this shared summary, its uncertainty and source quotes, and approve applying it to this outing.</label><p className="note">This does not book, publish or change a confirmed plan. Material plan changes still use the existing preview and RSVP-reconfirmation flow.</p><button className="primary" disabled={busy||!approved||!current||current.plan?.proposal?.fit==='does-not-fit'||working.requestId!==current.id} onClick={()=>{
+    {working&&<section className="chat-approval"><h3 tabIndex={-1} ref={approvalHeading}>Review before sharing</h3>{timeFact&&<FactEditor key={timeFact.id} fact={timeFact} summary={working.summary} onApply={fact=>{
+      setWorking({...working,summary:{...working.summary,facts:working.summary.facts.map(old=>old.id===fact.id?fact:old)}});
+      setTimeId(null);setApproved(false);approvalHeading.current?.focus();
+    }} onCancel={()=>setTimeId(null)}/>}<p className="note">Check the facts and sources below. Only shared details will be visible to members.</p><label className="check-label"><input type="checkbox" checked={approved} onChange={e=>setApproved(e.target.checked)}/>I reviewed this shared summary, its uncertainty and source quotes, and approve applying it to this outing.</label><p className="note">This does not book, publish or change a confirmed plan. Material plan changes still use the existing preview and RSVP-reconfirmation flow.</p><button className="primary" disabled={busy||!approved||!!timeFact||!current||current.plan?.proposal?.fit==='does-not-fit'||working.requestId!==current.id} onClick={()=>{
       if(document.querySelector('.chat-plan-editor .fact-form')){setMessage('Apply or cancel the open editor before sharing these facts.');return;}if(!current)return;
       const input={contentVersion:current.contentVersion,sharedVersion:current.sharedVersion,summary:savedSummarySchema.parse(working.summary),approved:true};setBusy(true);void client.call(`/threads/${thread.id}/requests/${current.id}/apply`,'POST',input,life.current?.signal).then(async()=>{setWorking(null);setApproved(false);setMessage('Published plans and RSVPs are unchanged.');await onRefresh();
         requestAnimationFrame(()=>{

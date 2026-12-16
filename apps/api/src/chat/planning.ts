@@ -1,7 +1,8 @@
+import { readChatImage } from './vision.js';
 import { selectSuggestion } from './suggestion.js';
 import {makeConversationPlan} from '../extraction/planner.js';
 import { PlaceStore } from '../places/store.js';
-import { normalizeNativeMeaning, analysisResponseSchema, answerRecordedPlan, assessIdeaOptions, chatPlanResultSchema, emptySummary, ideaChoices, manualPlaces, savedSummarySchema, summaryReferencesValid } from '@fuzl/planning';
+import { proposalWindow, normalizeNativeMeaning, analysisResponseSchema, answerRecordedPlan, assessIdeaOptions, chatPlanResultSchema, emptySummary, ideaChoices, manualPlaces, savedSummarySchema, summaryReferencesValid } from '@fuzl/planning';
 import type { AnalysisRequest, AnalysisResponse, PlanningSummary, PlanningFact, ChatRequestInput } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import { extractConversation } from '../extraction/provider.js';
@@ -14,7 +15,7 @@ export type ChatExtractor=(input:AnalysisRequest,signal:AbortSignal)=>Promise<An
 export function nativeContext(snapshot:ChatSnapshot){
   const lines:{messageId:string;memberId:string;label:string;text:string}[]=[];let length=0;
   for(const message of [...snapshot.messages].reverse()){
-    if(!message.body||message.deletedAt||message.kind!=='person'||!message.memberId||/^@fuzl\b/i.test(message.body.trim()))continue;
+    if(!message.body||message.deletedAt||message.kind!=='person'||!message.memberId||(/^@fuzl\b/i.test(message.body.trim())&&!(Array.isArray(message.mentions)&&message.mentions.some(mention=>mention&&typeof mention==='object'&&'start' in mention&&mention.start===message.body?.indexOf('@')))))continue;
     const label=`Member_${message.memberId.replaceAll('-','')}`;
     // JSON quoting keeps embedded newlines from impersonating another sender.
     const text=`${label}: ${JSON.stringify(message.body)}`;
@@ -58,15 +59,33 @@ export class ChatPlanner{
     const snapshot=await this.store.begin(actor,id,input);
     if(snapshot.existing)return this.store.requestDTO(snapshot.job,snapshot.thread);
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,outer,AbortSignal.timeout(50000)]),abort=()=>controller.abort();outer.addEventListener('abort',abort,{once:true});this.running.set(input.requestId,controller);
-    let stage:'recorded_answer'|'extraction'|'validation'|'idea_selection'|'fit_check'|'receipt'='recorded_answer';
+    let stage:'recorded_answer'|'image_reading'|'extraction'|'validation'|'idea_selection'|'fit_check'|'receipt'='recorded_answer';
     try{
-      if(input.kind==='question'){
-        const shared=savedSummarySchema.parse(snapshot.thread.sharedSummary),answer=answerRecordedPlan(normalizeNativeMeaning(shared,snapshot.thread.members),input.question!,input.participantId);
+      if(input.kind==='question'&&!input.imageId){
+        const shared=normalizeNativeMeaning(savedSummarySchema.parse(snapshot.thread.sharedSummary),snapshot.thread.members);
+        const answer=answerRecordedPlan(shared,input.question!,input.participantId);
+        if(input.question==='when is the group available?'){
+          const window=proposalWindow(shared);
+          const date=window.date&&new Date(window.date+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'});
+          const clock=(time:string)=>new Date('2000-01-01T'+time+'Z').toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'UTC'});
+          answer.text=date&&window.start&&window.end?`A recorded window is ${date}, ${clock(window.start)}–${clock(window.end)} local time. Confirm who can make it.`:
+            shared.questions.find(q=>!q.resolution&&/when|time|date|availab/i.test(q.text))?.text??'Which date and time window can the group make?';
+        }
         return await this.store.finish(actor,id,input.requestId,{answer},snapshot.thread.sharedSources as Record<string,string>);
       }
       const time=this.now();this.attempts=this.attempts.filter(a=>time-a.at<60000);
       if(process.env.NODE_ENV!=='production'&&(this.total>=10||this.attempts.filter(a=>a.member===snapshot.me.id).length>=3))throw new ExtractionError(429,'chat_ai_limit','The development AI limit was reached. Wait for the minute limit or review usage before restarting; no automatic retry.');
       const config=this.check();if(config.provider!=='gemini')throw new ExtractionError(503,'chat_gemini_required','Select Gemini on the backend for conversation planning. No other provider was called.');
+      if(input.imageId){
+        stage='image_reading';
+        const image=await this.store.attachment(actor,id,input.imageId);
+        this.total++;this.attempts.push({at:time,member:snapshot.me.id});
+        const response=await readChatImage(image.data,config.apiKey,signal);
+        signal.throwIfAborted();
+        return await this.store.finish(actor,id,input.requestId,{
+          image:{...response.result,attachmentId:image.id,messageId:image.messageId},
+        });
+      }
       const privateSession=await this.store.db.planningSession.findUniqueOrThrow({where:{id:snapshot.thread.sessionId}}),privateSummary=savedSummarySchema.parse(privateSession.summary),privateStore=new PlaceStore(this.store.db,this.now);
       const baseline=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,{summary:privateSummary,sessionRevision:snapshot.sessionRevision});
       const context=nativeContext(snapshot);await this.store.db.chatRequest.update({where:{id:input.requestId},data:{contextHash:baseline.version,sourceVersions:context.lines.map(line=>({id:line.messageId,version:snapshot.messages.find(m=>m.id===line.messageId)!.changeVersion}))}});if(!context.lines.length)throw new ExtractionError(422,'chat_messages_needed','Add an outing message first. Questions and Fuzl responses are not extracted as new claims.');

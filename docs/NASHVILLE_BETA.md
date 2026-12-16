@@ -46,3 +46,11 @@ Official references: [Supabase Google sign-in](https://supabase.com/docs/guides/
 ## Checkpoint before Conversations redesign
 
 The next authorized pass will investigate the reported false conflict between per-person USD maximum budgets of $25 and $20, raw `Member_…` identifiers in generated text, extraction versus actual outing proposals, and the cramped conversation/review layout. These are open issues at this checkpoint, not verified fixes. No redesign changes have been made yet. The shared-plan application status above records the last verified database observation; it is not a fresh assertion about later organizer actions.
+
+## December 15 reliability and Conversations follow-up
+
+The live hero hover reproduced a brown fill because the global enabled-button hover selector had higher specificity. The preview now retains a transparent outer surface and its keyboard focus ring. Account startup has a 12-second deadline across configuration, the SDK and session restoration. Google remains primary, with account selection and bounded startup. Production email delivery is opt-in through `ENABLE_EMAIL_SIGN_IN=true` when the sender is configured.
+
+Production account configuration returned successfully and Supabase public settings reported Google enabled. The stalled request and successful explicit retry were reproduced with a browser interceptor. The source of the old screenshots and the full original callback sequence remain unconfirmed. Recent Vercel logs contained an upstream Gemini 503 `UNAVAILABLE`. The original error reference was unavailable to match it. New diagnostics include the planning stage, and checking a receipt uses GET.
+
+The conversation adds collapsible desktop panels, member mentions, private attachments and profile pictures. Use [Conversations](CONVERSATIONS.md) for limits, access and the browser test. A December 15 controlled synthetic flyer sent once to Gemini from the backend adapter produced four source observations. Gemini 3.5 Flash-Lite took 9,174 ms and reported 1,172 input / 171 output tokens. A listed day and cost stay unreviewed. This exercised the live adapter. The disposable database test exercised the full attachment → selected image → receipt route logic with a simulated provider. The current hosted two-account image and explicitly applied-plan workflow remains pending.

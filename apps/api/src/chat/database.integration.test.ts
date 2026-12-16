@@ -53,8 +53,8 @@ test('native conversations: actual PostgreSQL ownership, idempotency, ordering, 
   // Deleting a native source removes derived facts/quotes, not published plans.
   await store.deleteMessage(actor,id,first.id);const afterDelete=await store.thread(actor,id);assert.ok(afterDelete.requests.every(r=>r.plan===null&&r.answer===null));const tombstone=(await store.page(actor,id,{changesAfter:0})).messages.find(m=>m.id===first.id);assert.equal(tombstone?.text,null);assert.equal(tombstone?.deleted,true);assert.ok(!(JSON.stringify((await owners.getSession(a,session.id)).payload.summary)).includes('Bowling Friday?'));
   const expireToken=key(),expiring=await store.invite(actor,id,{id:crypto.randomUUID(),token:expireToken,days:1,allowAI:false});assert.ok(expiring.expiresAt);const expireCredential=key();await store.join(expireToken,null,{joinId:crypto.randomUUID(),credential:expireCredential,displayName:'Expiry fixture',acknowledgeHistory:true});now+=2*86400000;await assert.rejects(store.thread({credential:expireCredential},id));await assert.rejects(store.invitePreview(expireToken));
-  const rls=await db.$queryRaw<{relrowsecurity:boolean}[]>`SELECT relrowsecurity FROM pg_class WHERE relname LIKE 'fuzl_chat_%' AND relkind='r'`;assert.equal(rls.length,5);assert.ok(rls.every(r=>r.relrowsecurity));
-  for(const role of ['anon','authenticated'])for(const table of ['fuzl_chat_threads','fuzl_chat_members','fuzl_chat_invites','fuzl_chat_messages','fuzl_chat_requests'])await assert.rejects(db.$transaction(async tx=>{await tx.$executeRawUnsafe(`SET LOCAL ROLE ${role}`);return tx.$queryRawUnsafe(`SELECT id FROM fuzl.${table} LIMIT 1`);}));
+  const rls=await db.$queryRaw<{relrowsecurity:boolean}[]>`SELECT relrowsecurity FROM pg_class WHERE relname LIKE 'fuzl_chat_%' AND relkind='r'`;assert.equal(rls.length,7);assert.ok(rls.every(r=>r.relrowsecurity));
+  for(const role of ['anon','authenticated'])for(const table of ['fuzl_chat_threads','fuzl_chat_members','fuzl_chat_invites','fuzl_chat_messages','fuzl_chat_requests','fuzl_chat_attachments','fuzl_chat_profiles'])await assert.rejects(db.$transaction(async tx=>{await tx.$executeRawUnsafe(`SET LOCAL ROLE ${role}`);return tx.$queryRawUnsafe(`SELECT 1 FROM fuzl.${table} LIMIT 1`);}));
 });
 
 test('native thread → reviewed plan → shortlist → vote → published plan → RSVP; later budget and availability stay explicit',{skip:!enabled},async t=>{
@@ -119,4 +119,78 @@ test('hosted beta uses persistent account quotas, cross-instance concurrency and
  await assert.rejects(store.thread({subject:crypto.randomUUID()},nextId));
  assert.equal(await db.aiRequestLease.count({where:{authSubject:subject}}),20);
  await owners.deleteGroup(subject,nextGroup.id);await db.aiRequestLease.deleteMany({where:{authSubject:subject}});
+});
+
+test('private media, stable mentions, profile changes and deliberate image receipts survive reload',{skip:!enabled},async t=>{
+  const url=process.env.FUZL_TEST_DATABASE_URL!;
+  assert.equal(new URL(url).hostname,'127.0.0.1');
+  const db=new PrismaClient({adapter:new PrismaPg({connectionString:url,max:1},{schema:'fuzl'}),log:[]});
+  t.after(()=>db.$disconnect());
+  const store=new ChatStore(db),accounts=new OrganizerStore(db);
+  const subject=crypto.randomUUID(),friend=crypto.randomUUID(),other=crypto.randomUUID();
+  const actor={subject},guest={subject:friend},stranger={subject:other};
+  const group=await accounts.createGroup(subject,{name:'Media example',aliases:[]});
+  const thread=await store.create(subject,{creationId:crypto.randomUUID(),groupId:group.id,title:'Museum weekend',displayName:'Sam'});
+  const token=key();
+  const invitation=await store.invite(actor,thread,{id:crypto.randomUUID(),token,days:7,allowAI:false});
+  const joined=await store.join(token,friend,{joinId:crypto.randomUUID(),credential:key(),displayName:'Sam',acknowledgeHistory:true});
+  const {default:sharp}=await import('sharp');
+  const synthetic=(await sharp({create:{width:80,height:120,channels:3,background:'white'}}).jpeg()
+    .withMetadata({exif:{IFD0:{Copyright:'Synthetic metadata canary'}}}).toBuffer()).toString('base64');
+  const input={submissionId:crypto.randomUUID(),text:'@Sam museum flyer',mentions:[{memberId:joined.memberId,start:0,end:4}],images:[synthetic]};
+  const message=await store.send(actor,thread,input);
+  assert.equal((await store.send(actor,thread,input)).id,message.id);
+  assert.equal(message.mentions?.[0].memberId,joined.memberId);
+  const image=message.attachments![0];
+  const secondView=await store.page(guest,thread);
+  assert.deepEqual(secondView.messages[0].attachments,[image]);
+  assert.deepEqual(secondView.messages[0].mentions,input.mentions);
+  assert.ok(!JSON.stringify(secondView).includes(synthetic));
+  assert.equal(await db.chatAttachment.count({where:{messageId:message.id}}),1);
+  const read=await store.attachment(guest,thread,image.id);
+  const actual=await sharp(read.data).metadata();
+  assert.equal(actual.exif,undefined);
+  assert.equal(actual.format,'webp');
+  await assert.rejects(store.attachment(stranger,thread,image.id));
+  await assert.rejects(store.send(actor,thread,{...input,submissionId:crypto.randomUUID(),images:[Buffer.from('<svg/>').toString('base64')]}));
+  await assert.rejects(store.send(actor,thread,{...input,submissionId:crypto.randomUUID(),mentions:[{memberId:crypto.randomUUID(),start:0,end:4}]}));
+  const profile=await store.saveProfile(friend,'Sam T.',synthetic);
+  assert.ok(profile?.avatar);
+  assert.equal((await store.thread(actor,thread)).members.find(m=>m.id===joined.memberId)?.name,'Sam T.');
+  assert.ok((await store.avatar(actor,thread,joined.memberId,profile.avatar)).length);
+  await assert.rejects(store.avatar(stranger,thread,joined.memberId,profile.avatar));
+  assert.equal((await store.profile(other)),null);
+  let calls=0;
+  t.mock.method(globalThis,'fetch',async(_url:Parameters<typeof fetch>[0],init?:RequestInit)=>{
+    calls++;
+    const outgoing=JSON.parse(String(init?.body));
+    assert.equal(outgoing.contents[0].parts.length,1);
+    assert.equal(outgoing.contents[0].parts[0].inlineData.mimeType,'image/webp');
+    assert.ok(!String(init?.body).includes('museum flyer'));
+    return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({
+      observations:[{excerpt:'Saturday',interpretation:'The flyer says Saturday.',clarity:'readable'}],followUp:'Which Saturday?',
+    })}]}}]});
+  });
+  const planner=new ChatPlanner(store,undefined,()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic'}));
+  const current=await store.thread(actor,thread);
+  const request={requestId:crypto.randomUUID(),kind:'question' as const,question:'Read the selected image',imageId:image.id,
+    contentVersion:current.contentVersion,sharedVersion:current.sharedVersion};
+  await assert.rejects(planner.run(guest,thread,request,new AbortController().signal));
+  assert.equal(calls,0);
+  const reply=await planner.run(actor,thread,request,new AbortController().signal);
+  assert.equal(reply.image?.attachmentId,image.id);
+  assert.equal(reply.image?.messageId,message.id);
+  assert.equal((await store.receipt(actor,thread,request.requestId)).state,'ready');
+  await assert.rejects(store.receipt(guest,thread,request.requestId));
+  await planner.run(actor,thread,request,new AbortController().signal);
+  assert.equal(calls,1);
+  assert.equal((await store.thread(actor,thread)).sharedVersion,0);
+  await store.saveProfile(friend,'Sam T.',null);
+  await assert.rejects(store.avatar(actor,thread,joined.memberId,profile.avatar));
+  await store.revoke(actor,thread,invitation.id);
+  await assert.rejects(store.attachment(guest,thread,image.id));
+  await store.deleteMessage(actor,thread,message.id);
+  await assert.rejects(store.attachment(actor,thread,image.id));
+  assert.equal(await db.chatAttachment.count({where:{messageId:message.id}}),0);
+  assert.equal((await store.message(actor,thread,message.id)).mentions,undefined);
 });

@@ -28,3 +28,14 @@ test('reopening a signed-in thread preserves its URL; invitation fragments are s
  const token='a'.repeat(43);assert.equal(captureChatEntry(`https://beta.example/chat#invite=${token}`,path=>{replacements++;assert.equal(path,'/chat');},storage),token);
  assert.equal(replacements,1);assert.equal(stored.get('fuzl-chat-invite'),token);
 });
+
+test('mentions keep duplicate-name identities and move only when their ranges survive an edit',async()=>{
+  const {fuzlCommand,moveMentions,activeMention}=await import('./mentions');
+  const selected=[{memberId:'stable-member-a',start:0,end:5}];
+  assert.equal(fuzlCommand('@Fuzl any ideas?',selected),null);
+  assert.equal(fuzlCommand('@Fuzl any ideas?')?.kind,'plan');
+  assert.equal(fuzlCommand('@Fuzl')?.question,'');
+  assert.deepEqual(moveMentions(selected,'@Fuzl hello','Hi @Fuzl hello'),[{memberId:'stable-member-a',start:3,end:8}]);
+  assert.deepEqual(moveMentions(selected,'@Fuzl hello','@Sam hello'),[]);
+  assert.deepEqual(activeMention('Hello @Sa',9),{start:6,end:9,query:'sa'});
+});

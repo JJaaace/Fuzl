@@ -1,3 +1,4 @@
+import {useState} from 'react';
 import type { ChatPlan, ChatThread, PlanningSummary } from '@fuzl/planning';
 import { moneyText, proposalWindow, sharedBudgetCeiling, shortlistPlace, newRecordId } from '@fuzl/planning';
 import { useShortlist } from '../ballots/context';
@@ -47,15 +48,17 @@ export default function PlanCard({thread,summary,plan,applied=false,children}:{
   </article>;
 }
 
-export function Ideas({plan,thread,demo}:{plan:ChatPlan;thread:ChatThread;demo:boolean}){
+export function Ideas({plan,thread,demo,brief=false,onPlan}:{plan:ChatPlan;thread:ChatThread;demo:boolean;brief?:boolean;onPlan?:()=>void}){
   const add=useShortlist();
-  return <div className="chat-ideas">{plan.suggestions.map(item=><div className="chat-idea" key={item.candidate.id}>
+  const [expanded,setExpanded]=useState(false);
+  const options=brief?plan.suggestions.filter(item=>item.status!=='does-not-fit'):plan.suggestions;
+  return <div className="chat-ideas">{options.slice(0,brief&&!expanded?2:3).map(item=><div className="chat-idea" key={item.candidate.id}>
     <strong>{item.candidate.name}</strong>
-    <p>{item.status==='does-not-fit'?'Excluded by firm checks':'Check cost, hours, travel and booking.'}</p>
+    <p>{item.status==='does-not-fit'?'Excluded by firm checks':'Price to check · venue to choose'}</p>
     {thread.destination&&<a href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(item.candidate.name+' '+thread.destination.label)} target="_blank" rel="noreferrer">Search in {thread.destination.label} ↗</a>}
-    {thread.me.role==='organizer'&&<button disabled={item.status==='does-not-fit'} onClick={()=>add?.(()=>{
+    {thread.me.role==='organizer'&&<button disabled={item.status==='does-not-fit'} onClick={()=>{add?.(()=>{
       const choice=shortlistPlace(item,newRecordId());
       return {...choice,kind:'idea',sample:demo,unresolved:['General idea, no venue researched',...choice.unresolved].slice(0,12)};
-    })}>Add to shortlist</button>}
-  </div>)}</div>;
+    });onPlan?.();}}>{brief?'Add to plan':'Add to shortlist'}</button>}
+  </div>)}{brief&&options.length>2&&<button className="quiet" onClick={()=>setExpanded(!expanded)}>{expanded?'Show fewer':'Show more'}</button>}</div>;
 }

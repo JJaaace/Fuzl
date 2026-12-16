@@ -1,6 +1,6 @@
 import { newRecordId } from '@fuzl/planning';
 import { examples,emptySummary,answerRecordedPlan,assessIdeaOptions,manualPlaces,ideaChoices,supportingSummary } from '@fuzl/planning';
-import type { ChatThread,ChatMessage,ChatRequest,ChatRequestInput,ChatPlan,PlanningSummary,SavedSession } from '@fuzl/planning';
+import type { ChatAttachment,ChatMention,ChatThread,ChatMessage,ChatRequest,ChatRequestInput,ChatPlan,PlanningSummary,SavedSession } from '@fuzl/planning';
 import type { ChatClient } from './client';
 import { ChatFailure } from './client';
 import { ballotDemo } from '../ballots/demo';
@@ -19,6 +19,7 @@ export function conversationDemo(delay=450){
     ['s0','Sounds good. What about this week?'],
   ].map(([speakerId,text])=>({speakerId,text}));
   const messages:ChatMessage[]=[...earlier,...examples[1].summary.sources].map(source=>({id:newRecordId(),submissionId:newRecordId(),memberId:ids[Number(source.speakerId.slice(1))],author:examples[1].summary.participants[Number(source.speakerId.slice(1))].name!,kind:'person',sequence:++sequence,changeVersion:version,text:source.text.replace(/^\w+:\s*/,''),createdAt:new Date(Date.now()-(earlier.length+examples[1].summary.sources.length+1-sequence)*60000).toISOString(),deleted:false,requestId:null}));
+  const pictures=new Map<string,{base64:string;messageId:string}>();
   const requests:ChatRequest[]=[],watchers=new Set<(version:number)=>void>(),listeners=new Set<()=>void>();
   const members=ids.map((id,i)=>({id,name:['Alex','Sam','Jordan'][i],role:i===0?'organizer' as const:'member' as const,identity:i===0?'account' as const:'guest' as const,active:true,canAI:i===0,planningParticipantId:null}));
   function notify(){for(const callback of watchers)callback(version);for(const listener of listeners)listener();}
@@ -52,7 +53,13 @@ export function conversationDemo(delay=450){
     },suggestions:assessIdeaOptions(manualPlaces(ideaChoices(summary,undefined,0).map(i=>i.candidate),new Date().toISOString()),summary),followUp:'Which Friday works, and can Sam confirm the time?',usedMessages:messages.filter(m=>m.kind==='person'&&!m.deleted).length},sourceMessages};
   }
   const thread=(actor:number):ChatThread=>({destination:{label:"Nashville, TN",timeZone:"America/Chicago"},id:demoThreadId,groupId,groupName:'Alex, Sam & Jordan · fixture',sessionId,title,version,contentVersion,sharedVersion,sharedSummary:shared,me:members[actor],members,requests:[...requests].reverse().map(r=>r.state==='ready'&&(r.contentVersion!==contentVersion||r.sharedVersion!==sharedVersion)?{...r,state:'stale',message:'The fixture discussion changed. Review a new proposal.'}:r)});
-  const client=(actor:number):ChatClient=>({groups:async()=>actor===0?[{id:groupId,name:'Alex, Sam & Jordan · fixture',aliases:[],revision:1,sessionCount:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}]:[],session:async()=>{if(actor!==0)throw new ChatFailure('Only the fixture organizer can open its session.',403);return session();},
+  const client=(actor:number):ChatClient=>({
+    image:async(path,signal)=>{
+      const item=pictures.get(path.split('/').at(-1)??'');
+      if(!item||!members[actor].active||signal.aborted)throw new ChatFailure('Simulated image unavailable',404);
+      const bytes=Uint8Array.from(atob(item.base64),c=>c.charCodeAt(0));
+      return new Blob([bytes]);
+    },groups:async()=>actor===0?[{id:groupId,name:'Alex, Sam & Jordan · fixture',aliases:[],revision:1,sessionCount:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}]:[],session:async()=>{if(actor!==0)throw new ChatFailure('Only the fixture organizer can open its session.',403);return session();},
     async call<T>(path:string,method='GET',raw?:unknown,signal?:AbortSignal){
       if(offline)throw new ChatFailure('Simulated connection interruption. Your draft is kept.',503);if(!members[actor].active)throw new ChatFailure('Simulated chat access revoked.',403);
       const url=new URL(path,'https://fixture.invalid'),parts=url.pathname.split('/').filter(Boolean),body=raw as Record<string,unknown>;
@@ -71,12 +78,32 @@ export function conversationDemo(delay=450){
         const input=body as unknown as ChatRequestInput,old=requests.find(r=>r.id===input.requestId);if(old)return structuredClone(old) as T;if(input.contentVersion!==contentVersion||input.sharedVersion!==sharedVersion)throw new ChatFailure('The conversation changed. Refresh and ask again.',409);if(input.kind==='plan'&&actor!==0)throw new ChatFailure('The fixture organizer controls planning.',403);
         const result:ChatRequest={id:input.requestId,memberId:ids[actor],kind:input.kind,state:'pending',contentVersion,sharedVersion,plan:null,answer:null,sourceMessages:{},message:'Simulated request in progress.',createdAt:new Date().toISOString()};requests.push(result);version++;notify();
         if(input.kind==='plan'){await new Promise<void>((resolve,reject)=>{const timer=setTimeout(resolve,mode==='fast'?0:delay);signal?.addEventListener('abort',()=>{clearTimeout(timer);result.state='cancelled';version++;notify();reject(new DOMException('Cancelled','AbortError'));},{once:true});});if(mode==='error'){result.state='failed';version++;notify();throw new ChatFailure('Simulated Gemini failure. No provider was called; your plan was kept.',503);}const fixture=authored();result.plan=fixture.plan;result.sourceMessages=fixture.sourceMessages;}
+        else if(input.imageId){
+          const item=pictures.get(input.imageId);
+          if(!item||actor!==0){result.state='failed';throw new ChatFailure('Simulated image reading is unavailable.',403);}
+          result.image={attachmentId:input.imageId,messageId:item.messageId,observations:[],followUp:'Demo only. Inspect the image yourself.'};
+        }
         else{result.answer=answerRecordedPlan(shared,input.question??'',input.participantId);result.sourceMessages=authored().sourceMessages;}
         result.state=input.contentVersion===contentVersion&&input.sharedVersion===sharedVersion?'ready':'stale';result.message='Simulated Fuzl response · hand-authored fixture, not live analysis.';version++;messages.push({id:newRecordId(),submissionId:newRecordId(),memberId:null,author:'Fuzl',kind:'fuzl',sequence:++sequence,changeVersion:version,text:result.message,createdAt:new Date().toISOString(),deleted:false,requestId:result.id});notify();return structuredClone(result) as T;
       }
       if(parts[2]==='messages'){
-        if(method==='POST'){const old=messages.find(m=>m.memberId===ids[actor]&&m.submissionId===body.submissionId);if(old)return structuredClone(old) as T;version++;contentVersion++;const message:ChatMessage={id:newRecordId(),submissionId:String(body.submissionId),memberId:ids[actor],author:members[actor].name,kind:'person',sequence:++sequence,changeVersion:version,text:String(body.text),createdAt:new Date().toISOString(),deleted:false,requestId:null};messages.push(message);notify();return structuredClone(message) as T;}
-        const message=messages.find(m=>m.id===parts[3]);if(method==='DELETE'){if(!message||message.memberId!==ids[actor]&&actor!==0)throw new ChatFailure('Cannot remove another participant’s message.',403);version++;contentVersion++;message.text=null;message.deleted=true;message.changeVersion=version;for(const r of requests){r.state='stale';r.plan=null;r.answer=null;}notify();return{ok:true} as T;}
+        if(method==='POST'){
+          const old=messages.find(m=>m.memberId===ids[actor]&&m.submissionId===body.submissionId);
+          if(old)return structuredClone(old) as T;
+          const messageId=newRecordId();
+          const attachments:ChatAttachment[]=(Array.isArray(body.images)?body.images:[]).map(base64=>{
+            const id=newRecordId();pictures.set(id,{base64:String(base64),messageId});
+            return{id,width:160,height:120};
+          });
+          version++;contentVersion++;
+          const message:ChatMessage={id:messageId,submissionId:String(body.submissionId),memberId:ids[actor],
+            author:members[actor].name,kind:'person',sequence:++sequence,changeVersion:version,text:String(body.text),
+            createdAt:new Date().toISOString(),deleted:false,requestId:null,...(attachments.length?{attachments}:{}),
+            ...(Array.isArray(body.mentions)?{mentions:body.mentions as ChatMention[]}:{}),
+          };
+          messages.push(message);notify();return structuredClone(message) as T;
+        }
+        const message=messages.find(m=>m.id===parts[3]);if(method==='DELETE'){if(!message||message.memberId!==ids[actor]&&actor!==0)throw new ChatFailure('Cannot remove another participant’s message.',403);version++;contentVersion++;message.text=null;message.deleted=true;for(const attachment of message.attachments??[])pictures.delete(attachment.id);delete message.attachments;delete message.mentions;message.changeVersion=version;for(const r of requests){r.state='stale';r.plan=null;r.answer=null;delete r.image;}notify();return{ok:true} as T;}
         if(parts[3]){if(!message)throw new ChatFailure('Source unavailable',404);return structuredClone(message) as T;}
         const changes=url.searchParams.get('changesAfter'),before=url.searchParams.get('before'),all=messages.filter(m=>changes!==null?m.changeVersion>Number(changes):before?m.sequence<Number(before):true),page=changes!==null?all:all.slice(-50);return{messages:structuredClone(page),version,hasOlder:changes===null&&all.length>50,reset:false} as T;
       }

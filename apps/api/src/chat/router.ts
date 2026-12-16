@@ -1,7 +1,7 @@
 import { Router, json } from 'express';
-import type { Request } from 'express';
+import type { Request,Response } from 'express';
 import { z } from 'zod';
-import { chatCreateSchema,chatRenameSchema,chatInviteInput,chatJoinSchema,chatSendSchema,chatRequestInput,chatApplySchema,chatMappingSchema,guestTokenSchema,recordId } from '@fuzl/planning';
+import { encodedImage,chatCreateSchema,chatRenameSchema,chatInviteInput,chatJoinSchema,chatSendSchema,chatRequestInput,chatApplySchema,chatMappingSchema,guestTokenSchema,recordId } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import { verifyOrganizer } from '../accounts/auth.js';
 import type { VerifyOrganizer } from '../accounts/auth.js';
@@ -26,7 +26,11 @@ export function chatRouter(options:ChatOptions={}){
     const key=req.ip??'local',bucket=buckets.get(key)??{at:now,reads:0,writes:0};if(!buckets.has(key)&&buckets.size>=1000)throw new ExtractionError(429,'chat_busy','Conversation service is busy. Retry deliberately later.');buckets.set(key,bucket);
     if(req.method==='GET'){if(++bucket.reads>240)throw new ExtractionError(429,'chat_rate_limit','Pause before refreshing the conversation again.');}else if(++bucket.writes>40)throw new ExtractionError(429,'chat_rate_limit','Too many conversation changes. Wait a minute before retrying.');
     if(['POST','PUT','PATCH'].includes(req.method)&&!req.is('application/json'))throw new ExtractionError(415,'json_required','Send conversation changes as JSON.');next();
-  },json({limit:'128kb',inflate:false}));
+  },(req,res,next)=>{
+    const mediaWrite=req.method==='POST'&&/^\/threads\/[^/]+\/messages$/.test(req.path)||
+      req.method==='PUT'&&req.path==='/profile';
+    json({limit:mediaWrite?'3mb':'128kb',inflate:false})(req,res,next);
+  });
   async function actor(req:Request):Promise<ChatActor>{
     const guest=req.get('x-chat-credential'),authorization=req.get('authorization');
     if(guest){if(authorization)throw new ExtractionError(400,'chat_identity','Choose one conversation identity.');return{credential:parse(guestTokenSchema,guest)};}
@@ -34,6 +38,33 @@ export function chatRouter(options:ChatOptions={}){
   }
   const id=(req:Request)=>parse(recordId,req.params.id);
   const invite=(req:Request)=>parse(guestTokenSchema,req.get('x-chat-invite'));
+  async function profileSubject(req:Request){
+    const identity=await actor(req);
+    if(!identity.subject)throw new ExtractionError(401,'chat_account_required','Sign in to edit your profile.');
+    return identity.subject;
+  }
+  function picture(res:Response,data:Uint8Array){
+    res.type('image/webp').send(Buffer.from(data));
+  }
+  router.get('/profile',async(req,res)=>res.json(await store().profile(await profileSubject(req))));
+  router.put('/profile',async(req,res)=>{
+    const subject=await profileSubject(req);
+    const input=parse(z.strictObject({name:z.string().trim().min(1).max(60),image:encodedImage.nullable().optional()}),req.body);
+    res.json(await store().saveProfile(subject,input.name,input.image));
+  });
+  router.get('/profile/picture',async(req,res)=>{
+    const subject=await profileSubject(req);
+    const profile=await store().db.chatProfile.findUnique({where:{authSubject:subject},select:{picture:true}});
+    if(!profile?.picture)throw new ExtractionError(404,'chat_avatar_missing','No profile picture.');
+    picture(res,profile.picture);
+  });
+  router.get('/threads/:id/attachments/:attachmentId',async(req,res)=>{
+    const item=await store().attachment(await actor(req),id(req),parse(recordId,req.params.attachmentId));
+    picture(res,item.data);
+  });
+  router.get('/threads/:id/members/:memberId/avatar/:avatarId',async(req,res)=>{
+    picture(res,await store().avatar(await actor(req),id(req),parse(recordId,req.params.memberId),parse(recordId,req.params.avatarId)));
+  });
   router.get('/threads',async(req,res)=>{const a=await actor(req);if(!a.subject)throw new ExtractionError(401,'chat_account','Sign in to list account conversations.');res.json(await store().list(a.subject));});
   router.post('/threads',async(req,res)=>{const a=await actor(req);if(!a.subject)throw new ExtractionError(401,'chat_account','Only a signed-in organizer can create an outing thread.');const threadId=await store().create(a.subject,parse(chatCreateSchema,req.body));res.status(201).json(await store().thread(a,threadId));});
   router.get('/invite',async(req,res)=>res.json(await store().invitePreview(invite(req))));
@@ -51,7 +82,7 @@ export function chatRouter(options:ChatOptions={}){
   router.delete('/threads/:id/messages/:messageId',async(req,res)=>{await store().deleteMessage(await actor(req),id(req),parse(recordId,req.params.messageId));res.json({ok:true});});
   router.post('/threads/:id/review',async(req,res)=>res.json(await store().prepareReview(await actor(req),id(req),parse(z.strictObject({contentVersion:z.number().int().nonnegative(),sharedVersion:z.number().int().nonnegative()}),req.body))));
   router.post('/threads/:id/requests',async(req,res)=>{
-    const a=await actor(req),threadId=id(req),input=parse(chatRequestInput,req.body);if(process.env.NODE_ENV==='production'&&input.kind==='plan'&&!a.subject)throw new ExtractionError(401,'chat_account_required','Sign in to request AI planning.');const controller=new AbortController();const close=()=>{if(!res.writableEnded)controller.abort();};res.once('close',close);
+    const a=await actor(req),threadId=id(req),input=parse(chatRequestInput,req.body);if(process.env.NODE_ENV==='production'&&(input.kind==='plan'||input.imageId)&&!a.subject)throw new ExtractionError(401,'chat_account_required','Sign in to request AI planning.');const controller=new AbortController();const close=()=>{if(!res.writableEnded)controller.abort();};res.once('close',close);
     try{res.json(await planning().run(a,threadId,input,controller.signal));}finally{res.off('close',close);}
   });
   router.get('/threads/:id/requests/:requestId',async(req,res)=>res.json(await store().receipt(await actor(req),id(req),parse(recordId,req.params.requestId))));

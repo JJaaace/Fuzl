@@ -412,6 +412,8 @@ model ChatMessage {
   changeVersion Int
   kind String @db.VarChar(12)
   body String? @db.VarChar(2000)
+  mentions Json?
+  attachments ChatAttachment[]
   requestId String? @db.Uuid
   deletedAt DateTime?
   createdAt DateTime @default(now())
@@ -453,4 +455,27 @@ model AiRequestLease {
   @@index([authSubject, createdAt])
   @@schema("fuzl")
   @@map("fuzl_ai_request_leases")
+}
+
+
+model ChatAttachment {
+  id String @id @default(uuid()) @db.Uuid
+  messageId String @db.Uuid
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  position Int
+  width Int
+  height Int
+  data Bytes
+  @@unique([messageId, position])
+  @@schema("fuzl")
+  @@map("fuzl_chat_attachments")
+}
+
+model ChatProfile {
+  authSubject String @id @db.Uuid
+  displayName String @db.VarChar(60)
+  avatarId String? @db.Uuid
+  picture Bytes?
+  @@schema("fuzl")
+  @@map("fuzl_chat_profiles")
 }

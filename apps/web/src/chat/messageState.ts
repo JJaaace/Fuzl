@@ -1,5 +1,5 @@
-import type { ChatMessage } from '@fuzl/planning';
-export interface OutboxMessage {submissionId:string;memberId:string;text:string;author:string;createdAt:string;state:'sending'|'failed'}
+import type { ChatMessage, ChatMention } from '@fuzl/planning';
+export interface OutboxMessage {submissionId:string;memberId:string;text:string;author:string;createdAt:string;state:'sending'|'failed';images?:string[];mentions?:ChatMention[]}
 export function reconcileMessages(previous:ChatMessage[],incoming:ChatMessage[]){
   const byId=new Map(previous.map(m=>[m.id,m]));for(const message of incoming){const old=byId.get(message.id);if(!old||message.changeVersion>=old.changeVersion)byId.set(message.id,message);}return [...byId.values()].sort((a,b)=>a.sequence-b.sequence);
 }

@@ -1,10 +1,11 @@
 import type { SavedGroup,SavedSession } from '@fuzl/planning';
 import { guestTokenSchema } from '@fuzl/planning';
 import { privateRequest } from '../accounts/api';
-export interface ThreadItem{id:string;title:string;groupId:string;groupName:string;sessionId:string}
+export interface ThreadItem{id:string;title:string;groupId:string;groupName:string;sessionId:string;preview?:string|null}
 export type Connection='connecting'|'live'|'reconnecting'|'disconnected'|'revoked';
 export interface ChatClient{
   token?:string;
+  image?(path:string,signal:AbortSignal):Promise<Blob>;
   call<T>(path:string,method?:string,body?:unknown,signal?:AbortSignal):Promise<T>;
   groups(signal:AbortSignal):Promise<SavedGroup[]>;
   session(id:string,signal:AbortSignal):Promise<SavedSession>;
@@ -27,7 +28,13 @@ export function makeChatClient(token?:string,credential?:string,inviteToken?:str
     if(!response.ok)throw new ChatFailure(value?.error?.message??'Conversation access failed. Your draft was kept.',response.status,typeof value?.error?.reference==='string'?value.error.reference:undefined,value?.error?.code);return value as T;
   }
   const pause=(ms:number,signal:AbortSignal)=>new Promise<void>(resolve=>{const timer=setTimeout(done,ms);function done(){clearTimeout(timer);signal.removeEventListener('abort',done);resolve();}signal.addEventListener('abort',done,{once:true});});
-  return {token,call,groups:signal=>token?privateRequest<SavedGroup[]>(token,'/groups',signal):Promise.resolve([]),session:(id,signal)=>token?privateRequest<SavedSession>(token,`/sessions/${id}`,signal):Promise.reject(new ChatFailure('Only the organizer can open the private session.',403)),
+  async function image(path:string,signal:AbortSignal){
+    const response=await fetch('/api/chat'+path,{headers:headers(),signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),
+      credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'});
+    if(!response.ok||response.headers.get('content-type')!=='image/webp')throw new Error('Picture unavailable');
+    return response.blob();
+  }
+  return {token,call,image,groups:signal=>token?privateRequest<SavedGroup[]>(token,'/groups',signal):Promise.resolve([]),session:(id,signal)=>token?privateRequest<SavedSession>(token,`/sessions/${id}`,signal):Promise.reject(new ChatFailure('Only the organizer can open the private session.',403)),
     async watch(id,onVersion,onStatus,signal){
       let failures=0;
       while(!signal.aborted){

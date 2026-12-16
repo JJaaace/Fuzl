@@ -75,3 +75,19 @@ Remaining real-account and device checks for the redesigned build:
 - Reduced motion, hidden/offscreen pause and cleanup; record normal/quick success, failure, cancellation and repeated mascot requests. Check real Safari and phone performance.
 - Separately authorize a bounded live synthetic Gemini test; verify structured native labels/quotes and provider data handling in the configured unpaid project. No latency/token/cost was measured here. Quota/configuration errors must stay recoverable and never return fixture output.
 - This redesign adds no migration. Follow the beta guide for prior hosted evidence and pending account, isolation and phone checks.
+
+## Mentions, images and profiles
+
+In Chat, type **@** or use **Mention someone**. Use arrow keys and Enter or select a person directly. Duplicate names are distinguished by their roster positions. The server saves stable member references alongside the original text. Mentions do not notify people or change access. The Fuzl option and quick actions prepare an editable request for explicit sending.
+
+Use **Attach images**, paste a raster image, or drop images on the composer. Choose up to two PNG, JPEG or WebP images, each at most 1 MiB before upload and at most 4096 pixels on either edge. The API validates decoded content and stores re-encoded WebP without EXIF metadata. A single transaction saves the message and images, so there is no unattached upload to clean up. Retry reuses the submission ID. Message deletion removes the image bytes. Deleting the thread also removes its messages and images.
+
+Open **Account → Edit profile** to set the display name or choose a picture up to 512 KiB. The API saves a square preview and keeps the original chat author record. Current conversation members can see the profile. Picture routes verify membership on each fetch and use no-store responses. Revocation blocks new reads. Recipients can still retain copies they already received.
+
+To read a flyer, menu or schedule, choose **Ask Fuzl about this → Read image with Gemini**. Uploading alone sends nothing to Gemini. The read sends one selected re-encoded image with fixed instructions. The reply links to its original message and shows unreviewed observations. Use **Draft a correction** to edit and deliberately share what you can verify. Image readings never become applied facts by themselves. Profile photos stay outside AI requests.
+
+The additive `202612150001_chat_media` migration adds private attachment and profile tables, plus mention metadata on messages. Both new tables use RLS and deny direct browser-role access. The backend uses the same PostgreSQL connection as messages and invitations. There is no separate public bucket or upload credential. See [Vercel’s payload limit](https://vercel.com/docs/functions/limitations#request-body-size) for the deployment constraint.
+
+## Release check
+
+For a controlled hosted check, sign in with Google in two browsers and enter the same thread using an invitation. Exchange synthetic text and an image, reload both browsers, and reopen the image from the second account. Try profile replace and remove, then check initials again. Read only one synthetic image deliberately if live Gemini use is authorized. Review a current suggestion, approve it with **Use this plan**, then reload both browsers and compare the applied revision. Test an uninvolved account and a removed member. Keep invitation URLs and diagnostic references private when sharing screenshots.

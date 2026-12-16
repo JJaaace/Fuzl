@@ -10,7 +10,7 @@ import { WorkspaceEdits } from './accounts/api';
 import { applyGuestAnswer, excerptProvenance, MAX_CONVERSATION_LENGTH, supportingSummary, proposalFactUsable } from '@fuzl/planning';
 import type { SavedSession } from '@fuzl/planning';
 import { useAccount } from './accounts/AccountProvider';
-import SavedGroups from './accounts/SavedGroups';
+import AccountSignIn from './accounts/AccountSignIn';
 import SaveSession from './accounts/SaveSession';
 import { transcriptInputError } from '@fuzl/planning';
 import type { TranscriptSnapshot } from '@fuzl/planning';
@@ -33,20 +33,20 @@ import type { WorkspaceStage } from './planning/navigation';
 import { initialNavigation, navigateWorkspace } from './planning/navigation';
 import type { NavigationAction } from './planning/navigation';
 
-export default function App() {
+type OpenSession = React.RefObject<((saved: SavedSession, focusOuting?: boolean) => void) | null>;
+
+export default function App({openSessionRef}: {openSessionRef?: OpenSession} = {}) {
   const preview = import.meta.env?.DEV ? new URLSearchParams(window.location.search).get('design') : null;
-  return preview && workspacePreviewNames.has(preview) ? <DevelopmentPreview name={preview} /> : <Workspace />;
+  return preview && workspacePreviewNames.has(preview) ? <DevelopmentPreview name={preview} /> : <Workspace openSessionRef={openSessionRef} />;
 }
 
-function Workspace() {
+function Workspace({openSessionRef}: {openSessionRef?: OpenSession}) {
   const { session, logout, error: accountError } = useAccount();
   const [navigation, setNavigation] = useState(initialNavigation);
   function transition(action:NavigationAction){setNavigation(current=>navigateWorkspace({...current,stage:stageRef.current},action));}
   const { stage:storedStage, mode, transcriptReady, previewReady } = navigation;
   const site=useSiteNavigation();
-  const [localView,setLocalView]=useState<'workspace'|'groups'>(()=>typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('view')==='groups'?'groups':'workspace');
-  const view=site?(site.destination==='groups'?'groups':'workspace'):localView;
-  function setView(next:'workspace'|'groups'){setLocalView(next);site?.navigate(next);}
+  const openAccount=useRef<HTMLButtonElement|null>(null);
   const [loadedSession, setLoadedSession] = useState<SavedSession | null>(null);
   const workspaceEdits = useRef(new WorkspaceEdits());
   const [dirty, setDirty] = useState(false);
@@ -105,7 +105,7 @@ function Workspace() {
     setOutingTarget(focusOuting ? saved.id : null);
     setLoadedSession(saved); setTranscript(null); setSummaryTranscript(null); setScreenshotIds([]);
     setWorkspaceVersion((value) => value + 1); setReviewVersion((value) => value + 1); setSourceVersion((value) => value + 1);
-    setDirty(false); setView('workspace'); setNavigation({ ...initialNavigation, stage: 'understanding' }); focusSummary();
+    setDirty(false); setNavigation({ ...initialNavigation, stage: 'understanding' }); focusSummary();
   }
 
 
@@ -123,11 +123,15 @@ function Workspace() {
     });
   }
   const routeSession=useRef(false),openRouteSession=useRef(openSaved);
-  useEffect(()=>{openRouteSession.current=openSaved;});
+  useEffect(()=>{
+    openRouteSession.current=openSaved;
+    if(openSessionRef)openSessionRef.current=openSaved;
+    return ()=>{if(openSessionRef)openSessionRef.current=null;};
+  });
   useEffect(()=>{
     const selected=new URLSearchParams(window.location.search).get('session');if(!selected||!session?.access_token||routeSession.current||!/^[\da-f-]{36}$/i.test(selected))return;
     routeSession.current=true;let completed=false;const controller=new AbortController(),at=workspaceEdits.current.revision;
-    void privateRequest<SavedSession>(session.access_token,`/sessions/${selected}`,controller.signal).then(saved=>{if(!controller.signal.aborted&&workspaceEdits.current.revision===at){openRouteSession.current(saved);completed=true;}}).catch(()=>{if(!controller.signal.aborted){routeSession.current=false;window.alert('This session could not be opened. Sign in with its organizer account and reopen it from Saved groups. Your current work was kept.');}});
+    void privateRequest<SavedSession>(session.access_token,`/sessions/${selected}`,controller.signal).then(saved=>{if(!controller.signal.aborted&&workspaceEdits.current.revision===at){openRouteSession.current(saved);completed=true;}}).catch(()=>{if(!controller.signal.aborted){routeSession.current=false;window.alert('This session could not be opened. Sign in with its organizer account and reopen it from Conversations → Manage groups. Your current work was kept.');}});
     return()=>{controller.abort();if(!completed)routeSession.current=false;};
   },[session?.access_token]);
   function openExample(id: string) {
@@ -144,19 +148,18 @@ function Workspace() {
   const currentSaved = planning.review && loadedSession;
   return (
     <div ref={page} className={`page ${compact ? 'is-working' : 'is-empty'}`}>
-      <DotField active={view === 'workspace'} dimmed={stage !== 'conversation'} />
-      <a className="skip-link" href={view === 'groups' ? '#groups-main' : '#workspace-main'}>Skip to main content</a>
+      <DotField active={site?.destination!=='conversations'} dimmed={stage !== 'conversation'} />
+      <a className="skip-link" href="#workspace-main">Skip to main content</a>
       <header className="app-header">
-        <button className="brand" aria-label="Fuzl workspace" onClick={() => setView('workspace')}><Logo playOnMount hoverReplay /><span className="wordmark">Fuzl</span></button>
-        <PrimaryNavigation current={view} onNavigate={destination=>{if(destination!=='conversations')setView(destination);}}/>
+        <button className="brand" aria-label="Fuzl workspace" onClick={() => site?.navigate('workspace','conversation')}><Logo playOnMount hoverReplay /><span className="wordmark">Fuzl</span></button>
+        <PrimaryNavigation current="workspace"/>
         {session ? <details className="account-menu"><summary><span className="avatar">{session.user.email?.[0]?.toUpperCase() ?? 'O'}</span><span>Account</span><Icon name="chevron" /></summary><div className="account-popover"><p className="note">Signed in as</p><p>{session.user.email ?? 'Organizer'}</p><button className="danger quiet" onClick={() => {
           if ((planning.review || planning.draft || screenshotIds.length || dirty || document.querySelector('.saved-library form:not(.idea-form), .ballot-organizer[data-ballot-dirty="true"], [data-plan-dirty="true"]')) && !window.confirm('Sign out and clear this workspace, including unsaved private edits and temporary screenshots? Saved sessions remain on the server.')) return;
           void logout();
-        }}>Sign out</button></div></details> : <button className="sign-in-button" onClick={() => setView('groups')}>Sign in <Icon name="arrow" /></button>}
+        }}>Sign out</button></div></details> : <AccountSignIn triggerRef={openAccount}/>}
       </header>
       {accountError && <p className="notice" role="status">{accountError}</p>}
-      <main id="groups-main" tabIndex={-1} hidden={view !== 'groups'} aria-label="Saved groups"><SavedGroups active={view === 'groups'} onOpen={openSaved} onWorkspace={() => setView('workspace')} /></main>
-      <main id="workspace-main" tabIndex={-1} hidden={view !== 'workspace'} onInputCapture={(event) => { if ((event.target as HTMLElement).closest('.make-work, .discovery-preference')) return; workspaceEdits.current.change(); setDirty(true); }} onClickCapture={(event) => {
+      <main id="workspace-main" tabIndex={-1} onInputCapture={(event) => { if ((event.target as HTMLElement).closest('.make-work, .discovery-preference')) return; workspaceEdits.current.change(); setDirty(true); }} onClickCapture={(event) => {
         const target = event.target as HTMLElement;
         if (!target.closest('.make-work, .discovery-preference, [data-workspace-navigation]') && target.closest('.summary-panel, .draft-panel, .screenshot-panel, .analysis-panel')) { workspaceEdits.current.change(); setDirty(true); }
         const source = target.closest<HTMLAnchorElement>('a[href^="#screenshot-"]');
@@ -224,7 +227,7 @@ function Workspace() {
             if (value.editRevision !== workspaceEdits.current.revision || !planning.review) throw new Error('The workspace changed. Review it before applying this answer.');
             const summary = applyGuestAnswer(planning.review.summary,value.reply,value.questionId,value.participantId,value.resolveId,value.supersedes,value.mode);
             setPlanning(current => current.review ? { ...current, review: { ...current.review, summary } } : current); workspaceEdits.current.change(); setDirty(true);
-          }} key={reviewVersion} focusOuting={view === 'workspace' && loadedSession?.id === outingTarget} getEditRevision={() => workspaceEdits.current.revision} loaded={loadedSession} input={{ title: planning.review.title.slice(0, 100), summaryVersion: 1, summary: supportingSummary(planning.review.summary), origin: planning.review.origin, provenance: loadedSession ? loadedSession.payload.provenance.filter((source) => planning.review!.summary.facts.some((fact) => fact.sourceIds.includes(source.sourceId))) : excerptProvenance(supportingSummary(planning.review.summary), summaryTranscript) }} onSignIn={() => setView('groups')} onOpen={openSaved} onSaved={(saved, unchanged) => { setLoadedSession(saved); if (unchanged) {setDirty(false);setPlanning(current=>current.review?{...current,review:{...current.review,title:saved.title}}:current);} }} />
+          }} key={reviewVersion} focusOuting={site?.destination!=='conversations' && loadedSession?.id === outingTarget} getEditRevision={() => workspaceEdits.current.revision} loaded={loadedSession} input={{ title: planning.review.title.slice(0, 100), summaryVersion: 1, summary: supportingSummary(planning.review.summary), origin: planning.review.origin, provenance: loadedSession ? loadedSession.payload.provenance.filter((source) => planning.review!.summary.facts.some((fact) => fact.sourceIds.includes(source.sourceId))) : excerptProvenance(supportingSummary(planning.review.summary), summaryTranscript) }} onSignIn={()=>openAccount.current?.click()} onOpen={openSaved} onSaved={(saved, unchanged) => { setLoadedSession(saved); if (unchanged) {setDirty(false);setPlanning(current=>current.review?{...current,review:{...current.review,title:saved.title}}:current);} }} />
 
           </RenderBoundary></DiscoveryProvider></ShortlistProvider>
         </section>}

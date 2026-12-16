@@ -15,15 +15,15 @@ export function visibleChatPlan(thread: ChatThread, latest: ChatRequest | null) 
   return null;
 }
 
-export default function PlanSoFar({ thread, latest, onPlan, close }: {
-  thread: ChatThread; latest: ChatRequest | null; onPlan: () => void; close: () => void;
+export default function PlanSoFar({ thread, latest, onPlan }: {
+  thread: ChatThread; latest: ChatRequest | null; onPlan: () => void;
 }) {
   const [copy, setCopy] = useState('');
   const current = visibleChatPlan(thread, latest);
   const data = current && presentChatPlan(thread, current.summary, current.plan);
   const draft = data && `${current?.applied ? 'Our working plan' : 'What about'} ${data.title}?${data.date ? ' ' + data.when + '.' : ' Which date works?'} ${data.where}. Can we check the price before deciding?`;
-  return <aside id="chat-plan-so-far" className="chat-plan-so-far" aria-label="Plan so far">
-    <header><h2>Plan so far</h2><button type="button" className="quiet" onClick={close}>Hide plan</button></header>
+  return <div className="chat-plan-so-far">
+    <header><h2>Plan so far</h2></header>
     {data ? <>
       <p className="plan-state">{current?.applied ? 'Applied by the organizer' : 'Suggestion for review'}</p>
       <dl>
@@ -41,5 +41,5 @@ export default function PlanSoFar({ thread, latest, onPlan, close }: {
       {copy && copy!==draft && copy.startsWith('Copy is unavailable') && <small role="status">{copy}</small>}
       <button type="button" className="quiet" onClick={onPlan}>Open Plan →</button>
     </> : <div className="plan-panel-empty"><Logo size={38}/><p>Share an idea, then ask Fuzl to make a plan.</p></div>}
-  </aside>;
+  </div>;
 }

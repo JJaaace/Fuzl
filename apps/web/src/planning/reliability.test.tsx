@@ -6,7 +6,8 @@ import {GlobalRegistrator} from '@happy-dom/global-registrator';
 import {GEMINI_MODEL,analysisResponseSchema} from '@fuzl/planning';
 import {examples} from './examples';
 import RenderBoundary,{getRenderFailure} from '../ui/RenderBoundary';
-import {SiteNavigationProvider,PrimaryNavigation} from '../ui/SiteNavigation';
+import SiteWorkspace from '../ui/SiteWorkspace';
+import {PrimaryNavigation} from '../ui/SiteNavigation';
 GlobalRegistrator.register({url:'http://192.168.12.248:5174',settings:{enableJavaScriptEvaluation:false,disableJavaScriptFileLoading:true,enableCSSFileLoading:false,enableImageFileLoading:false}});Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});window.confirm=()=>true;
 const {act}=await import('react'),{createRoot}=await import('react-dom/client'),{default:App}=await import('../App');
 after(()=>GlobalRegistrator.unregister());const tick=()=>new Promise<void>(r=>setImmediate(r));
@@ -28,24 +29,24 @@ test('panel boundary retains the parent draft, hides exception content, exposes 
  broken=false;await click(action('Retry this panel'));assert.match(host.textContent!,/Restored plan content/);assert.equal(host.querySelector('textarea')!.value,'Synthetic draft stays in memory');
 });
 test('primary navigation has one active destination and back/forward popstate restores workspace stage without putting drafts in history',async t=>{
- window.history.replaceState(null,'','/');await mount(t,<SiteNavigationProvider><App/></SiteNavigationProvider>);await click(document.querySelector('[aria-label="Open sample: Friday, maybe"]'));assert.equal(new URL(window.location.href).searchParams.get('stage'),'plan');
- await click(action('Saved groups'));assert.equal(document.querySelector('nav[aria-label="Main navigation"] [aria-current="page"]')!.textContent,'Saved groups');assert.equal(document.querySelectorAll('nav[aria-label="Main navigation"] [aria-current="page"]').length,1);
- await act(async()=>{window.history.replaceState({fuzl:{destination:'workspace',stage:'understanding'}},'','/?stage=plan');window.dispatchEvent(new PopStateEvent('popstate'));await tick();});assert.equal(document.querySelector('#summary-title')!.textContent,'Friday, maybe');assert.ok(visible(document.querySelector('.summary-panel')!));assert.equal(document.querySelector('nav [aria-current="page"]')!.textContent,'Workspace');assert.ok(!JSON.stringify(window.history.state).includes('Maybe after 7'));
+ window.history.replaceState(null,'','/');await mount(t,<SiteWorkspace inviteToken={null}/>);await click(document.querySelector('[aria-label="Open sample: Friday, maybe"]'));assert.equal(new URL(window.location.href).searchParams.get('stage'),'plan');
+ await click(action('Conversations'));assert.equal([...document.querySelectorAll('nav[aria-label="Main navigation"] [aria-current="page"]')].find(visible)!.textContent,'Conversations');assert.equal([...document.querySelectorAll('nav[aria-label="Main navigation"] [aria-current="page"]')].filter(visible).length,1);
+ await act(async()=>{window.history.replaceState({fuzl:{destination:'workspace',stage:'understanding'}},'','/?stage=plan');window.dispatchEvent(new PopStateEvent('popstate'));await tick();});assert.equal(document.querySelector('#summary-title')!.textContent,'Friday, maybe');assert.ok(visible(document.querySelector('.summary-panel')!));assert.equal([...document.querySelectorAll('nav [aria-current="page"]')].find(visible)!.textContent,'New plan');assert.ok(!JSON.stringify(window.history.state).includes('Maybe after 7'));
  await act(async()=>{window.history.replaceState(null,'','/');window.dispatchEvent(new PopStateEvent('popstate'));await tick();});assert.ok(visible(document.querySelector('#draft')!));assert.equal(document.querySelector('.stage-nav [aria-current=step]')!.textContent,'1Conversation');
 });
 test('standalone primary navigation marks Conversations current without making another destination active',async t=>{await mount(t,<PrimaryNavigation current="conversations"/>);assert.equal(document.querySelectorAll('[aria-current="page"]').length,1);assert.equal(document.querySelector('[aria-current="page"]')!.textContent,'Conversations');});
 
-test('a result arriving after navigation does not pull the visitor out of Saved groups; explicit preview still opens Plan',async t=>{
+test('a result arriving after navigation does not pull the visitor out of Conversations; explicit preview still opens Plan',async t=>{
  window.history.replaceState(null,'','/');let finish:((response:Response)=>void)|undefined;
- await mount(t,<SiteNavigationProvider><App/></SiteNavigationProvider>,()=>new Promise(resolve=>{finish=resolve;}));
+ await mount(t,<SiteWorkspace inviteToken={null}/>,()=>new Promise(resolve=>{finish=resolve;}));
  const draft=document.querySelector<HTMLTextAreaElement>('#draft')!;
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(draft,examples[1].conversation);draft.dispatchEvent(new Event('input',{bubbles:true}));await tick();});
- await click(action('Make the plan'));await click(action('Saved groups'));
+ await click(action('Make the plan'));await click(action('Conversations'));
  const summary=structuredClone(examples[1].summary);summary.facts=summary.facts.filter(f=>f.sourceIds.length);for(const fact of summary.facts){fact.extraction={reviewed:false,reportedStatus:fact.status,scope:'current',uncertainty:'Synthetic claim requires review.',supersedes:[]};if(fact.status==='confirmed')fact.status='proposed';}summary.questions=summary.questions.map(q=>({...q,relatedFactIds:q.relatedFactIds.filter(id=>summary.facts.some(f=>f.id===id))}));
  const response=analysisResponseSchema.parse({summary,proposal:{...samplePlanFor('tentative',summary),origin:'ai'},warnings:[],metrics:{provider:'gemini',model:GEMINI_MODEL,latencyMs:0,inputTokens:null,outputTokens:null,estimatedCostUsd:null}});
  assert.ok(finish);await act(async()=>{finish!(Response.json(response));await tick();await tick();});
- assert.equal(document.querySelector('nav [aria-current=page]')!.textContent,'Saved groups');
- await click(action('Workspace'));assert.equal(draft.value,examples[1].conversation);await click(action('Review AI preview'));assert.ok(visible(document.querySelector('.analysis-result')!));assert.equal(document.querySelector('.stage-nav [aria-current=step]')!.textContent,'2Plan');assert.equal(document.querySelector('.summary-panel'),null);
+ assert.equal([...document.querySelectorAll('nav [aria-current=page]')].find(visible)!.textContent,'Conversations');
+ await click(action('New plan'));assert.equal(draft.value,examples[1].conversation);await click(action('Review AI preview'));assert.ok(visible(document.querySelector('.analysis-result')!));assert.equal(document.querySelector('.stage-nav [aria-current=step]')!.textContent,'2Plan');assert.equal(document.querySelector('.summary-panel'),null);
 });
 
 test('hosted imports explain the membership-checked chat path before submission and keep offline samples usable',async t=>{
@@ -56,4 +57,13 @@ test('hosted imports explain the membership-checked chat path before submission 
  assert.equal((action('Make the plan') as HTMLButtonElement).disabled,true);assert.match(document.querySelector('.analysis-controls')!.textContent!,/signed-in group/);
  await click(document.querySelector('[aria-label="Open sample: Friday, maybe"]'));assert.equal(document.querySelector('#summary-title')!.textContent,'Friday, maybe');
  assert.ok(calls.every(url=>url==='/api/ai-config'),'no anonymous hosted analysis or provider request');
+});
+
+test('legacy saved-groups bookmarks redirect to Conversations with no retired navigation link',async t=>{
+ window.history.replaceState(null,'','/?view=groups');
+ await mount(t,<SiteWorkspace inviteToken={null}/>);
+ assert.equal(window.location.pathname,'/chat');
+ assert.equal(window.location.search,'');
+ assert.ok(!document.querySelector('a[href="/?view=groups"]'));
+ assert.equal([...document.querySelectorAll('nav [aria-current=page]')].find(visible)?.textContent,'Conversations');
 });

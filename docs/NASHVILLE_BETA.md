@@ -13,10 +13,10 @@ Public app: **https://fuzl-nashville.vercel.app**. Vercel Hobby serves the built
 
 ## Two-person check
 
-1. Sign in with Google. **Saved groups → Create group → Nashville beta check → Save group**.
+1. Sign in with Google. **Conversations → Manage groups → Create group → Nashville beta check → Save group**.
 2. **Conversations → New chat**: select that group; use **Nashville trip**, your display name, **Nashville, TN**, **America/Chicago**. Create it.
 3. **People → Invite people → Create 7-day chat invitation**. Copy privately into your existing chat. The friend opens it, signs in with Google, reviews history disclosure and explicitly joins with their account.
-4. Send a synthetic message each. Reload both browsers and reopen the conversation through **Conversations**. The friend's shared conversation appears there; **Saved groups** remains their own organizer-only library.
+4. Send a synthetic message each. Reload both browsers and reopen the conversation through **Conversations**. The friend's shared conversation appears there; **Manage groups** remains their own organizer-only library.
 5. The single authorized synthetic Gemini check is coordinated separately. Do not automatically repeat it. **Make a plan → View plan → Review suggestion → approve → Use this plan**. Applying shared facts is separate from publishing a confirmed/booked outing.
 6. Both reopen the same conversation and its Plan panel on phones. Choosing a final plan and making a public RSVP page still uses the existing explicit shortlist/ballot/plan publication workflow.
 
@@ -62,3 +62,7 @@ The conversation adds collapsible desktop panels, member mentions, private attac
 - **Evidence:** production logs contained two extraction failures with Gemini HTTP 503 `UNAVAILABLE`. The attached message had no reference, so its exact failure is still uncorrelated. Both attempts to read hosted receipt metadata from this session stopped at the database connection. Membership counts use only active members. Older messages can still have authors whose access ended.
 - **Bounded live check:** one synthetic native planning action against the configured Gemini provider and disposable PostgreSQL. It made one extraction request and zero selection calls. Gemini returned HTTP 503 `UNAVAILABLE` during extraction (Fuzl HTTP 502, `provider_http_error`, about 8.4 s end to end). No proposal was saved and no retry ran. No hosted writes or migration were used for this test.
 - **Verification scope:** Chrome fixtures exercised short and 13-second responses, the inline failure and receipt-based recovery, mention insertion, Chat/Plan/People, and 360px and 390px viewports. Playwright WebKit 27.2 verified the 390px reveal and reduced-motion fade. Current hosted Gemini success, two real accounts applying the same revision, desktop Safari, and physical phones remain open.
+
+## December 16 local review
+
+Persistent Conversations and Plan rails now animate between explicit widths. Chromium and Playwright WebKit measured intermediate widths in both directions, and double-clicks returned both panels to their open width. The retired Saved groups URL redirects to Conversations. Synthetic browser accounts exercised organizer group management, saved-session reopening, and the invited member’s shared-only People view. This pass remains local. Real Safari, physical-phone checks, and hosted group management were not repeated.

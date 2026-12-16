@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 export function useLayoutPreference(panel: 'conversations' | 'plan') {
   const key = 'fuzl-layout-' + panel;
@@ -6,10 +6,21 @@ export function useLayoutPreference(panel: 'conversations' | 'plan') {
     try { return localStorage.getItem(key) !== 'collapsed'; }
     catch { return true; }
   });
-  function toggle() {
-    try { localStorage.setItem(key, open ? 'collapsed' : 'open'); }
+  useEffect(() => {
+    try { localStorage.setItem(key, open ? 'open' : 'collapsed'); }
     catch { /* The current tab can still change its layout. */ }
-    setOpen(!open);
-  }
-  return [open, toggle] as const;
+  }, [key, open]);
+  return [open, () => setOpen(value => !value)] as const;
+}
+
+export function useDesktopRail(minWidth: number) {
+  const query = `(min-width: ${minWidth}px)`;
+  return useSyncExternalStore(
+    notify => {
+      const media = window.matchMedia(query);
+      media.addEventListener('change', notify);
+      return () => media.removeEventListener('change', notify);
+    },
+    () => window.matchMedia(query).matches,
+  );
 }

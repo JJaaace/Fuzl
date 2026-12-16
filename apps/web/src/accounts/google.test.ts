@@ -28,6 +28,7 @@ test('OAuth callback removes credentials synchronously and only accepts its pend
   assert.equal(result.success,true);assert.equal(verified,1);
   const invalid=captureMagicLink(`${origin}/auth/callback#access_token=a&refresh_token=b&token_type=bearer`,()=>{},origin);
   assert.equal((await invalid!.complete({} as never)).success,false);
-  assert.equal(safeAuthDestination('https://bad.invalid/phishing?token=secret'),'/?view=groups');
+  assert.equal(safeAuthDestination('https://bad.invalid/phishing?token=secret'),'/chat');
   assert.equal(takeAuthDestination({getItem:()=>JSON.stringify({at:0,path:'/chat'}),removeItem:()=>{}},1_000_000),null);
+  assert.equal(takeAuthDestination({getItem:()=>JSON.stringify({at:100,path:'/?view=groups'}),removeItem:()=>{}},101),'/chat');
 });

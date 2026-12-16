@@ -55,7 +55,7 @@ function SignedInSave({ token, input, loaded, onSaved, onOpen, getEditRevision, 
     <p className="note">Keeps the applied summary, review labels and supporting excerpts. Raw imports stay temporary. Apply or cancel open editors before saving.</p>
     <div className="form-grid"><Field label="Session title" value={title} maxLength={100} disabled={busy} onChange={(event) => setTitle(event.target.value)} />
       <label className="field"><span>Save under group</span><select value={groupId} disabled={busy} onChange={(event) => setGroupId(event.target.value)}><option value="">Choose a group</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label></div>
-    {!groups.length && <p>Create a group in Saved groups, then refresh this list. Your editor stays available.</p>}
+    {!groups.length && <p>Create a group under Conversations → Manage groups, then refresh this list. Your editor stays available.</p>}
     <div className="actions"><button className="primary" disabled={busy || !groupId || !title.trim()} onClick={() => void save()}>{busy ? 'Saving…' : 'Save session'}</button>
       {loaded && <button disabled={busy || !groupId} onClick={() => void save(true)}>Save as new session</button>}
       <button disabled={busy} onClick={() => setVersion((value) => value + 1)}>Refresh groups</button>

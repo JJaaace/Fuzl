@@ -1,4 +1,4 @@
-import type { SavedGroup,SavedSession } from '@fuzl/planning';
+import type { SavedGroup,SavedSession,SessionListItem } from '@fuzl/planning';
 import { guestTokenSchema } from '@fuzl/planning';
 import { privateRequest } from '../accounts/api';
 export interface ThreadItem{id:string;title:string;groupId:string;groupName:string;sessionId:string;preview?:string|null}
@@ -8,6 +8,7 @@ export interface ChatClient{
   image?(path:string,signal:AbortSignal):Promise<Blob>;
   call<T>(path:string,method?:string,body?:unknown,signal?:AbortSignal):Promise<T>;
   groups(signal:AbortSignal):Promise<SavedGroup[]>;
+  sessions?(groupId:string,signal:AbortSignal):Promise<SessionListItem[]>;
   session(id:string,signal:AbortSignal):Promise<SavedSession>;
   watch?(id:string,onVersion:(version:number)=>void,onStatus:(state:Connection)=>void,signal:AbortSignal):Promise<void>;
 }
@@ -35,6 +36,7 @@ export function makeChatClient(token?:string,credential?:string,inviteToken?:str
     return response.blob();
   }
   return {token,call,image,groups:signal=>token?privateRequest<SavedGroup[]>(token,'/groups',signal):Promise.resolve([]),session:(id,signal)=>token?privateRequest<SavedSession>(token,`/sessions/${id}`,signal):Promise.reject(new ChatFailure('Only the organizer can open the private session.',403)),
+    sessions:(groupId,signal)=>token?privateRequest<SessionListItem[]>(token,`/groups/${groupId}/sessions`,signal):Promise.resolve([]),
     async watch(id,onVersion,onStatus,signal){
       let failures=0;
       while(!signal.aborted){

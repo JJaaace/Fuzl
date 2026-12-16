@@ -4,7 +4,7 @@ import { authOriginAllowed } from './google';
 // Hosts are restricted by server APP_ORIGIN and the Supabase redirect allowlist.
 export const localAppUrl = 'http://127.0.0.1:5173';
 export const magicLinkRedirect = `${localAppUrl}/auth/callback`;
-const invalidLink = 'This sign-in link is invalid, expired or already used. Keep your original workspace open and request a fresh link deliberately in Saved groups.';
+const invalidLink = 'This sign-in link is invalid, expired or already used. Keep your original workspace open and request a fresh link deliberately in Account.';
 const wrongRedirect = 'Sign-in returned to an unsupported URL. Configure the exact local callback in docs/ACCOUNTS.md, then request a fresh link.';
 type Tokens = { access_token: string; refresh_token: string };
 export type LinkResult = { success: boolean; message: string };
@@ -32,7 +32,7 @@ export class MagicLinkCallback {
         await auth.signOut({ scope: 'local' });
         return { success: false, message: invalidLink };
       }
-      return { success: true, message: 'Signed in. Open Saved groups to save deliberately. If this opened a new tab, return to your original Fuzl tab to keep its unsaved work; do not reload it.' };
+      return { success: true, message: 'Signed in. Open Conversations to find your groups. If this opened a new tab, return to your original Fuzl tab to keep its unsaved work; do not reload it.' };
     } catch {
       return { success: false, message: 'Could not complete sign-in. Check connectivity and request a fresh link deliberately. Your original tab’s temporary work was not uploaded.' };
     } finally { this.#tokens = null; }

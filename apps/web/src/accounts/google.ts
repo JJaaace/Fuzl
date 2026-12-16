@@ -16,15 +16,15 @@ export function safeAuthDestination(href: string) {
     }
     return '/chat' + (query.size ? `?${query}` : '');
   }
-  return '/?view=groups';
+  return '/chat';
 }
 export function takeAuthDestination(storage: Pick<Storage, 'getItem' | 'removeItem'>, now = Date.now()) {
   try {
     const raw = storage.getItem(returnSlot); storage.removeItem(returnSlot);
     if (!raw) return null;
     const value = JSON.parse(raw);
-    if (typeof value.path !== 'string' || typeof value.at !== 'number' || now < value.at || now - value.at > 15 * 60_000 || safeAuthDestination(value.path) !== value.path) return null;
-    return value.path as string;
+    if (typeof value.path !== 'string' || typeof value.at !== 'number' || now < value.at || now - value.at > 15 * 60_000 || (safeAuthDestination(value.path) !== value.path && value.path !== '/?view=groups')) return null;
+    return safeAuthDestination(value.path);
   } catch { return null; }
 }
 // A new tab preserves the original tab's temporary imports and unsent messages.

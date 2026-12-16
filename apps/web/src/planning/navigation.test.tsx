@@ -159,7 +159,7 @@ test('reduced-motion preference uses a static header immediately', async (t) => 
   assert.equal(document.querySelectorAll('.app-header .is-lighting').length, 0);
 });
 
-test('mode, stage and saved-group navigation preserve draft nodes, unapplied fact forms and account-entry input', async (t) => {
+test('mode, stage and Account navigation preserve draft nodes, unapplied fact forms and account-entry input', async (t) => {
   const { calls } = await mount(t);
   const fieldCanvas = document.querySelector('.dot-field canvas');
   const draft = document.querySelector<HTMLTextAreaElement>('#draft')!;
@@ -175,14 +175,14 @@ test('mode, stage and saved-group navigation preserve draft nodes, unapplied fac
   const form = document.querySelector('.summary-panel .fact-form')!;
   const field = form.querySelector<HTMLInputElement>('input')!;
   await enter(field, 'Unapplied detail');
-  await stage('Conversation'); await click(button('Saved groups'));
+  await stage('Conversation'); await click(button('Account'));
   const email = input('Email'); await enter(email, 'controlled@example.invalid');
-  await click(button('Workspace')); await stage('Plan');
+  await click(button('Close account')); await stage('Plan');
   assert.equal(document.querySelector('.summary-panel .fact-form'), form); assert.equal(field.value, 'Unapplied detail');
   assert.equal(input('Participant 1 name').value, 'Renamed person');
   assert.equal(document.querySelector('.dot-field canvas'), fieldCanvas, 'typing and navigation keep the same canvas');
   assert.ok(document.querySelector('.dot-field')!.classList.contains('is-dimmed'));
-  await click(button('Saved groups')); assert.equal(input('Email'), email); assert.equal(email.value, 'controlled@example.invalid');
+  await click(button('Account')); assert.equal(input('Email'), email); assert.equal(email.value, 'controlled@example.invalid');
   assert.ok(calls.every((url) => url === '/api/ai-config'), 'navigation and prepared samples make no AI or email calls');
 });
 
@@ -552,7 +552,7 @@ test('Saturday title and save shortcut describe the real action, with one empty-
   assert.ok(overview.textContent?.includes('Sample activity idea')); assert.ok(overview.textContent?.includes('confirmed availability')); assert.equal(document.querySelector('[data-fact-id="a-activity"] .fact-status')?.textContent,'proposed');
   await click(button('Review save options')); assert.equal(document.activeElement,panel.querySelector('.save-session'));
   assert.ok(panel.querySelector('.save-session')?.textContent?.includes('supporting message excerpts'));
-  await click(button('Sign in to save session')); assert.ok(visible(document.querySelector('#groups-main')!));
+  await click(button('Sign in to save session')); assert.ok(document.querySelector('.workspace-account-dialog[open]'));
   assert.equal(calls.filter(url=>url!=='/api/ai-config').length,0,'save shortcut and sign-in navigation do not save or send an email');
 });
 

@@ -8,13 +8,13 @@ import SummaryReview from '../planning/SummaryReview';
 import OrganizerBallot from '../ballots/OrganizerBallot';
 import { useShortlistDraft } from '../ballots/context';
 import type { ChatClient } from './client';
-export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=false,onChat,timing}:{timing?:React.RefObject<(()=>void)|null>;onChat:()=>void;thread:ChatThread;client:ChatClient;proposal:ChatRequest|null;onRefresh:()=>Promise<void>;demo?:boolean}){
-  const [working,setWorking]=useState<{requestId:string;summary:PlanningSummary}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState<SavedSession|null>(null),[approved,setApproved]=useState(false);
+export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=false,onChat,timing,loaded,loadError,onOpenSession}:{loaded:SavedSession|null;loadError:string;onOpenSession?:(saved:SavedSession)=>void;timing?:React.RefObject<(()=>void)|null>;onChat:()=>void;thread:ChatThread;client:ChatClient;proposal:ChatRequest|null;onRefresh:()=>Promise<void>;demo?:boolean}){
+  const [working,setWorking]=useState<{requestId:string;summary:PlanningSummary}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[approved,setApproved]=useState(false);
   const [timeId,setTimeId]=useState<string|null>(null);
   const approvalHeading=useRef<HTMLHeadingElement|null>(null);
   const edits=useRef(0),life=useRef<AbortController|null>(null),shortlist=useShortlistDraft()!;
   const current=proposal&&proposal.plan&&proposal.state==='ready'&&proposal.contentVersion===thread.contentVersion&&proposal.sharedVersion===thread.sharedVersion?proposal:null;
-  useEffect(()=>{const controller=new AbortController();life.current=controller;if(thread.me.role==='organizer')void client.session(thread.sessionId,controller.signal).then(s=>{if(!controller.signal.aborted)setLoaded(s);}).catch(()=>{if(!controller.signal.aborted)setMessage('Private session could not load. Shared conversation stays available; check sign-in before saving.');});return()=>controller.abort();},[client,thread.sessionId,thread.sharedVersion,thread.me.role]);
+  useEffect(()=>{const controller=new AbortController();life.current=controller;return()=>controller.abort();},[client,thread.sessionId,thread.sharedVersion,thread.me.role]);
   useEffect(()=>{if(!working)return;const guard=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[working]);
   const owner=thread.me.role==='organizer';
   const applied=thread.requests.find(r=>r.state==='applied'&&r.sharedVersion===thread.sharedVersion-1)?.plan;
@@ -46,7 +46,7 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
     {current?.plan&&<PlanCard thread={thread} summary={working?.requestId===current.id?working.summary:current.plan.summary} plan={current.plan}>
       {owner?(working?.requestId!==current.id&&<button className="primary" onClick={()=>review()}>{current.plan.proposal?'Review suggestion':'Review facts'}</button>):<p>Waiting for organizer review</p>}
     </PlanCard>}
-    {message&&<p role="status">{message}</p>}
+    {(message||loadError)&&<p role="status">{message||loadError}</p>}
     {owner&&<>
     {working&&!current&&<p role="alert">The discussion or plan changed. These edits are kept locally, but the old proposal cannot be applied. Make a new plan.</p>}
     {working&&current&&working.requestId!==current.id&&<p role="status">A different proposal is available. Open it explicitly; your current edits were kept.</p>}
@@ -67,7 +67,8 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
     </>}
     {!!choices?.suggestions.length&&<details className="chat-options"><summary>Activity ideas &amp; map searches</summary><Ideas plan={choices} thread={thread} demo={demo}/></details>}
     {shortlist.message&&<p role="status">{shortlist.message}</p>}
-    {owner&&(hasShared||!!current||!!shortlist.content.options.length||(!demo&&!!loaded))&&<><details className="chat-voting"><summary>Shortlist ({shortlist.content.options.length}), voting &amp; RSVPs</summary><p className="note">Shortlist selections are temporary until you explicitly save them below. Preview exactly what friends will see before publishing.</p>{loaded?<OrganizerBallot loaded={loaded} token={client.token} content={shortlist.content} onContent={shortlist.onContent} changeRevision={shortlist.changeRevision} onMessage={shortlist.onMessage} demoRequest={demo?((path,method,body)=>client.call(`/demo-ballots${path}`,method,body)):undefined}/>:<p>Load the owned session before saving or publishing the shortlist.</p>}<a href={`/?session=${thread.sessionId}`}>Open full workspace for final plans and RSVPs →</a></details>
+    {owner&&(hasShared||!!current||!!shortlist.content.options.length||(!demo&&!!loaded))&&<><details className="chat-voting"><summary>Shortlist ({shortlist.content.options.length}), voting &amp; RSVPs</summary><p className="note">Shortlist selections are temporary until you explicitly save them below. Preview exactly what friends will see before publishing.</p>{loaded?<OrganizerBallot loaded={loaded} token={client.token} content={shortlist.content} onContent={shortlist.onContent} changeRevision={shortlist.changeRevision} onMessage={shortlist.onMessage} demoRequest={demo?((path,method,body)=>client.call(`/demo-ballots${path}`,method,body)):undefined}/>:<p>Load the owned session before saving or publishing the shortlist.</p>}{loaded&&onOpenSession?<button className="quiet" onClick={()=>onOpenSession(loaded)}>Open full workspace for final plans and RSVPs →</button>:
+      <a href={`/?session=${thread.sessionId}`}>Open full workspace for final plans and RSVPs →</a>}</details>
     </>}
   </div>;
 }

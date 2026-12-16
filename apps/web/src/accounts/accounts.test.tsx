@@ -3,12 +3,12 @@ import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import SavedSource from './SavedSource';
 import SaveSession from './SaveSession';
-import SavedGroups from './SavedGroups';
+import SignIn from './SignIn';
 import { emptySummary } from '@fuzl/planning';
 test('saving requires sign-in; temporary workspace and supported excerpts are explained without fake auth', () => {
   const html = renderToStaticMarkup(<SaveSession input={{ title: 'Test', summaryVersion: 1, summary: emptySummary(), provenance: [], origin: 'manual' }} loaded={null} onSaved={() => {}} onOpen={() => {}} onSignIn={() => {}} />);
   assert.ok(html.includes('Sign in to save session')); assert.ok(html.includes('supporting message excerpts')); assert.ok(html.includes('entire conversation are not saved'));
-  const signIn = renderToStaticMarkup(<SavedGroups onOpen={() => {}} onWorkspace={() => {}} />);
+  const signIn = renderToStaticMarkup(<SignIn />);
   assert.ok(signIn.includes('Email') && signIn.includes('Send sign-in link') && signIn.includes('uploads no draft'));
   assert.ok(!signIn.includes('one-time-code') && !signIn.includes('Verify code'));
 });

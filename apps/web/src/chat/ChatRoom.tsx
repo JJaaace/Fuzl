@@ -1,3 +1,6 @@
+import { validateLoadedSession } from '../accounts/api';
+import SavedGroups from '../accounts/SavedGroups';
+import ChatGroupDetails from './ChatGroupDetails';
 import {AttachmentList} from './ChatImages';
 import ChatComposer,{emptyChatDraft} from './ChatComposer';
 import type {ChatDraftMedia} from './ChatComposer';
@@ -5,14 +8,16 @@ import {avatarPath} from './MentionOptions';
 import {fuzlCommand} from './mentions';
 import PlanSoFar,{visibleChatPlan} from './PlanSoFar';
 import {useLayoutPreference} from './layout';
+import ChatRail from './ChatRail';
 import ChatTimeline from './ChatTimeline';
 import { Actions,Avatar,zoneName } from './ChatDetails';
 import Logo from '../ui/Logo';
 import Icon from '../ui/Icon';
+import { useSiteNavigation } from '../ui/SiteNavigation';
 import { newRecordId } from '@fuzl/planning';
 import { useCallback,useEffect,useLayoutEffect,useRef,useState } from 'react';
 import { chatThreadSchema,chatPageSchema,chatMessageSchema,chatRequestResultSchema } from '@fuzl/planning';
-import type { ChatThread,ChatMessage,ChatRequest,ChatRequestInput } from '@fuzl/planning';
+import type { ChatThread,ChatMessage,ChatRequest,ChatRequestInput,SavedSession } from '@fuzl/planning';
 import type { ChatClient,Connection } from './client';
 import { ChatFailure } from './client';
 import { reconcileMessages,remainingOutbox,nearConversationBottom,prependScrollTop } from './messageState';
@@ -24,12 +29,11 @@ import type { ThinkingPhase } from './FuzlThinking';
 
 import ChatPlanPanel from './ChatPlanPanel';
 import ChatPeopleManagement from './ChatPeopleManagement';
-export interface RoomProps {reopenSidebar?:React.ReactNode;showList:()=>void;id:string;client:ChatClient;draft:string;media:ChatDraftMedia;onMedia:(media:ChatDraftMedia)=>void;onDraft:(text:string)=>void;outbox:OutboxMessage[];onOutbox:(update:(old:OutboxMessage[])=>OutboxMessage[])=>void;onRenamed:()=>void;demo?:boolean}
+export interface RoomProps {showList:()=>void;id:string;client:ChatClient;draft:string;media:ChatDraftMedia;onMedia:(media:ChatDraftMedia)=>void;onDraft:(text:string)=>void;outbox:OutboxMessage[];onOutbox:(update:(old:OutboxMessage[])=>OutboxMessage[])=>void;onRenamed:()=>void;onOpenSession?:(saved:SavedSession,focusOuting?:boolean)=>void;onGroupConversation:(groupId:string,sessionId?:string)=>void;demo?:boolean}
 export default function ChatRoom(props:RoomProps){return <ShortlistProvider><Room {...props}/></ShortlistProvider>;}
-function Room({reopenSidebar,showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,onRenamed,demo=false}:RoomProps){
+function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,onRenamed,onOpenSession,onGroupConversation,demo=false}:RoomProps){
   const [showPlanPanel,togglePlanPanel]=useLayoutPreference('plan');
   const timeEditor=useRef<(()=>void)|null>(null);
-  const paneToggle=useRef<HTMLButtonElement>(null);
   const [thread,setThread]=useState<ChatThread|null>(null),[messages,setMessages]=useState<ChatMessage[]>([]),[error,setError]=useState(''),[connection,setConnection]=useState<Connection>('connecting'),[revoked,setRevoked]=useState(false),[round,setRound]=useState(0),[older,setOlder]=useState(false),[loadingOlder,setLoadingOlder]=useState(false),[unread,setUnread]=useState(0),[tab,setTab]=useState<'chat'|'plan'|'people'>('chat');
   const [turn,setTurn]=useState<{input:ChatRequestInput;startedAt:number}|null>(null);
   const [localResult,setLocalResult]=useState<ChatRequest|null>(null);
@@ -39,8 +43,26 @@ function Room({reopenSidebar,showList,id,client,draft,media,onMedia,onDraft,outb
   const [name,setName]=useState('');
   const cursor=useRef(0),target=useRef(0),syncing=useRef(false),life=useRef(new AbortController()),scroll=useRef<HTMLDivElement>(null),bottom=useRef(true),prepending=useRef(false),pendingRequest=useRef<ChatRequestInput|null>(null),aiController=useRef<AbortController|null>(null),lock=useRef(false),sending=useRef(new Set<string>()),composer=useRef<HTMLTextAreaElement>(null),viewportFrame=useRef<number|null>(null),editVersion=useRef(0),composerAttempt=useRef<{version:number;id:string}|null>(null);
   const commandInFlight=useRef(false);
+  const savedGroupPanel=useRef<HTMLDetailsElement>(null);
+  const [savedGroupOpen,setSavedGroupOpen]=useState(false);
   const invite=useRef<HTMLDetailsElement>(null);
   const ready=!!thread&&!revoked;
+  const [privateSession,setPrivateSession]=useState<{key:string;data:SavedSession|null;error:string}|null>(null);
+  const active=useSiteNavigation()?.destination!=='workspace';
+  const ownedId=thread?.me.role==='organizer'&&!revoked?thread.sessionId:null;
+  const ownedKey=ownedId?ownedId+':'+thread?.sharedVersion:null;
+  useEffect(()=>{
+    if(!active||!ownedId||!ownedKey)return;
+    const controller=new AbortController();
+    void client.session(ownedId,controller.signal).then(value=>{
+      if(!controller.signal.aborted)setPrivateSession({key:ownedKey,data:validateLoadedSession(value),error:''});
+    }).catch(()=>{
+      if(!controller.signal.aborted)setPrivateSession({key:ownedKey,data:null,error:'The organizer’s saved session could not be opened.'});
+    });
+    return ()=>controller.abort();
+  },[active,client,ownedId,ownedKey]);
+  const owned=privateSession?.key===ownedKey?privateSession:null;
+
   const scrollTop=useRef(0),boxHeight=useRef(0),positionedReply=useRef<string|null>(null);
   useLayoutEffect(()=>{
     if(tab!=='chat'||!thread)return;
@@ -276,18 +298,24 @@ function Room({reopenSidebar,showList,id,client,draft,media,onMedia,onDraft,outb
       if(organizer)await refresh();else{setRevoked(true);setThread(null);setMessages([]);onRenamed();}
     }).catch(handleError);
   }
-  return <div className={'chat-room tab-'+tab+(showPlanPanel?' with-plan-panel':'')}>
+  return <div className={'chat-room tab-'+tab}>
+    <div className="chat-room-body">
     <header className="chat-room-header">
       <button className="quiet mobile-only back-chats" aria-label="Conversation list" onClick={showList}>‹</button>
-      {reopenSidebar}<div className="chat-title"><h1 title={thread.title}>{thread.title}</h1>
+      <div className="chat-title"><h1 title={thread.title}>{thread.title}</h1>
         <div className="chat-title-meta"><div className="chat-roster-preview" aria-label="Current members">
           {roster.slice(0,3).map(member=><Avatar key={member.id} id={member.id} name={member.name} client={client} path={avatarPath(id,member)}/>)}
           {organizer&&<button type="button" className="quiet roster-invite" aria-label="Invite people" onClick={openInvite}>+</button>}
         </div><p><span className={'signal '+connection} role="status" aria-label={demo?'Simulated connection':connection} title={demo?'Simulated connection':connection}/>
           {[count+(count===1?' person':' people'),thread.destination?.label,zoneName(thread.destination?.timeZone)].filter(Boolean).join(' · ')}</p></div>
       </div>
-      {tab==='chat'&&!showPlanPanel&&<button type="button" ref={paneToggle} className="quiet plan-panel-toggle" aria-controls="chat-plan-so-far"
-        aria-expanded={false} onClick={()=>{togglePlanPanel();requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('#chat-plan-so-far button')?.focus());}}>Show plan</button>}
+      {organizer&&<Actions label="Group actions">
+        <button onClick={openInvite}>Manage conversation members</button>
+        {client.token&&onOpenSession&&<button onClick={()=>{
+          setTab('people');setSavedGroupOpen(true);
+          requestAnimationFrame(()=>{savedGroupPanel.current?.querySelector('summary')?.focus();});
+        }}>Manage saved group</button>}
+      </Actions>}
       {organizer&&tab!=='people'&&<button className="invite-shortcut" onClick={openInvite}><Icon name="users"/>Invite</button>}
     </header>
     <div className="chat-toolbar">
@@ -372,11 +400,8 @@ function Room({reopenSidebar,showList,id,client,draft,media,onMedia,onDraft,outb
       <ChatComposer thread={thread} client={client} input={composer} text={draft} media={media} busy={aiBusy||sendingCommand||requestIssue?.action==='check'}
         disabledReason={disabledReason} onChange={(text,files)=>{editVersion.current++;onDraft(text);onMedia(files);}} send={()=>void send()}/>
     </section>
-    {tab==='chat'&&showPlanPanel&&<PlanSoFar thread={thread} latest={latest} onPlan={goPlan} close={()=>{
-      togglePlanPanel();requestAnimationFrame(()=>paneToggle.current?.focus());
-    }}/>}
     <section className="chat-plan-pane" hidden={tab!=='plan'}>
-      <ChatPlanPanel timing={timeEditor} thread={thread} client={client} proposal={latest} onRefresh={async()=>{await refresh();}} demo={demo} onChat={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}/>
+      <ChatPlanPanel loaded={owned?.data??null} loadError={owned?.error??''} onOpenSession={onOpenSession} timing={timeEditor} thread={thread} client={client} proposal={latest} onRefresh={async()=>{await refresh();}} demo={demo} onChat={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}/>
     </section>
     <section className="chat-people" hidden={tab!=='people'}>
       <div className="chat-roster">
@@ -389,11 +414,22 @@ function Room({reopenSidebar,showList,id,client,draft,media,onMedia,onDraft,outb
           {!member.active?<small>Access ended</small>:(organizer&&member.role!=='organizer'||!organizer&&member.id===thread.me.id)&&
             <Actions label={'Actions for '+member.name}><button onClick={()=>leave(member.id)}>{organizer?'Remove participant':'Leave conversation'}</button></Actions>}
         </article>)}<p>Joining the chat doesn’t count as an RSVP.</p></div>
+        <ChatGroupDetails thread={thread} saved={owned?.data??null} error={owned?.error??''}/>
+        {organizer&&client.token&&onOpenSession&&<details className="chat-saved-group" ref={savedGroupPanel}
+          open={savedGroupOpen} onToggle={event=>setSavedGroupOpen(event.currentTarget.open)}>
+          <summary>Manage saved group</summary>
+          <SavedGroups token={client.token} active={tab==='people'&&savedGroupOpen} groupId={thread.groupId}
+            onChange={()=>{onRenamed();void refresh().catch(handleError);}} onOpen={onOpenSession} onConversation={onGroupConversation}/>
+        </details>}
         {organizer&&<details className="chat-rename"><summary>Rename this outing</summary>
           <input aria-label="Thread title" maxLength={100} value={name} onChange={e=>setName(e.target.value)}/>
           <button onClick={()=>void client.call('/threads/'+id,'PUT',{title:name,version:thread.version},life.current.signal).then(refresh).then(onRenamed).catch(handleError)}>Save thread name</button>
         </details>}
       </div>
     </section>
+    </div>
+    <ChatRail id="chat-plan-so-far" side="right" label="Plan" open={showPlanPanel} toggle={togglePlanPanel}>
+      <PlanSoFar thread={thread} latest={latest} onPlan={goPlan}/>
+    </ChatRail>
   </div>;
 }

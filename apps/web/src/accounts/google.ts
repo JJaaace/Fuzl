@@ -38,7 +38,7 @@ export async function requestGoogleSignIn(auth: Pick<SupabaseClient['auth'], 'si
     const invitation = sessionStorage.getItem('fuzl-chat-invite');
     if (invitation) popup.sessionStorage.setItem('fuzl-chat-invite', invitation);
     popup.opener = null;
-    const { data, error } = await untilAborted(auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${origin}/auth/callback`, scopes: 'openid email profile', skipBrowserRedirect: true } }), AbortSignal.timeout(9000));
+    const { data, error } = await untilAborted(auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${origin}/auth/callback`, scopes: 'openid email profile', queryParams: { prompt: 'select_account' }, skipBrowserRedirect: true } }), AbortSignal.timeout(9000));
     if (popup.closed) return 'The sign-in tab was closed. Continue with Google when you’re ready.';
     if (error || !data.url) throw new Error('OAuth unavailable');
     popup.location.replace(data.url);

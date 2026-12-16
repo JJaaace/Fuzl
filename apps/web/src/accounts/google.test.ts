@@ -12,7 +12,7 @@ test('Google uses identity-only scopes and exact callback, preserving the invita
   const popup = {sessionStorage:storage,opener:{},location:{replace:(url:string)=>moved.push(url)},close:()=>assert.fail('valid request closed')} as unknown as Window;
   try {
     const result = await requestGoogleSignIn({signInWithOAuth:async input=>{
-      assert.deepEqual(input,{provider:'google',options:{redirectTo:`${origin}/auth/callback`,scopes:'openid email profile',skipBrowserRedirect:true}});
+      assert.deepEqual(input,{provider:'google',options:{redirectTo:`${origin}/auth/callback`,scopes:'openid email profile',queryParams:{prompt:'select_account'},skipBrowserRedirect:true}});
       return {data:{provider:'google',url:'https://synthetic.supabase.co/auth/v1/authorize'},error:null};
     }},origin,origin,`${origin}/chat?thread=${thread}`,popup);
     assert.equal(result,''); assert.equal(popup.opener,null); assert.equal(moved.length,1);

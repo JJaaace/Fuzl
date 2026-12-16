@@ -23,7 +23,7 @@ export const verifyOrganizer: VerifyOrganizer = async (token) => {
     // client owner IDs, unverified JWT decoding, or getSession for authorization.
     const { data, error } = await client.auth.getUser(token);
     if (error && error.status !== undefined && (error.status === 0 || error.status >= 500)) throw new ExtractionError(503, 'auth_unavailable', 'Sign-in verification is temporarily unavailable. Your edits were kept.');
-    if (error || !data.user || data.user.is_anonymous || data.user.aud !== 'authenticated' || !data.user.email || !data.user.email_confirmed_at || !z.string().uuid().safeParse(data.user.id).success) throw new ExtractionError(401, 'session_expired', 'Verify sign-in again in Saved groups, then save deliberately. Your edits have not been saved.');
+    if (error || !data.user || data.user.is_anonymous || data.user.aud !== 'authenticated' || !data.user.email || !data.user.email_confirmed_at || !z.string().uuid().safeParse(data.user.id).success) throw new ExtractionError(401, 'session_expired', 'Sign in again in Saved groups, then retry saving. Your edits have not been saved.');
     return data.user.id;
   } catch (error) {
     if (error instanceof ExtractionError) throw error;

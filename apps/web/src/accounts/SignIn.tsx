@@ -9,14 +9,23 @@ import FuseDots from '../ui/FuseDots';
 
 export interface SignInViewProps {
   email?:string; reauthenticating?:boolean; ready:boolean; loading:boolean; error:string;
-  emailAvailable?: boolean; development?: boolean; onGoogle?:()=>Promise<string>; onReload:()=>void; onSend:(email:string)=>Promise<string>;
+  emailAvailable?: boolean; development?: boolean; googleTab?:React.RefObject<Window|null>; onGoogle?:()=>Promise<string>; onReload:()=>void; onSend:(email:string)=>Promise<string>;
 }
 // Presentation seam permits synthetic state checks without a real email or auth session.
-export function SignInView({email:initialEmail='',reauthenticating=false,ready,loading,error,onReload,onSend,onGoogle,emailAvailable=true,development=false}:SignInViewProps) {
+export function SignInView({email:initialEmail='',reauthenticating=false,ready,loading,error,onReload,onSend,onGoogle,emailAvailable=true,development=false,googleTab}:SignInViewProps) {
   const [email,setEmail]=useState(initialEmail),[sent,setSent]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failed,setFailed]=useState(false),[googleStatus,setGoogleStatus]=useState('');
   const field=useRef<HTMLInputElement>(null), sentHeading=useRef<HTMLHeadingElement>(null), lifetime=useRef(new RequestLifetime()), lock=useRef(false);
   const focusFrame=useRef<number|null>(null);
   useEffect(()=>{const active=new RequestLifetime();lifetime.current=active;return()=>{active.dispose();if(focusFrame.current!==null)cancelAnimationFrame(focusFrame.current);};},[]);
+  useEffect(()=>{
+    if(googleStatus!=='redirecting'||!googleTab)return;
+    const timer=window.setInterval(()=>{
+      if(googleTab.current?.closed){
+        setGoogleStatus('');setFailed(true);setMessage('The sign-in tab closed. Continue with Google when you’re ready.');
+      }
+    },400);
+    return()=>window.clearInterval(timer);
+  },[googleStatus,googleTab]);
   function editEmail(){setSent(false);setMessage('Send another link only if needed; development delivery has a small quota.');setFailed(false);focusFrame.current=requestAnimationFrame(()=>{focusFrame.current=null;field.current?.focus({preventScroll:true});});}
   return <><DotField active dimmed={false} oval/><section className="signin-experience" aria-labelledby="signin-title"><SignInJourney/><div className="signin-form-panel">
     <p className="eyebrow">Make room for the next one</p><h2 id="signin-title">Your next plan starts here.</h2><p className="signin-subtitle">Sign in to save plans and return to your groups.</p>
@@ -54,5 +63,6 @@ export function SignInView({email:initialEmail='',reauthenticating=false,ready,l
 }
 export default function SignIn(){
   const {client,loading,error,session,reload,appOrigin,emailAvailable}=useAccount();
-  return <SignInView emailAvailable={emailAvailable||!import.meta.env?.PROD} development={import.meta.env?.DEV} email={session?.user.email} reauthenticating={!!session} ready={!!client} loading={loading} error={error} onReload={reload} onGoogle={()=>{const popup=window.open('about:blank','_blank');return client?requestGoogleSignIn(client.auth,window.location.origin,appOrigin,window.location.href,popup):Promise.resolve('Account configuration unavailable.');}} onSend={email=>client?requestMagicLink(client.auth,email,window.location.origin,appOrigin):Promise.resolve('Account configuration is unavailable. Your temporary work was kept.')}/>;
+  const googleTab=useRef<Window|null>(null);
+  return <SignInView googleTab={googleTab} emailAvailable={emailAvailable||!import.meta.env?.PROD} development={import.meta.env?.DEV} email={session?.user.email} reauthenticating={!!session} ready={!!client} loading={loading} error={error} onReload={reload} onGoogle={()=>{if(!client)return Promise.resolve('Account configuration unavailable.');const popup=window.open('about:blank','_blank');googleTab.current=popup;return requestGoogleSignIn(client.auth,window.location.origin,appOrigin,window.location.href,popup);}} onSend={email=>client?requestMagicLink(client.auth,email,window.location.origin,appOrigin):Promise.resolve('Account configuration is unavailable. Your temporary work was kept.')}/>;
 }

@@ -10,7 +10,7 @@ export default function SavedGroups({ onOpen, onWorkspace, active = true }: { ac
   const { session } = useAccount();
   const [reauthenticating, setReauthenticating] = useState(false);
   if (!session) return <SignIn />;
-  return <><button onClick={() => setReauthenticating((value) => !value)}>{reauthenticating ? 'Back to saved groups' : 'Verify sign-in again'}</button>
+  return <><button onClick={() => setReauthenticating((value) => !value)}>{reauthenticating ? 'Back to saved groups' : 'Switch account'}</button>
     {reauthenticating && <SignIn />}
     <div hidden={reauthenticating}><GroupLibrary key={session.user.id} token={session.access_token} active={active && !reauthenticating} onOpen={onOpen} onWorkspace={onWorkspace} /></div></>;
 }

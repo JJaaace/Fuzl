@@ -50,6 +50,8 @@ export function captureMagicLink(href: string, replace: (path: string) => void, 
   if (url.pathname !== '/auth/callback' && !hasAuth) return null;
   replace(oauthDestination ?? '/');
   if (!authOriginAllowed(origin) || url.origin !== origin || url.pathname !== '/auth/callback') return new MagicLinkCallback(null, wrongRedirect);
+  if(oauthDestination && (fragment.get('error')==='access_denied'||url.searchParams.get('error')==='access_denied'))
+    return new MagicLinkCallback(null,'Google sign-in was cancelled. Return to your original Fuzl tab or try again.');
   if (url.search || fragment.has('error') || fragment.has('error_code')) return new MagicLinkCallback(null, invalidLink);
   const access = fragment.get('access_token'); const refresh = fragment.get('refresh_token');
   if (!access || !refresh || access.length > 8192 || refresh.length > 8192 || /\s/.test(access + refresh)

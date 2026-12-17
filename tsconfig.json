@@ -1,6 +1,10 @@
 {
   "extends": "./apps/api/tsconfig.json",
   "compilerOptions": {
+    // Vercel chooses its module and strict defaults before resolving extends.
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
     "rootDir": ".",
     "outDir": ".vercel/api-tsc"
   },

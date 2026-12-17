@@ -2,6 +2,8 @@
 
 Conversations connects an outing chat to a saved session. See [Nashville beta](NASHVILLE_BETA.md) for hosted setup, limits and the distinction between live and simulated verification.
 
+**Make a plan** in a real thread compares venue listings before asking the organizer to choose. Open the [venue comparison demo and setup guide](CHAT_VENUES.md) for the current flow. The original activity-idea fixture below remains available for checking existing shortlist and publication behavior.
+
 ## Try the offline demo
 
 Open **http://127.0.0.1:5173/?design=chat** after `npm run dev`. No sign-in, email, database or provider call is needed. The banner and responses identify a hand-authored fixture; arbitrary demo text is stored in memory, not analyzed. Reload resets it.
@@ -19,7 +21,7 @@ The normal workspace at `/`, screenshot imports at their usual entry, and `/gues
 
 ## Local setup for real persisted conversations
 
-Keep the existing backend-only Supabase, database/TLS and Gemini settings in ignored `apps/api/.env`. No new provider or secret is needed. Never put tokens or credentials in frontend variables or chat.
+Keep the existing backend-only Supabase, database/TLS and Gemini settings in ignored `apps/api/.env`. For venue comparison, enable the existing [Geoapify setup](CHAT_VENUES.md#provider-configuration-and-privacy). Never put tokens or credentials in frontend variables or chat.
 
 Migration **`202611210001_group_conversations`** adds five `fuzl` tables: threads, members, invitations, messages and request receipts. It enables RLS and revokes direct PUBLIC/anon/authenticated access. It changes no existing table data. Deleting an owned group/session cascades its native thread; the UI must treat that as deletion of its history too.
 
@@ -46,7 +48,7 @@ The browser polls version metadata every 3.5 seconds while visible and fetches a
 
 `ChatRoom` keeps an optimistic outbox and draft per open thread in local React state. Failed sends retain exact IDs/text for retry. Near-bottom readers follow new messages; older-history readers get **New messages**. Loading older pages compensates the scroll height. In-app navigation and browser exit guard unapplied Plan edits; changing accounts clears the old view. No offline background delivery or push notification is implemented.
 
-**Make a plan / @Fuzl make a plan** runs the existing Gemini extractor once, deliberately, using a bounded snapshot of recent native messages (at most 40 rows, 6,000 characters). Stable neutral sender labels and JSON-quoted message text prevent embedded newlines from impersonating senders. Existing extraction treats all conversation instructions as untrusted data. The same schema/source checks apply; native binding also verifies each quote belongs to its sender/message and personal claims have that identity's evidence. For eligible ideas a second Gemini call selects one ID from public activity labels, categories and a planning window. No prices or venue research come from that selection. If there is no eligible option, review the extracted facts separately.
+**Make a plan / @Fuzl make a plan** opens the area and date search. When the search returns listings, the existing Gemini extractor runs once with a bounded snapshot of recent native messages (at most 40 rows, 6,000 characters). Stable neutral sender labels and JSON-quoted message text prevent embedded newlines from impersonating senders. Existing extraction treats all conversation instructions as untrusted data. The same schema and source checks apply. Native binding also verifies each quote belongs to its sender and message, and that personal claims have that identity's evidence. Fuzl's existing deterministic checks rank the returned venues. Older activity-idea receipts can still be reopened.
 
 Native per-person maximums in one currency can coexist. A $25 cap and a $20 cap permit at most $20 per person, subject to the other checks. Neither determines a group total or an actual ticket cost. Native amounts with omitted currency use USD by default and show provenance in review. Explicit foreign or unresolved currencies, minimums, exact amounts and flexible preferences remain distinct. Member names come from stable IDs, with Participant as a fallback.
 

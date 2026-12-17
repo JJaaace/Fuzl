@@ -231,3 +231,82 @@ test('selection retry reads an owned failed receipt and reuses validated extract
   assert.equal(selections,2);
   assert.equal((await store.page(actor,id)).messages.filter(message=>message.kind==='fuzl').length,1);
 });
+
+test('native venue comparison uses real store boundaries for votes, private routes and explicit confirmation',{skip:!enabled},async t=>{
+  const url=process.env.FUZL_TEST_DATABASE_URL!;
+  assert.equal(new URL(url).hostname,'127.0.0.1');
+  const db=new PrismaClient({adapter:new PrismaPg({connectionString:url,max:1},{schema:'fuzl'}),log:[]});
+  t.after(()=>db.$disconnect());
+  const {demoPlaces, chatVenueResponseSchema}=await import('@fuzl/planning');
+  const owner={subject:crypto.randomUUID()},friend={subject:crypto.randomUUID()},stranger={subject:crypto.randomUUID()};
+  const now=Date.parse('2030-01-10T00:00:00Z'),store=new ChatStore(db,()=>now),owners=new OrganizerStore(db);
+  const group=await owners.createGroup(owner.subject,{name:'Synthetic venue check',aliases:[]});
+  const id=await store.create(owner.subject,{creationId:crypto.randomUUID(),groupId:group.id,title:'Venue test',displayName:'Alex'});
+  const invitation=key();
+  const invite=await store.invite(owner,id,{id:crypto.randomUUID(),token:invitation,days:7,allowAI:false});
+  const member=await store.join(invitation,friend.subject,{
+    joinId:crypto.randomUUID(),credential:key(),displayName:'Sam',acknowledgeHistory:true,
+  });
+  const message=await store.send(owner,id,{submissionId:crypto.randomUUID(),text:'Bowling? My firm limit is USD 25 per person.'});
+  await store.send(friend,id,{submissionId:crypto.randomUUID(),text:'Could do bowling, at most 20 minutes driving.'});
+  const before=await store.thread(owner,id);
+  let searches=0, extractions=0;
+  const planner=new ChatPlanner(store,async input=>{extractions++;return authoredChatExtraction(input);},
+    ()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),()=>now,
+    async()=>assert.fail('Generic selector must never run'),{
+      search:async (area)=>{
+        searches++;
+        assert.deepEqual(Object.keys(area).sort(),['area','category','radiusKm','resolutionId']);
+        const found=demoPlaces({...area,date:null,start:null,end:null,timeZone:null},new Date(now).toISOString());
+        return 'choices' in found?found:{...found,candidates:found.candidates.map(candidate=>({...candidate,source:'geoapify' as const}))};
+      },
+      driveTimes:async()=>[21,null],
+    });
+  const request={requestId:crypto.randomUUID(),kind:'plan' as const,contentVersion:before.contentVersion,sharedVersion:before.sharedVersion,
+    venueSearch:{area:'02108',category:'any' as const,radiusKm:8,date:'2030-01-12',start:'19:00',end:'20:00',timeZone:null}};
+  const abort=new AbortController().signal;
+  await assert.rejects(planner.run(stranger,id,request,abort));
+  const receipt=await planner.run(owner,id,request,abort);
+  assert.equal(receipt.state,'ready');
+  assert.equal(receipt.plan?.venues?.kind,'venues');
+  if(receipt.plan?.venues?.kind!=='venues')throw Error('Missing venue fixture');
+  assert.ok(receipt.plan.venues.options.length>1);
+  const [first,second]=receipt.plan.venues.options.map(option=>option.candidate.id);
+  assert.equal((await planner.run(owner,id,request,abort)).id,receipt.id);
+  assert.equal(searches,1);assert.equal(extractions,1);
+  await assert.rejects(store.voteVenue(stranger,id,receipt.id,first));
+  await store.voteVenue(friend,id,receipt.id,first);
+  await store.voteVenue(friend,id,receipt.id,first);
+  let state=chatVenueResponseSchema.parse(await store.venueVotes(owner,id,receipt.id));
+  assert.equal(state.counts[first],1);assert.equal(state.vote,null);
+  await store.voteVenue(friend,id,receipt.id,second);
+  const route=await store.prepareVenueRoutes(friend,id,receipt.id);
+  await store.saveVenueRoutes(friend,id,receipt.id,route.time,{[first]:21,[second]:null},false);
+  await assert.rejects(store.prepareVenueRoutes(friend,id,receipt.id),{code:'route_rate'});
+  state=await store.venueVotes(owner,id,receipt.id);
+  assert.equal(state.counts[first],0);assert.equal(state.counts[second],1);
+  assert.equal(state.routes.length,0);assert.ok(state.blocked.includes(first));
+  assert.equal((await store.venueVotes(friend,id,receipt.id)).routes[0].memberId,member.memberId);
+  const payload={contentVersion:before.contentVersion,sharedVersion:before.sharedVersion,summary:receipt.plan.summary,approved:true as const};
+  await assert.rejects(store.apply(owner,id,receipt.id,{...payload,venueId:first}),{code:'venue_firm_conflict'});
+  await assert.rejects(store.apply(friend,id,receipt.id,{...payload,venueId:second}));
+  const selected=await store.apply(owner,id,receipt.id,{...payload,venueId:second});
+  assert.equal((await store.apply(owner,id,receipt.id,{...payload,venueId:second})).revision,selected.revision);
+  const reopened=await store.thread(friend,id);
+  assert.equal(reopened.confirmedVenue?.comparison.kind,'venues');
+  assert.equal(reopened.confirmedVenue?.comparison.kind==='venues'&&reopened.confirmedVenue.comparison.selected,second);
+  assert.equal(await db.sharedPlan.count({where:{sessionId:reopened.sessionId}}),0,'native approval does not publish an external plan or RSVP');
+  await assert.rejects(store.voteVenue(friend,id,receipt.id,first),{code:'chat_stale'});
+  const clarifying=await planner.run(owner,id,{
+    ...request,requestId:crypto.randomUUID(),contentVersion:reopened.contentVersion,sharedVersion:reopened.sharedVersion,
+    venueSearch:{...request.venueSearch,area:'Springfield'},
+  },abort);
+  assert.equal(clarifying.plan?.venues?.kind,'choose-area');
+  assert.equal(extractions,1,'Ambiguous areas do not submit conversation text to Gemini');
+  assert.equal((await store.thread(friend,id)).confirmedVenue?.requestId,receipt.id);
+  await store.deleteMessage(owner,id,message.id);
+  assert.equal((await store.thread(owner,id)).confirmedVenue?.comparison.kind,'venues');
+  assert.ok(!JSON.stringify(await store.thread(owner,id)).includes('My firm limit'));
+  await store.revoke(owner,id,invite.id);
+  await assert.rejects(store.venueVotes(friend,id,receipt.id));
+});

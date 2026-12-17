@@ -2,6 +2,8 @@ import { readChatImage } from './vision.js';
 import { selectSuggestion } from './suggestion.js';
 import {makeConversationPlan} from '../extraction/planner.js';
 import { PlaceStore } from '../places/store.js';
+import { chatVenueProvider, compareVenues, discoverChatVenues, futureWindow } from './venues.js';
+import type { ChatVenueProvider } from './venues.js';
 import { proposalWindow, normalizeNativeMeaning, analysisResponseSchema, answerRecordedPlan, assessIdeaOptions, chatPlanResultSchema, emptySummary, ideaChoices, manualPlaces, savedSummarySchema, summaryReferencesValid } from '@fuzl/planning';
 import type { AnalysisRequest, AnalysisResponse, PlanningSummary, PlanningFact, ChatRequestInput } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
@@ -54,14 +56,14 @@ export class ChatPlanner{
   private running=new Map<string,AbortController>();
   private attempts:{at:number;member:string}[]=[];
   private total=0;
-  constructor(private store:ChatStore,private extract:ChatExtractor=extractConversation,private check=ensureAIConfigured,private now=Date.now,private select?:typeof import('../extraction/propose.js').choose){}
+  constructor(private store:ChatStore,private extract:ChatExtractor=extractConversation,private check=ensureAIConfigured,private now=Date.now,private select?:typeof import('../extraction/propose.js').choose,private venueProvider?:ChatVenueProvider){}
   async run(actor:ChatActor,id:string,input:ChatRequestInput,outer:AbortSignal){
     const snapshot=await this.store.begin(actor,id,input);
     if(snapshot.existing)return this.store.requestDTO(snapshot.job,snapshot.thread);
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,outer,AbortSignal.timeout(50000)]),abort=()=>controller.abort();
     if(outer.aborted)abort();else outer.addEventListener('abort',abort,{once:true});
     this.running.set(input.requestId,controller);
-    let stage:'recorded_answer'|'image_reading'|'extraction'|'validation'|'idea_selection'|'fit_check'|'receipt'='recorded_answer';
+    let stage:NonNullable<ExtractionError['chatStage']>='recorded_answer';
     let reusableExtraction:AnalysisResponse|undefined;
     try{
       signal.throwIfAborted();
@@ -79,6 +81,29 @@ export class ChatPlanner{
       }
       const time=this.now();this.attempts=this.attempts.filter(a=>time-a.at<60000);
       if(process.env.NODE_ENV!=='production'&&(this.total>=10||this.attempts.filter(a=>a.member===snapshot.me.id).length>=3))throw new ExtractionError(429,'chat_ai_limit','The development AI limit was reached. Wait for the minute limit or review usage before restarting; no automatic retry.');
+      if (input.venueSearch) stage = 'venue_discovery';
+      const venueDiscovery = input.venueSearch
+        ? await discoverChatVenues(this.venueProvider ?? chatVenueProvider(), input.venueSearch, time, signal)
+        : null;
+      if (venueDiscovery && 'choices' in venueDiscovery) {
+        const plan = chatPlanResultSchema.parse({
+          summary: emptySummary(), suggestions: [], followUp: 'Choose the area to search.',
+          usedMessages: 0, venues: { kind: 'choose-area', choices: venueDiscovery.choices.map(({id, label}) => ({id, label})) },
+        });
+        return await this.store.finish(actor, id, input.requestId, {plan});
+      }
+      if (venueDiscovery && 'area' in venueDiscovery && input.venueSearch) {
+        const zone = input.venueSearch.timeZone ?? venueDiscovery.area.timeZone;
+        if (!zone) throw new ExtractionError(422, 'venue_zone', 'This area did not supply a local time zone. Choose a time zone and try again.');
+        futureWindow(input.venueSearch, zone, time);
+        if (!venueDiscovery.candidates.length) {
+          const plan = chatPlanResultSchema.parse({
+            summary: emptySummary(), suggestions: [], followUp: 'No venues were listed. Try a wider radius or another activity.',
+            usedMessages: 0, venues: { kind: 'venues', area: venueDiscovery.area, query: { ...input.venueSearch, timeZone: zone }, timeZone: zone, options: [], found: 0 },
+          });
+          return await this.store.finish(actor, id, input.requestId, {plan});
+        }
+      }
       const config=this.check();if(config.provider!=='gemini')throw new ExtractionError(503,'chat_gemini_required','Select Gemini on the backend for conversation planning. No other provider was called.');
       if(input.imageId){
         stage='image_reading';
@@ -104,6 +129,25 @@ export class ChatPlanner{
         analysisResponseSchema.parse(await this.extract({conversation:context.conversation,expectedProvider:'gemini',referenceDate:input.referenceDate??null},signal));
       stage='validation';
       const bound=bindNativeSummary(response.summary,snapshot,context),shared=mergeNativeSummary(savedSummarySchema.parse(snapshot.thread.sharedSummary),bound.summary);
+      if (input.venueSearch && venueDiscovery && 'area' in venueDiscovery) {
+        stage = 'fit_check';
+        const checking = mergeNativeSummary(privateSummary, bound.summary);
+        const query = { ...input.venueSearch, timeZone: input.venueSearch.timeZone ?? venueDiscovery.area.timeZone };
+        const owned = await privateStore.context(snapshot.thread.group.owner.authSubject, snapshot.thread.sessionId, {
+          summary: checking, sessionRevision: snapshot.sessionRevision, query,
+        });
+        const latest = await privateStore.context(snapshot.thread.group.owner.authSubject, snapshot.thread.sessionId,
+          { summary: privateSummary, sessionRevision: snapshot.sessionRevision });
+        if (latest.version !== baseline.version) throw new ExtractionError(409, 'chat_private_context_stale', 'Planning constraints changed during search. Try again with the current plan.');
+        if (response.proposal) throw new ExtractionError(502, 'invalid_proposal', 'The extraction response included an unexpected suggestion.');
+        const venues = compareVenues(venueDiscovery.area, venueDiscovery.candidates, query, owned, checking, this.now());
+        const plan = chatPlanResultSchema.parse({
+          summary: shared, suggestions: [], usedMessages: context.lines.length, venues,
+          followUp: venues.options.length ? 'Compare these venues before choosing.' : 'No eligible listed options. Change the search area, activity or date.',
+        });
+        signal.throwIfAborted();
+        return await this.store.finish(actor, id, input.requestId, {plan}, {...snapshot.thread.sharedSources as Record<string,string>, ...bound.sourceMap});
+      }
       const ideas=ideaChoices(shared,undefined,0).map(({candidate})=>({
         ...candidate,name:candidate.name.slice(0,160)
       }));

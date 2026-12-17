@@ -394,3 +394,42 @@ main.chat-main {flex:1;min-width:0;margin:0;max-width:none;overflow:auto;min-hei
 .manage-groups-dialog::backdrop,.workspace-account-dialog::backdrop {background:#0009}
 .manage-groups-dialog>header {display:flex;align-items:center;justify-content:space-between;gap:10px}
 .chat-saved-group .saved-library,.manage-groups-dialog .saved-library {padding:0}
+
+.chat-venue-search .venue-form-row { display:grid; gap:12px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.chat-venue-search .field input,.chat-venue-search .field select { min-width:0; width:100%; min-height:44px; }
+.chat-venue-search details > summary,.chat-route-options > summary { color:var(--accent); min-height:44px; display:flex; align-items:center; }
+.chat-venue-search details .field + .field { margin-top:10px; }
+.chat-venue-compare { min-width:0; margin:8px 0 16px; }
+.chat-plan-editor[data-venues=true] { max-width:1000px; }
+.chat-venue-compare h2 { margin:0 0 4px; font-size:clamp(1.55rem,3vw,2.4rem); letter-spacing:-.04em; }
+.chat-venue-compare > p { margin:4px 0 14px; }
+.chat-venue-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:12px; }
+.chat-venue-compare[data-confirmed=true] .chat-venue-grid { max-width:440px; }
+.chat-venue-card { display:flex; flex-direction:column; min-width:0; border:1px solid var(--border); border-radius:16px; background:var(--surface); overflow:hidden; }
+.chat-venue-card[data-pick=true] { border-color:var(--spark-amber); }
+.chat-venue-photo { margin:0; }
+.chat-venue-image { display:grid; place-items:center; position:relative; width:100%; aspect-ratio:16/9; max-height:180px; overflow:hidden; background:radial-gradient(ellipse at 90% 0,#392a1f,transparent),#151310; }
+.chat-venue-image[data-has-photo=false] { max-height:76px; }
+.chat-venue-image span { display:flex; flex-direction:column; align-items:center; gap:7px; font-size:.85rem; color:var(--muted); }
+.chat-venue-image img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; opacity:0; }
+.chat-venue-image img[data-loaded=true] { opacity:1; }
+.chat-venue-photo figcaption { margin:5px 12px 0; font-size:.77rem; }
+.chat-venue-copy { display:grid; gap:8px; align-content:start; padding:13px; }
+.chat-venue-copy h3 { margin:0; font-size:1.23rem; letter-spacing:-.025em; overflow-wrap:anywhere; }
+.chat-venue-copy p,.chat-venue-copy dl,.chat-venue-copy dd { margin:0; }
+.chat-venue-tags,.chat-venue-choice { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.chat-venue-tags { font-size:.8rem; color:var(--accent); }
+.chat-venue-tags strong { padding:3px 7px; border-radius:20px; color:var(--accent-ink); background:var(--spark-amber); }
+.chat-venue-copy dl { display:grid; gap:7px; padding-block:7px; }
+.chat-venue-copy dl > div { display:grid; grid-template-columns:78px minmax(0,1fr); gap:6px; }
+.chat-venue-copy dt { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:.83rem; }
+.chat-venue-copy .icon { flex:none; width:16px; color:var(--spark-amber); }
+.chat-venue-copy button,.chat-venue-choice button { min-height:44px; }
+.chat-venue-copy > button { width:100%; }
+.chat-venue-copy details { border-top:1px solid var(--border-soft); }
+.chat-venue-copy details summary { display:flex; align-items:center; min-height:44px; }
+.chat-venue-copy details ul { padding-inline-start:18px; }
+.chat-venue-copy details li { padding-block:3px; }
+.chat-route-options { margin-block:10px; }
+.chat-route-options form { display:grid; max-width:430px; gap:8px; }
+.chat-route-options input { min-height:44px; }

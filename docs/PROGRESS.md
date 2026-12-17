@@ -1,3 +1,13 @@
+## Conversations — Venue-first Plan (December 16, 2026)
+
+The Conversations **Make a plan** action opens a US area/date search. It uses Geoapify listings and the existing Gemini extraction and fit checks to compare up to three actual venues. Cards show proposed local timing, available price evidence, one-way driving estimates on request, and remaining checks. Verified image and price evidence are optional and tied to the exact venue. Eligible members can change their vote. The organizer explicitly reviews and confirms a chosen venue; the change stays inside the chat until the organizer uses the existing publication flow. Confirmed outings survive new searches. New conversation forms no longer default to Nashville. [Setup, evidence and demo](CHAT_VENUES.md).
+
+Verification: type checking, lint and build passed. The full offline file set passed with four test workers (434 pass, 19 DB-only skips). The ordinary parallel test run intermittently timed out in the existing backup UI test; that file also passed in isolation. Disposable PostgreSQL passed 105 checks, including vote idempotency, authorization, private driving estimates, firm-limit rejection, explicit choice, ambiguity, and retaining the confirmed venue. No new migration. The existing bundle-size advisory remains.
+
+Playwright Chrome on loopback, using synthetic data, exercised the comparison at 1440px and 390px, changed votes across simulated users, estimated fixture travel, confirmed the choice, opened People, and checked area clarification and retention of the previous plan. No unexpected errors and no horizontal page overflow in those checks. Evidence is under ignored `artifacts/beta/venue-plan/`. Hosted provider calls, real matched photos, two-account hosted venue acceptance, Safari and physical-phone checks remain pending. No provider usage or cost measured.
+
+---
+
 ## Section 12C — Code cleanup and project documentation (November 24, 2026)
 
 **Current boundary:** Section 12C only, local for review above pushed `54e6540` and the preserved local Section 12B work. Section 12D email setup remains next. No commit, push, live provider request, email, hosted migration or deployment.

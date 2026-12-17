@@ -1,3 +1,4 @@
+import { demoPlaces, evaluatePlaces, chatVenueResponseSchema } from '@fuzl/planning';
 import { newRecordId } from '@fuzl/planning';
 import { examples,emptySummary,answerRecordedPlan,assessIdeaOptions,manualPlaces,ideaChoices,supportingSummary } from '@fuzl/planning';
 import type { ChatAttachment,ChatMention,ChatThread,ChatMessage,ChatRequest,ChatRequestInput,ChatPlan,PlanningSummary,SavedSession } from '@fuzl/planning';
@@ -7,11 +8,12 @@ import { ballotDemo } from '../ballots/demo';
 import { planDemo } from '../plans/demo';
 export const demoThreadId='a1111111-1111-4111-8111-111111111111',groupId='b1111111-1111-4111-8111-111111111111',sessionId='c1111111-1111-4111-8111-111111111111';
 const ids=['d1111111-1111-4111-8111-111111111111','d2222222-2222-4222-8222-222222222222','d3333333-3333-4333-8333-333333333333'];
-export function conversationDemo(delay=450){
+export function conversationDemo(delay=450, venuesDemo=false){
+  const destination=venuesDemo?{label:'Boston, MA',timeZone:'America/New_York'}:{label:'Nashville, TN',timeZone:'America/Chicago'};
   let version=1,contentVersion=1,sharedVersion=0,title='Friday night',sequence=0,shared=emptySummary(),offline=false,mode:'success'|'fast'|'slow'|'error'='success',voteToken:string|null=null,planToken:string|null=null;
   const ballots=ballotDemo(token=>{voteToken=token;notify();}),plans=planDemo(()=>ballots.owner('','GET'),token=>{planToken=token;notify();});
   const earlier=[
-    ['s2','Anyone up for a night out in Nashville?'],
+    ['s2',`Anyone up for a night out in ${destination.label.split(',')[0]}?`],
     ['s0','Yes! Something we can do together after work.'],
     ['s1','Count me in. Is there anywhere near downtown?'],
     ['s1','I can meet you there.'],
@@ -20,6 +22,8 @@ export function conversationDemo(delay=450){
   ].map(([speakerId,text])=>({speakerId,text}));
   const messages:ChatMessage[]=[...earlier,...examples[1].summary.sources].map(source=>({id:newRecordId(),submissionId:newRecordId(),memberId:ids[Number(source.speakerId.slice(1))],author:examples[1].summary.participants[Number(source.speakerId.slice(1))].name!,kind:'person',sequence:++sequence,changeVersion:version,text:source.text.replace(/^\w+:\s*/,''),createdAt:new Date(Date.now()-(earlier.length+examples[1].summary.sources.length+1-sequence)*60000).toISOString(),deleted:false,requestId:null}));
   const pictures=new Map<string,{base64:string;messageId:string}>();
+  const venueVotes = new Map<string, Map<string, string>>();
+  const venueMinutes = new Map<string, Map<string, { shared: boolean; minutes: Record<string, number | null> }>>();
   const requests:ChatRequest[]=[],watchers=new Set<(version:number)=>void>(),listeners=new Set<()=>void>();
   const members=ids.map((id,i)=>({id,name:['Alex','Sam','Jordan'][i],role:i===0?'organizer' as const:'member' as const,identity:i===0?'account' as const:'guest' as const,active:true,canAI:i===0,planningParticipantId:null}));
   function notify(){for(const callback of watchers)callback(version);for(const listener of listeners)listener();}
@@ -52,7 +56,7 @@ export function conversationDemo(delay=450){
       assumptions:['Manually authored demonstration.'],origin:'sample',fit:'needs-checking',checks:['Check date and cost.'],
     },suggestions:assessIdeaOptions(manualPlaces(ideaChoices(summary,undefined,0).map(i=>i.candidate),new Date().toISOString()),summary),followUp:'Which Friday works, and can Sam confirm the time?',usedMessages:messages.filter(m=>m.kind==='person'&&!m.deleted).length},sourceMessages};
   }
-  const thread=(actor:number):ChatThread=>({destination:{label:"Nashville, TN",timeZone:"America/Chicago"},id:demoThreadId,groupId,groupName:'Alex, Sam & Jordan · fixture',sessionId,title,version,contentVersion,sharedVersion,sharedSummary:shared,me:members[actor],members,requests:[...requests].reverse().map(r=>r.state==='ready'&&(r.contentVersion!==contentVersion||r.sharedVersion!==sharedVersion)?{...r,state:'stale',message:'The fixture discussion changed. Review a new proposal.'}:r)});
+  const thread=(actor:number):ChatThread=>({destination,id:demoThreadId,groupId,groupName:'Alex, Sam & Jordan · fixture',sessionId,title,version,contentVersion,sharedVersion,sharedSummary:shared,me:members[actor],members,requests:[...requests].reverse().map(r=>r.state==='ready'&&(r.contentVersion!==contentVersion||r.sharedVersion!==sharedVersion)?{...r,state:'stale',message:'The fixture discussion changed. Review a new proposal.'}:r)});
   const client=(actor:number):ChatClient=>({
     image:async(path,signal)=>{
       const item=pictures.get(path.split('/').at(-1)??'');
@@ -69,12 +73,30 @@ export function conversationDemo(delay=450){
       if(parts[2]==='review'){if(actor!==0)throw new ChatFailure('Organizer only',403);const result:ChatRequest={id:newRecordId(),memberId:ids[actor],kind:'plan',state:'ready',contentVersion,sharedVersion,plan:{summary:structuredClone(shared),suggestions:[],followUp:'Review shared corrections; no AI request.',usedMessages:0},answer:null,sourceMessages:authored().sourceMessages,message:'Organizer correction preview · no AI request.',createdAt:new Date().toISOString()};requests.push(result);version++;notify();return structuredClone(result) as T;}
       if(parts[2]==='requests'){
         const request=requests.find(r=>r.id===parts[3]);
+        const venues = request?.plan?.venues;
+        if (request && venues?.kind === 'venues' && ['venues', 'vote', 'routes'].includes(parts[4] ?? '')) {
+          const votes = venueVotes.get(request.id) ?? new Map<string, string>();
+          const routes = venueMinutes.get(request.id) ?? new Map<string, {shared:boolean;minutes:Record<string,number|null>}>();
+          if (parts[4] === 'vote') {
+            votes.set(ids[actor], String(body.optionId)); venueVotes.set(request.id, votes); version++; notify();
+          }
+          if (parts[4] === 'routes') {
+            routes.set(ids[actor], {shared: body.shareMinutes === true, minutes: Object.fromEntries(
+              venues.options.map((option,index)=>[option.candidate.id,[12,16,9][index] + actor]),
+            )}); venueMinutes.set(request.id, routes); version++; notify();
+          }
+          return chatVenueResponseSchema.parse({
+            vote:votes.get(ids[actor])??null, canVote:request.state==='ready',
+            counts:Object.fromEntries(venues.options.map(option=>[option.candidate.id,[...votes.values()].filter(value=>value===option.candidate.id).length])),
+            routes:[...routes].filter(([memberId,route])=>memberId===ids[actor]||route.shared).map(([memberId,route])=>({memberId,minutes:route.minutes})),
+          }) as T;
+        }
         if(parts[4]==='cancel'){if(request&&request.memberId===ids[actor])request.state='cancelled';version++;notify();return{ok:true} as T;}
         if(method==='GET'&&parts.length===4){
           if(!request||request.memberId!==ids[actor])throw new ChatFailure('No previous request was found.',404,undefined,'chat_receipt_missing');
           return structuredClone(request) as T;
         }
-        if(parts[4]==='apply'){if(actor!==0||!request||request.state!=='ready'||request.contentVersion!==contentVersion||request.sharedVersion!==sharedVersion)throw new ChatFailure('The proposal is stale or this identity cannot apply it.',409);shared=structuredClone(body.summary) as PlanningSummary;sharedVersion++;contentVersion++;version++;request.state='applied';notify();return{sessionId,revision:sharedVersion+1} as T;}
+        if(parts[4]==='apply'){if(actor!==0||!request||request.state!=='ready'||request.contentVersion!==contentVersion||request.sharedVersion!==sharedVersion)throw new ChatFailure('The proposal is stale or this identity cannot apply it.',409);shared=structuredClone(body.summary) as PlanningSummary;sharedVersion++;contentVersion++;version++;request.state='applied';if(request.plan?.venues?.kind==='venues')request.plan.venues.selected=String(body.venueId);notify();return{sessionId,revision:sharedVersion+1} as T;}
         const input=body as unknown as ChatRequestInput,old=requests.find(r=>r.id===input.requestId);if(old)return structuredClone(old) as T;if(input.contentVersion!==contentVersion||input.sharedVersion!==sharedVersion)throw new ChatFailure('The conversation changed. Refresh and ask again.',409);if(input.kind==='plan'&&actor!==0)throw new ChatFailure('The fixture organizer controls planning.',403);
         const result:ChatRequest={id:input.requestId,memberId:ids[actor],kind:input.kind,state:'pending',contentVersion,sharedVersion,plan:null,answer:null,sourceMessages:{},message:'Simulated request in progress.',createdAt:new Date().toISOString()};requests.push(result);version++;notify();
         if(input.kind==='plan'){await new Promise<void>((resolve,reject)=>{const timer=setTimeout(resolve,mode==='fast'?0:mode==='slow'?13400:delay);signal?.addEventListener('abort',()=>{clearTimeout(timer);result.state='cancelled';version++;notify();reject(new DOMException('Cancelled','AbortError'));},{once:true});});if(mode==='error'){
@@ -83,7 +105,20 @@ export function conversationDemo(delay=450){
           result.failure={code:'provider_http_error',stage:'extraction',status:502,upstreamStatus:503,reference:newRecordId(),retryable:true};
           version++;notify();
           throw new ChatFailure(result.message,502,result.failure.reference,result.failure.code);
-        }const fixture=authored();result.plan=fixture.plan;result.sourceMessages=fixture.sourceMessages;}
+        }
+        const fixture=authored();
+        if (input.venueSearch) {
+          const search = input.venueSearch;
+          const found = demoPlaces(search, new Date().toISOString());
+          result.plan = {...fixture.plan, proposal:undefined, suggestions:[], venues:'choices' in found ?
+            {kind:'choose-area',choices:found.choices.map(({id,label})=>({id,label}))} :
+            {kind:'venues',area:found.area,query:{...search,timeZone:found.area.timeZone},timeZone:found.area.timeZone??'America/New_York',
+              found:found.candidates.length,options:(evaluatePlaces(found.candidates,found.area,search,emptySummary()).ranked??[])
+                .filter(option=>option.status!=='does-not-fit').slice(0,3)
+                .map(option=>({...option,reason:'A listed venue within the search area.'}))},
+          };
+        } else result.plan=fixture.plan;
+        result.sourceMessages=fixture.sourceMessages;}
         else if(input.imageId){
           const item=pictures.get(input.imageId);
           if(!item||actor!==0){result.state='failed';throw new ChatFailure('Simulated image reading is unavailable.',403);}

@@ -48,3 +48,5 @@ export * from './chat-meaning.js';
 export * from './chat-media.js';
 
 export * from './listing-photo.js';
+
+export * from './chat-venues.js';

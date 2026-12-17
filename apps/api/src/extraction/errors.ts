@@ -26,7 +26,7 @@ export function validationDiagnostic(stage: ValidationStage, path: readonly Prop
 }
 
 export class ExtractionError extends Error {
-  chatStage?: 'recorded_answer'|'image_reading'|'extraction'|'validation'|'idea_selection'|'fit_check'|'receipt';
+  chatStage?: 'recorded_answer'|'venue_discovery'|'image_reading'|'extraction'|'validation'|'idea_selection'|'fit_check'|'receipt';
   readonly reference = crypto.randomUUID();
   constructor(public status: number, public code: string, message: string, public diagnostic?: ValidationDiagnostic, public serverFailure?: ServerFailure) {
     super(message);

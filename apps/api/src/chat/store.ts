@@ -1,14 +1,22 @@
 import { normalizeChatImage } from './images.js';
+import { firmBudgetConflict, firmStartConflict, futureWindow, routeConflicts, venueEvidence } from './venues.js';
+import type { ChatRoutes } from './venues.js';
 import { loadPlaceContext } from '../places/store.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatFailureSchema, chatDestinationSchema } from '@fuzl/planning';
-import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput, ChatRequestFailure, AnalysisResponse } from '@fuzl/planning';
+import { assessPlaces, chatVenueResponseSchema, nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatFailureSchema, chatDestinationSchema } from '@fuzl/planning';
+import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput, ChatRequestFailure, AnalysisResponse, ChatVenueResults } from '@fuzl/planning';
 import { Prisma } from '../generated/prisma/client.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { ExtractionError } from '../extraction/errors.js';
 import { mergeNativeSummary, removeNativeSources } from './summary.js';
 export const digest=(text:string)=>createHash('sha256').update(text).digest('hex');
 const json=(value:unknown)=>JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+interface VenueReceipt {
+  plan: ChatPlan;
+  votes?: { memberId: string; optionId: string }[];
+  routes?: ChatRoutes;
+  routeAttempts?: Record<string, number>;
+}
 interface RequestFailureReceipt {failure:ChatRequestFailure;extraction?:AnalysisResponse;retriedFrom?:string}
 const denied=()=>new ExtractionError(403,'chat_access_revoked','Conversation access is unavailable, expired or revoked. Your unsent text was kept. Ask the organizer for access.');
 const stale=()=>new ExtractionError(409,'chat_stale','The conversation or plan changed. Refresh and review the current version; nothing was replaced.');
@@ -71,6 +79,7 @@ export class ChatStore {
       const applied=await tx.chatRequest.findFirst({where:{threadId:id,state:'applied',sharedVersion:t.sharedVersion-1}});
       if(applied)requests.splice(11,1,applied);
     }
+    const confirmed = await this.confirmedVenue(tx, id, requests);
     const profiles=await this.profiles(tx,t);
     const roster=t.members.map(member=>{
       const profile=profiles.find(profile=>profile.authSubject===member.authSubject);
@@ -78,7 +87,7 @@ export class ChatStore {
         planningParticipantId:me.role==='organizer'?member.planningParticipantId:null};
     });
     const named={...t,members:t.members.map((member,index)=>({...member,displayName:roster[index].name}))};
-    return chatThreadSchema.parse({id:t.id,groupId:t.groupId,groupName:t.group.name,sessionId:t.sessionId,title:t.title,destination:t.destination?chatDestinationSchema.parse(t.destination):null,version:t.version,contentVersion:t.contentVersion,sharedVersion:t.sharedVersion,sharedSummary:normalizeNativeMeaning(savedSummarySchema.parse(t.sharedSummary),named.members),me:roster.find(m=>m.id===me.id),members:roster,requests:requests.map(r=>this.requestDTO(r,named,r.memberId===me.id))});
+    return chatThreadSchema.parse({id:t.id,groupId:t.groupId,groupName:t.group.name,sessionId:t.sessionId,title:t.title,destination:t.destination?chatDestinationSchema.parse(t.destination):null,version:t.version,contentVersion:t.contentVersion,sharedVersion:t.sharedVersion,sharedSummary:normalizeNativeMeaning(savedSummarySchema.parse(t.sharedSummary),named.members),...(confirmed?{confirmedVenue:confirmed}:{}),me:roster.find(m=>m.id===me.id),members:roster,requests:requests.map(r=>this.requestDTO(r,named,r.memberId===me.id))});
   });}
   memberDTO(m:MemberRow){return {id:m.id,name:m.displayName,role:m.role,identity:m.authSubject?'account':'guest',canAI:m.canAI,active:this.active(m),planningParticipantId:m.planningParticipantId};}
   messageDTO(m:MessageRow & {attachments?:{id:string;width:number;height:number}[]}){return chatMessageSchema.parse({id:m.id,submissionId:m.submissionId,memberId:m.memberId,author:m.author,kind:m.kind,sequence:m.sequence,changeVersion:m.changeVersion,text:m.deletedAt?null:m.body,createdAt:m.createdAt.toISOString(),deleted:!!m.deletedAt,requestId:m.requestId,...(!m.deletedAt&&m.mentions?{mentions:m.mentions}:{}),...(!m.deletedAt&&m.attachments?.length?{attachments:m.attachments}:{})});}
@@ -200,9 +209,17 @@ export class ChatStore {
     const shared=removeNativeSources(savedSummarySchema.parse(t.sharedSummary),removed),session=await tx.planningSession.findUniqueOrThrow({where:{id:t.sessionId}});
     const summary=removeNativeSources(savedSummarySchema.parse(session.summary),removed),version=t.version+1;
     await tx.chatMessage.update({where:{id:messageId},data:{body:null,mentions:Prisma.DbNull,deletedAt:new Date(this.now()),changeVersion:version}});
+    const confirmed = await this.confirmedVenue(tx, id);
     await tx.chatRequest.updateMany({where:{threadId:id},data:{state:'stale',result:undefined,message:'Source discussion changed or was removed. Generate and review a new proposal.'}});
     // DB JSON null explicitly removes previously derived quotes too.
     await tx.$executeRaw`UPDATE fuzl.fuzl_chat_requests SET result=NULL WHERE "threadId"=${id}::uuid`;
+    // The approved venue snapshot contains listing evidence only. Withdraw
+    // source quotes and derived claims without cancelling the selected outing.
+    if (confirmed) await tx.chatRequest.update({ where: { id: confirmed.requestId }, data: {
+      state: 'applied', sourceMap: json({}),
+      result: json({ plan: { summary: emptySummary(), suggestions: [], usedMessages: 0, followUp: '', venues: confirmed.comparison } }),
+      message: 'Shared venue retained. The removed source and derived quotes were withdrawn.',
+    } });
     await tx.chatMessage.updateMany({where:{threadId:id,kind:'fuzl'},data:{body:'Fuzl response withdrawn after a source message was removed. Review the current plan.',changeVersion:version}});
     await tx.planningSession.update({where:{id:t.sessionId},data:{summary:json(supportingSummary(summary)),provenance:json((session.provenance as {sourceId:string}[]).filter(p=>!removed.includes(p.sourceId))),revision:{increment:1}}});
     await tx.chatThread.update({where:{id},data:{sharedSummary:json(shared),sharedSources:json(Object.fromEntries(Object.entries(sourceMap).filter(([key])=>!removed.includes(key)))),sharedVersion:{increment:1},contentVersion:{increment:1},version}});
@@ -278,6 +295,107 @@ export class ChatStore {
       return true;
     });
   }
+  private async confirmedVenue(tx: Prisma.TransactionClient, threadId: string, recent: RequestRow[] = []) {
+    const selected = (row: RequestRow) => {
+      const comparison = (row.result as unknown as VenueReceipt | null)?.plan?.venues;
+      return row.state === 'applied' && comparison?.kind === 'venues' && comparison.selected
+        ? { requestId: row.id, comparison } : undefined;
+    };
+    const known = recent.map(selected).find(value => value !== undefined);
+    if (known) return known;
+    const stored = await tx.chatRequest.findFirst({ where: {
+      threadId, kind: 'plan', state: 'applied', result: { path: ['plan', 'venues', 'selected'], not: Prisma.AnyNull },
+    }, orderBy: { sharedVersion: 'desc' } });
+    return stored ? selected(stored) : undefined;
+  }
+  private async venueReceipt(tx: Prisma.TransactionClient, thread: ThreadRow, requestId: string) {
+    const job = await tx.chatRequest.findFirst({ where: { id: requestId, threadId: thread.id, kind: 'plan' } });
+    const result = job?.result as unknown as VenueReceipt | null;
+    const venues = result?.plan?.venues;
+    if (!job || !result || venues?.kind !== 'venues' || !venues.options.length) throw denied();
+    return { job, result, venues };
+  }
+  private async currentVenues(tx: Prisma.TransactionClient, thread: ThreadRow, job: RequestRow, venues: ChatVenueResults) {
+    if (job.state !== 'ready' || job.contentVersion !== thread.contentVersion || job.sharedVersion !== thread.sharedVersion) throw stale();
+    futureWindow(venues.query, venues.timeZone, this.now());
+    const latest = await tx.chatRequest.findFirst({ where: { threadId: thread.id, kind: 'plan', state: { in: ['ready', 'pending', 'applied'] } }, orderBy: { createdAt: 'desc' }, select: { id: true } });
+    if (latest?.id !== job.id) throw stale();
+    const session = await tx.planningSession.findUniqueOrThrow({ where: { id: thread.sessionId } });
+    if (job.sessionRevision !== session.revision) throw stale();
+    const context = await loadPlaceContext(tx, thread.group.owner.authSubject, thread.sessionId, {
+      summary: savedSummarySchema.parse(session.summary), sessionRevision: session.revision,
+    }, this.now());
+    if (job.contextHash !== context.version) throw stale();
+  }
+  async venueVotes(actor: ChatActor, threadId: string, requestId: string) {
+    return this.locked(threadId, actor, async (tx, thread, me) => {
+      const { job, result, venues } = await this.venueReceipt(tx, thread, requestId);
+      const active = new Set(thread.members.filter(member => this.active(member)).map(member => member.id));
+      const votes = (result.votes ?? []).filter(vote => active.has(vote.memberId));
+      let current = false;
+      if (job.state === 'ready') {
+        try {
+          await this.currentVenues(tx, thread, job, venues);
+          current = true;
+        } catch (error) {
+          if (!(error instanceof ExtractionError) || !['chat_stale', 'venue_time'].includes(error.code)) throw error;
+        }
+      }
+      const counts = Object.fromEntries(venues.options.map(option => [
+        option.candidate.id, votes.filter(vote => vote.optionId === option.candidate.id).length,
+      ]));
+      return chatVenueResponseSchema.parse({
+        vote: votes.find(vote => vote.memberId === me.id)?.optionId ?? null, counts, canVote: current,
+        blocked: venues.options.filter(option=>routeConflicts(option.candidate.id, result.plan.summary,
+          result.routes ?? [], thread.members.filter(member => active.has(member.id)))).map(option=>option.candidate.id),
+        routes: (result.routes ?? []).filter(route => active.has(route.memberId) && (route.shared || route.memberId === me.id))
+          .map(({memberId, minutes}) => ({memberId, minutes})),
+      });
+    });
+  }
+  async voteVenue(actor: ChatActor, threadId: string, requestId: string, optionId: string) {
+    return this.locked(threadId, actor, async (tx, thread, me) => {
+      const {job, result, venues} = await this.venueReceipt(tx, thread, requestId);
+      await this.currentVenues(tx, thread, job, venues);
+      if (!venues.options.some(option => option.candidate.id === optionId) ||
+        routeConflicts(optionId, result.plan.summary, result.routes ?? [], thread.members.filter(member => this.active(member)))) {
+        throw new ExtractionError(409, 'venue_vote_unavailable', 'That venue is unavailable or conflicts with a firm travel limit.');
+      }
+      const votes = result.votes ?? [];
+      if (votes.some(vote => vote.memberId === me.id && vote.optionId === optionId)) return {ok: true};
+      await tx.chatRequest.update({ where: { id: requestId }, data: { result: json({
+        ...result, votes: [...votes.filter(vote => vote.memberId !== me.id), { memberId: me.id, optionId }],
+      }) } });
+      await tx.chatThread.update({ where: { id: threadId }, data: { version: { increment: 1 } } });
+      return {ok: true};
+    });
+  }
+  async prepareVenueRoutes(actor: ChatActor, threadId: string, requestId: string) {
+    return this.locked(threadId, actor, async (tx, thread, me) => {
+      const {job, result, venues} = await this.venueReceipt(tx, thread, requestId);
+      await this.currentVenues(tx, thread, job, venues);
+      if (!me.authSubject) throw new ExtractionError(401, 'route_account', 'Sign in to request an approximate driving time.');
+      const time = this.now();
+      if (time - (result.routeAttempts?.[me.id] ?? -Infinity) < 60000) {
+        throw new ExtractionError(429, 'route_rate', 'Wait a minute before calculating another starting area.');
+      }
+      await tx.chatRequest.update({ where: { id: requestId }, data: { result: json({
+        ...result, routeAttempts: { ...result.routeAttempts, [me.id]: time },
+      }) } });
+      return { time, targets: venues.options.map(({candidate}) => ({ id: candidate.id, lat: candidate.lat!, lon: candidate.lon! })) };
+    });
+  }
+  async saveVenueRoutes(actor: ChatActor, threadId: string, requestId: string, time: number, minutes: Record<string, number | null>, shared: boolean) {
+    await this.locked(threadId, actor, async (tx, thread, me) => {
+      const {job, result, venues} = await this.venueReceipt(tx, thread, requestId);
+      await this.currentVenues(tx, thread, job, venues);
+      if (result.routeAttempts?.[me.id] !== time) throw stale();
+      const routes = [...(result.routes ?? []).filter(route => route.memberId !== me.id), {memberId: me.id, minutes, shared}];
+      await tx.chatRequest.update({where: {id: requestId}, data: {result: json({...result, routes})}});
+      await tx.chatThread.update({where: {id: threadId}, data: {version: {increment: 1}}});
+    });
+    return this.venueVotes(actor, threadId, requestId);
+  }
   async apply(actor:ChatActor,id:string,jobId:string,input:ChatApply){return this.locked(id,actor,async(tx,t,me)=>{
     this.owner(t,me);const job=await tx.chatRequest.findFirst({where:{id:jobId,threadId:id,kind:'plan'}});if(job?.state==='applied'&&(job.result as {acceptedHash?:string})?.acceptedHash===digest(JSON.stringify(input)))return{sessionId:t.sessionId,revision:job.sessionRevision+1};if(!job||job.state!=='ready'||job.contentVersion!==t.contentVersion||job.sharedVersion!==t.sharedVersion||input.contentVersion!==t.contentVersion||input.sharedVersion!==t.sharedVersion)throw stale();
     await tx.$queryRaw`SELECT id FROM fuzl.fuzl_sessions WHERE id=${t.sessionId}::uuid FOR UPDATE`;
@@ -287,9 +405,31 @@ export class ChatStore {
     if(input.summary.facts.some(f=>f.guest)||input.summary.organizerDecisions?.length||input.summary.participants.some(p=>!allowed.participants.some(a=>a.id===p.id))||input.summary.sources.some(s=>!allowed.sources.some(a=>a.id===s.id&&a.text===s.text&&a.speakerId===s.speakerId))||input.summary.speakers.some(s=>!allowed.speakers.some(a=>a.id===s.id&&a.participantId===s.participantId)))throw new ExtractionError(422,'chat_shared_sources','Share only reviewed thread facts and unchanged native source references. Private session data cannot be added through this action.');
     const session=await tx.planningSession.findUniqueOrThrow({where:{id:t.sessionId}});if(session.revision!==job.sessionRevision)throw stale();
     const shared=mergeNativeSummary(savedSummarySchema.parse(t.sharedSummary),input.summary),merged=mergeNativeSummary(savedSummarySchema.parse(session.summary),input.summary);
+    let chosen: ChatVenueResults | undefined;
+    if (result.plan.venues) {
+      const { venues } = await this.venueReceipt(tx, t, jobId);
+      const receipt = job.result as unknown as VenueReceipt;
+      await this.currentVenues(tx, t, job, venues);
+      const option = venues.options.find(option => option.candidate.id === input.venueId);
+      if (!option) throw new ExtractionError(422, 'venue_choice_required', 'Choose a venue from these results before confirming the shared plan.');
+      if (option.priceSource && venueEvidence(option.candidate, this.now())?.price?.amount !== option.candidate.price.amount) throw stale();
+      const latestContext = await loadPlaceContext(tx, t.group.owner.authSubject, t.sessionId,
+        { summary: merged, sessionRevision: session.revision, query: venues.query }, this.now());
+      const checking = latestContext.checkingSummary ?? merged;
+      const check = assessPlaces([option.candidate], venues.area, venues.query, checking, latestContext.privateSpending,
+        latestContext.memories, latestContext.visitHistory, latestContext.participation, latestContext.travel).ranked?.[0];
+      const people = t.members.filter(member => this.active(member));
+      if (!check || check.status === 'does-not-fit' || firmBudgetConflict(option.candidate, checking) || firmStartConflict(venues.query, checking) ||
+        routeConflicts(option.candidate.id, checking, receipt.routes ?? [], people) ||
+        routeConflicts(option.candidate.id, result.plan.summary, receipt.routes ?? [], people)) {
+        throw new ExtractionError(422, 'venue_firm_conflict', 'This venue conflicts with a current firm requirement. Review the constraints before choosing.');
+      }
+      chosen = { ...venues, selected: option.candidate.id };
+    } else if (input.venueId) throw stale();
+
     await tx.planningSession.update({where:{id:t.sessionId},data:{summary:json(supportingSummary(merged)),revision:{increment:1},origin:'ai'}});
     await tx.chatThread.update({where:{id},data:{sharedSummary:json(shared),sharedSources:json({...t.sharedSources as object,...job.sourceMap as object}),sharedVersion:{increment:1},version:{increment:1},contentVersion:{increment:1}}});
-    await tx.chatRequest.update({where:{id:jobId},data:{state:'applied',result:json({...result,acceptedHash:digest(JSON.stringify(input))}),message:'Organizer explicitly applied the shared proposal. Published plans and RSVPs are unchanged.'}});
+    await tx.chatRequest.update({where:{id:jobId},data:{state:'applied',result:json({...result,...(chosen?{plan:{...result.plan,venues:chosen}}:{}),acceptedHash:digest(JSON.stringify(input))}),message:'Organizer explicitly applied the shared proposal. Published plans and RSVPs are unchanged.'}});
     return {sessionId:t.sessionId,revision:session.revision+1};
   });}
 }

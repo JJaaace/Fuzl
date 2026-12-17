@@ -9,10 +9,10 @@ const placeProperties = z.object({ place_id: z.string().min(1).max(300), name: z
 const geoResult = z.object({ formatted: z.string().min(1).max(300), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), country_code: z.literal('us'), result_type: z.enum(['unknown', 'amenity', 'building', 'street', 'suburb', 'district', 'postcode', 'city', 'county', 'state', 'country']), place_id: z.string().max(300).optional(), city: z.string().nullish(), town: z.string().nullish(), village: z.string().nullish(), municipality: z.string().nullish(), suburb: z.string().nullish(), district: z.string().nullish(), name: z.string().nullish(), state: z.string().nullish(), state_code: z.string().nullish(), postcode: z.string().nullish(), timezone: z.object({ name: z.string() }).nullish() });
 export class GeoapifyProvider implements VenueProvider {
   constructor(private key: string, private request: typeof fetch = fetch, private now = Date.now) {}
-  private async json(url: URL, signal: AbortSignal): Promise<unknown> {
+  private async json(url: URL, signal: AbortSignal, body?: unknown): Promise<unknown> {
     // URL includes the backend credential. Never log it or serialize fetch errors.
     let response: Response;
-    try { response = await this.request(url, { signal, redirect: 'error', headers: { Accept: 'application/json' } }); }
+    try { response = await this.request(url, { signal, redirect: 'error', headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) }); }
     catch { throw new ExtractionError(signal.aborted ? 504 : 502, signal.aborted ? 'places_timeout' : 'places_network', signal.aborted ? 'Venue search timed out or was cancelled. Retry deliberately.' : 'Could not reach the venue provider. Your summary was kept.'); }
     if (!response.ok) {
       await response.body?.cancel();
@@ -57,6 +57,27 @@ export class GeoapifyProvider implements VenueProvider {
     // area contract, so do not leak an extra id into Places/Events responses.
     const area = { label: selected.label, lat: selected.lat, lon: selected.lon, city: selected.city, state: selected.state, postcode: selected.postcode, timeZone: selected.timeZone };
     return { area };
+  }
+  async driveTimes(zip: string, targets: { lat: number; lon: number }[], signal: AbortSignal): Promise<(number | null)[]> {
+    if (!/^\d{5}$/.test(zip) || targets.length < 1 || targets.length > 3) throw new ExtractionError(400, 'route_input', 'Enter a five-digit starting ZIP for up to three venues.');
+    const origin = await this.resolve({ area: zip }, signal);
+    if ('choices' in origin) throw new ExtractionError(422, 'route_area', 'The starting ZIP did not resolve to one area. Try another nearby ZIP.');
+    const url = new URL('https://api.geoapify.com/v1/routematrix');
+    url.searchParams.set('apiKey', this.key);
+    const result = z.object({ sources_to_targets: z.tuple([z.array(z.object({
+      source_index: z.literal(0), target_index: z.number().int().nonnegative(), time: z.number().finite().nonnegative().nullable(),
+    })).length(targets.length)]) }).safeParse(await this.json(url, signal, {
+      mode: 'drive', sources: [{ location: [origin.area.lon, origin.area.lat] }],
+      targets: targets.map(target => ({ location: [target.lon, target.lat] })),
+    }));
+    if (!result.success) throw upstream();
+    const cells = result.data.sources_to_targets[0];
+    const indexed = new Map(cells.map(cell => [cell.target_index, cell.time]));
+    if (indexed.size !== targets.length || targets.some((_, index) => !indexed.has(index))) throw upstream();
+    return targets.map((_, index) => {
+      const seconds = indexed.get(index);
+      return seconds == null || seconds > 86400 ? null : Math.ceil(seconds / 60);
+    });
   }
   async search(query: Pick<PlaceQuery, 'area' | 'radiusKm' | 'category' | 'resolutionId'>, signal: AbortSignal): Promise<PlaceDiscovery> {
     const resolved = await this.resolve(query, signal);

@@ -1,7 +1,7 @@
 import { Router, json } from 'express';
 import type { Request,Response } from 'express';
 import { z } from 'zod';
-import { encodedImage,chatCreateSchema,chatRenameSchema,chatInviteInput,chatJoinSchema,chatSendSchema,chatRequestInput,chatApplySchema,chatMappingSchema,guestTokenSchema,recordId } from '@fuzl/planning';
+import { encodedImage,chatRouteInputSchema,chatVenueIdSchema,chatCreateSchema,chatRenameSchema,chatInviteInput,chatJoinSchema,chatSendSchema,chatRequestInput,chatApplySchema,chatMappingSchema,guestTokenSchema,recordId } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import { verifyOrganizer } from '../accounts/auth.js';
 import type { VerifyOrganizer } from '../accounts/auth.js';
@@ -10,12 +10,14 @@ import { ExtractionError } from '../extraction/errors.js';
 import { ensureAIConfigured } from '../extraction/configuration.js';
 import { ChatStore } from './store.js';
 import { ChatPlanner } from './planning.js';
+import { chatVenueProvider } from './venues.js';
+import type { ChatVenueProvider } from './venues.js';
 import type { ChatExtractor } from './planning.js';
-export interface ChatOptions {store?:()=>ChatStore;verify?:VerifyOrganizer;extract?:ChatExtractor;checkAI?:typeof ensureAIConfigured;now?:()=>number;streamIntervalMs?:number;streamDurationMs?:number}
+export interface ChatOptions {store?:()=>ChatStore;verify?:VerifyOrganizer;extract?:ChatExtractor;checkAI?:typeof ensureAIConfigured;venues?:ChatVenueProvider;now?:()=>number;streamIntervalMs?:number;streamDurationMs?:number}
 export function chatRouter(options:ChatOptions={}){
   const router=Router();let stored:ChatStore|undefined,planner:ChatPlanner|undefined,streams=0;
   const store=()=>stored??=(options.store?.()??new ChatStore(database(),options.now));
-  const planning=()=>planner??=new ChatPlanner(store(),options.extract,options.checkAI,options.now);
+  const planning=()=>planner??=new ChatPlanner(store(),options.extract,options.checkAI,options.now,undefined,options.venues);
   const buckets=new Map<string,{at:number;reads:number;writes:number}>();
   const parse=<T>(schema:{parse(v:unknown):T},value:unknown):T=>{try{return schema.parse(value);}catch{throw new ExtractionError(400,'chat_input','Check the conversation fields and version. Your draft was kept.');}};
   router.use((req,res,next)=>{
@@ -84,6 +86,27 @@ export function chatRouter(options:ChatOptions={}){
   router.post('/threads/:id/requests',async(req,res)=>{
     const a=await actor(req),threadId=id(req),input=parse(chatRequestInput,req.body);if(process.env.NODE_ENV==='production'&&(input.kind==='plan'||input.imageId)&&!a.subject)throw new ExtractionError(401,'chat_account_required','Sign in to request AI planning.');const controller=new AbortController();const close=()=>{if(!res.writableEnded)controller.abort();};res.once('close',close);
     try{res.json(await planning().run(a,threadId,input,controller.signal));}finally{res.off('close',close);}
+  });
+  router.get('/threads/:id/requests/:requestId/venues', async (req, res) => {
+    res.json(await store().venueVotes(await actor(req), id(req), parse(recordId, req.params.requestId)));
+  });
+  router.put('/threads/:id/requests/:requestId/vote', async (req, res) => {
+    const input = parse(z.strictObject({ optionId: chatVenueIdSchema }), req.body);
+    res.json(await store().voteVenue(await actor(req), id(req), parse(recordId, req.params.requestId), input.optionId));
+  });
+  router.post('/threads/:id/requests/:requestId/routes', async (req, res) => {
+    const who = await actor(req), threadId = id(req), requestId = parse(recordId, req.params.requestId);
+    const input = parse(chatRouteInputSchema, req.body);
+    req.body = undefined;
+    const {time, targets} = await store().prepareVenueRoutes(who, threadId, requestId);
+    const controller = new AbortController();
+    const close = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', close);
+    try {
+      const values = await (options.venues ?? chatVenueProvider()).driveTimes(input.zip, targets, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
+      if (controller.signal.aborted) return;
+      res.json(await store().saveVenueRoutes(who, threadId, requestId, time, Object.fromEntries(targets.map(({id}, i) => [id, values[i] ?? null])), input.shareMinutes));
+    } finally { res.off('close', close); }
   });
   router.get('/threads/:id/requests/:requestId',async(req,res)=>res.json(await store().receipt(await actor(req),id(req),parse(recordId,req.params.requestId))));
   router.post('/threads/:id/requests/:requestId/cancel',async(req,res)=>{await planning().cancel(await actor(req),id(req),parse(recordId,req.params.requestId));res.json({ok:true});});

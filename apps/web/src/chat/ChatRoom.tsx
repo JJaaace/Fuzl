@@ -17,7 +17,7 @@ import { useSiteNavigation } from '../ui/SiteNavigation';
 import { newRecordId } from '@fuzl/planning';
 import { useCallback,useEffect,useLayoutEffect,useRef,useState } from 'react';
 import { chatThreadSchema,chatPageSchema,chatMessageSchema,chatRequestResultSchema } from '@fuzl/planning';
-import type { ChatThread,ChatMessage,ChatRequest,ChatRequestInput,SavedSession } from '@fuzl/planning';
+import type { ChatThread,ChatMessage,ChatRequest,ChatRequestInput,ChatVenueSearch,SavedSession } from '@fuzl/planning';
 import type { ChatClient,Connection } from './client';
 import { ChatFailure } from './client';
 import { reconcileMessages,remainingOutbox,nearConversationBottom,prependScrollTop } from './messageState';
@@ -28,11 +28,14 @@ import FuzlThinking,{thinkingClock} from './FuzlThinking';
 import type { ThinkingPhase } from './FuzlThinking';
 
 import ChatPlanPanel from './ChatPlanPanel';
+import VenueSearchDialog from './ChatVenueSearch';
 import ChatPeopleManagement from './ChatPeopleManagement';
 export interface RoomProps {showList:()=>void;id:string;client:ChatClient;draft:string;media:ChatDraftMedia;onMedia:(media:ChatDraftMedia)=>void;onDraft:(text:string)=>void;outbox:OutboxMessage[];onOutbox:(update:(old:OutboxMessage[])=>OutboxMessage[])=>void;onRenamed:()=>void;onOpenSession?:(saved:SavedSession,focusOuting?:boolean)=>void;onGroupConversation:(groupId:string,sessionId?:string)=>void;demo?:boolean}
 export default function ChatRoom(props:RoomProps){return <ShortlistProvider><Room {...props}/></ShortlistProvider>;}
 function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,onRenamed,onOpenSession,onGroupConversation,demo=false}:RoomProps){
   const [showPlanPanel,togglePlanPanel]=useLayoutPreference('plan');
+  const venueDialog = useRef<HTMLDialogElement>(null);
+  const venueFlow = !demo || new URLSearchParams(window.location.search).get('venues') === '1';
   const timeEditor=useRef<(()=>void)|null>(null);
   const [thread,setThread]=useState<ChatThread|null>(null),[messages,setMessages]=useState<ChatMessage[]>([]),[error,setError]=useState(''),[connection,setConnection]=useState<Connection>('connecting'),[revoked,setRevoked]=useState(false),[round,setRound]=useState(0),[older,setOlder]=useState(false),[loadingOlder,setLoadingOlder]=useState(false),[unread,setUnread]=useState(0),[tab,setTab]=useState<'chat'|'plan'|'people'>('chat');
   const [turn,setTurn]=useState<{input:ChatRequestInput;startedAt:number}|null>(null);
@@ -136,8 +139,14 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
   function makePlan(kind:'plan'|'question'='plan',question?:string,participantId?:string){
     if(!thread||commandInFlight.current)return;
     if(kind==='plan'&&!thread.me.canAI){setError('Ask the organizer to make a plan.');return;}
+    if (kind === 'plan' && venueFlow) { venueDialog.current?.showModal(); return; }
     void requestReply({requestId:newRecordId(),kind,contentVersion:thread.contentVersion,sharedVersion:thread.sharedVersion,
       ...(question?{question}:{}),...(participantId?{participantId}:{}),...(referenceDate?{referenceDate}:{})});
+  }
+  function findVenues(query: ChatVenueSearch) {
+    if (!thread || !thread.me.canAI) return;
+    void requestReply({requestId: newRecordId(), kind: 'plan', contentVersion: thread.contentVersion,
+      sharedVersion: thread.sharedVersion, venueSearch: query, ...(referenceDate ? {referenceDate} : {})});
   }
   async function hydrateReply(){
     const next=await refresh();
@@ -165,7 +174,8 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
     const failure=error instanceof ChatFailure?error:null;
     setPhase('error');
     setDismissed(false);
-    const unknown=!failure||failure.status>=500;
+    const venueFailure = failure?.code?.startsWith('places_') || failure?.code?.startsWith('venue_');
+    const unknown = !failure || failure.status >= 500 && !venueFailure;
     setRequestIssue({
       text:unknown?'Fuzl couldn’t confirm the outcome. Your chat and plan are safe.':
         failure.code==='chat_receipt_missing'?'No receipt is visible yet. Check again before sending another request.':failure.message,
@@ -194,6 +204,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
       if(!controller.signal.aborted){
         if(result.id!==input.requestId)throw new Error('Unexpected request receipt');
         showReceipt(result);
+        if (result.plan?.venues) setTab(current => current === 'people' ? current : 'plan');
         // The receipt is authoritative even if the follow-up timeline fetch fails.
         void hydrateReply().catch(failure=>{if(!life.current.signal.aborted)handleError(failure);});
       }
@@ -213,7 +224,8 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
     try{const saved=chatMessageSchema.parse(await client.call(`/threads/${id}/messages`,'POST',{submissionId:next.submissionId,text:next.text,...(next.images?.length?{images:next.images}:{}),...(next.mentions?.length?{mentions:next.mentions}:{})},life.current.signal));if(life.current.signal.aborted)return;setMessages(old=>reconcileMessages(old,[saved]));onOutbox(old=>remainingOutbox(old,[saved]));persisted=true;const latest=await refresh();
       if(command?.question){
         const input:ChatRequestInput={requestId:next.submissionId,kind:command.kind,question:command.question.slice(0,300),contentVersion:latest.contentVersion,sharedVersion:latest.sharedVersion,...(referenceDate?{referenceDate}:{})};
-        void requestReply(input);
+        if (command.kind === 'plan' && venueFlow) venueDialog.current?.showModal();
+        else void requestReply(input);
       }
 
     }catch(e){if(!persisted)onOutbox(old=>old.map(o=>o.submissionId===next.submissionId?{...o,state:'failed'}:o));if(!life.current.signal.aborted)handleError(e);}finally{sending.current.delete(next.submissionId);if(command){commandInFlight.current=false;setSendingCommand(false);}}
@@ -343,7 +355,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         <span id="plan-disclosure">{(disabledReason&&!aiBusy?disabledReason+' ':'')+(demo?'Simulation · no AI or saved messages':'Planning shares recent chat with Gemini.')}</span>
         <details><summary>Privacy &amp; AI</summary>
           <div><p>{demo?'This demo is simulated. In a real chat, messages':'Messages'} are saved and visible to members who join later. Keep sensitive details out of chat.</p>
-            <p>Make a plan or sending @Fuzl make a plan sends up to 40 recent eligible messages (6,000 characters) and the optional reference date to Google Gemini. A second call can choose an activity from labels and a shared window. Unpaid content may be used for improvement and human review. Private session details stay out.</p>
+            <p>Make a plan or sending @Fuzl make a plan sends up to 40 recent eligible messages (6,000 characters) and the optional reference date to Google Gemini. The venue search sends only the area and filters to Geoapify. It can also estimate driving time from a ZIP you enter separately. Unpaid content may be used for improvement and human review. Private session details stay out.</p>
             <p>Ask @Fuzl about recorded availability, preferences or budgets without AI. Imported chats and screenshots remain temporary.</p>
             <label className="field">Conversation date · optional<input type="date" value={referenceDate} onChange={e=>setReferenceDate(e.target.value)}/></label>
           </div>
@@ -362,7 +374,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         {older&&<button className="quiet chat-older" disabled={loadingOlder} onClick={()=>void olderMessages()}>{loadingOlder?'Loading earlier messages…':'Load earlier messages'}</button>}
         {!messages.length&&!outbox.length&&<div className="chat-empty"><Logo/><h2>Start with an idea.</h2><p>Ask who’s free, share a budget, or suggest something to do.</p></div>}
         <ChatTimeline activeRequest={turn?{id:turn.input.requestId,receipt:localResult,render:reply=><FuzlThinking
-          startedAt={turn.startedAt} planning={turn.input.kind==='plan'} phase={phase} errorLabel={localResult?.state==='stale'?'Planning details changed.':undefined} madePlan={!!localResult?.plan?.proposal}
+          startedAt={turn.startedAt} planning={turn.input.kind==='plan'} phase={phase} errorLabel={localResult?.state==='stale'?'Planning details changed.':undefined} madePlan={!!(localResult?.plan?.proposal || localResult?.plan?.venues?.kind === 'venues' && localResult.plan.venues.options.length)}
           recovery={<>
             {aiBusy&&<button className="quiet" onClick={cancel}>Cancel request</button>}
             {requestIssue&&<div className="chat-request-issue">
@@ -402,7 +414,15 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         disabledReason={disabledReason} onChange={(text,files)=>{editVersion.current++;onDraft(text);onMedia(files);}} send={()=>void send()}/>
     </section>
     <section className="chat-plan-pane" hidden={tab!=='plan'}>
-      <ChatPlanPanel loaded={owned?.data??null} loadError={owned?.error??''} onOpenSession={onOpenSession} timing={timeEditor} thread={thread} client={client} proposal={latest} onRefresh={async()=>{await refresh();}} demo={demo} onChat={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}/>
+      {requestIssue&&turn?.input.venueSearch&&<div className="notice" role="status">
+        <p>{requestIssue.text}</p>
+        {requestIssue.action==='check'&&<button disabled={checking} onClick={()=>void checkReceipt()}>Check previous request</button>}
+        {requestIssue.action==='retry'&&<button disabled={aiBusy} onClick={retryReply}>Retry search</button>}
+        {requestIssue.reference&&<details><summary>Error reference</summary><code>{requestIssue.reference}</code></details>}
+      </div>}
+      <ChatPlanPanel active={active&&tab==='plan'} onSearch={thread.me.canAI&&venueFlow&&!aiBusy&&!disabledReason?()=>makePlan():undefined}
+        onArea={choice=>{const query=pendingRequest.current?.venueSearch;if(query)findVenues({...query,resolutionId:choice});}}
+        canResolve={!!turn?.input.venueSearch} loaded={owned?.data??null} loadError={owned?.error??''} onOpenSession={onOpenSession} timing={timeEditor} thread={thread} client={client} proposal={latest} onRefresh={async()=>{await refresh();}} demo={demo} onChat={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}/>
     </section>
     <section className="chat-people" hidden={tab!=='people'}>
       <div className="chat-roster">
@@ -429,8 +449,9 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
       </div>
     </section>
     </div>
-    <ChatRail id="chat-plan-so-far" side="right" label="Plan" open={showPlanPanel} toggle={togglePlanPanel}>
+    <ChatRail id="chat-plan-so-far" side="right" label="Plan" open={showPlanPanel && (!venueFlow || tab!=='plan')} toggle={venueFlow && tab==='plan' ? undefined : togglePlanPanel}>
       <PlanSoFar thread={thread} latest={latest} onPlan={goPlan}/>
     </ChatRail>
+    {venueFlow && <VenueSearchDialog dialog={venueDialog} thread={thread} onSubmit={findVenues} demo={demo}/>}
   </div>;
 }

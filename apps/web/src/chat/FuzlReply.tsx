@@ -24,6 +24,12 @@ export default function FuzlReply({request,thread,demo,onPlan,onDraft,onSource,o
   </div>;
   const plan=request.plan;
   if(!plan)return null;
+  if (plan.venues) return <>
+    <p>{plan.venues.kind === 'choose-area' ? 'Choose the area to search.' :
+      plan.venues.selected ? 'The organizer confirmed the shared plan.' :
+      plan.venues.options.length ? `Found ${plan.venues.options.length} venues to compare.` : 'No eligible venues for this search.'}</p>
+    <button className="quiet fuzl-reply-chip" onClick={onPlan}>Open Plan →</button>
+  </>;
   const idea=plan.proposal,details=presentChatPlan(thread,plan.summary,plan);
   return <>
     {demo&&<small>Simulated response</small>}

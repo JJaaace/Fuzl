@@ -4,6 +4,10 @@ import { presentChatPlan } from './PlanCard';
 import Logo from '../ui/Logo';
 
 export function visibleChatPlan(thread: ChatThread, latest: ChatRequest | null) {
+  if (thread.confirmedVenue) return {
+    plan: { venues: thread.confirmedVenue.comparison, summary: thread.sharedSummary, suggestions: [], followUp: '', usedMessages: 0 },
+    summary: thread.sharedSummary, applied: true,
+  };
   const applied = thread.requests.find(request => request.state === 'applied' &&
     request.sharedVersion === thread.sharedVersion - 1)?.plan;
   if (thread.sharedVersion && (applied || thread.sharedSummary.facts.length)) {
@@ -21,6 +25,16 @@ export default function PlanSoFar({ thread, latest, onPlan }: {
   const [copy, setCopy] = useState('');
   const current = visibleChatPlan(thread, latest);
   const data = current && presentChatPlan(thread, current.summary, current.plan);
+  const venues = current?.plan?.venues;
+  if (venues) {
+    const selection = venues.kind === 'venues' && venues.selected ? venues.options.find(item=>item.candidate.id===venues.selected) : null;
+    return <div className="chat-plan-so-far">
+      <header><h2>{selection?'Shared plan':'Venue comparison'}</h2></header>
+      <p>{selection?.candidate.name ?? (venues.kind==='choose-area'?'Choose an area to search.':`${venues.options.length} listed venues to review.`)}</p>
+      {selection&&<p className="note">Nothing booked.</p>}
+      <button type="button" className="quiet" onClick={onPlan}>Open Plan →</button>
+    </div>;
+  }
   const draft = data && `${current?.applied ? 'Our working plan' : 'What about'} ${data.title}?${data.date ? ' ' + data.when + '.' : ' Which date works?'} ${data.where}. Can we check the price before deciding?`;
   return <div className="chat-plan-so-far">
     <header><h2>Plan so far</h2></header>

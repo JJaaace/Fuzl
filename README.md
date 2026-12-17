@@ -46,7 +46,7 @@ Edit **apps/api/.env privately**, preserving existing values. Restart the API af
 | Pasted-text AI extraction | `AI_ENABLED=true`, `AI_PROVIDER=openai` + `OPENAI_API_KEY`, or `AI_PROVIDER=gemini` + `GEMINI_API_KEY` | [AI integration](docs/AI_INTEGRATION.md), [Gemini setup and unpaid-service handling](docs/GEMINI_SETUP.md) |
 | Screenshot transcription and planning choices | Selected Gemini configuration above; separate deliberate actions | [Screenshots](docs/SCREENSHOTS.md) |
 | Organizer accounts and explicit saving | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `DATABASE_URL`, optional `DIRECT_URL`, `APP_ORIGIN=http://127.0.0.1:5173` | [Accounts, magic links, TLS and migrations](docs/ACCOUNTS.md) |
-| Native group conversations | Account/database setup and current migrations; Gemini only for explicit AI planning | [Conversations and fixture walkthrough](docs/CONVERSATIONS.md) |
+| Native group conversations | Account/database setup and current migrations. Venue comparison uses Geoapify and explicit Gemini extraction. | [Conversations](docs/CONVERSATIONS.md) · [Venue comparison and demo](docs/CHAT_VENUES.md) |
 | Places | `VENUE_SEARCH_ENABLED=true`, `GEOAPIFY_API_KEY` | [Places setup](docs/PLACES.md), [location resolution and evidence](docs/PLACES_7B.md) |
 | Scheduled events | Places/location setup, `EVENT_SEARCH_ENABLED=true`, `TICKETMASTER_API_KEY` | [Events setup and limits](docs/EVENTS.md) |
 

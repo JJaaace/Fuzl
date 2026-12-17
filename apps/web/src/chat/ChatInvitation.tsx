@@ -134,7 +134,7 @@ export default function ChatInvitation({token,onClose,onJoined}:{
           <p>Members can see previous messages and shared plans. Private session notes, imports and private budgets stay out of the chat.</p>
           <p>{preview.allowAI?'Signed-in members can explicitly request planning.':'The organizer controls AI planning.'} When requested, recent eligible messages go to Gemini. Google may use unpaid-service content for improvement and human review.</p>
         </details>}
-        {preview&&!terminal&&!preview.alreadyMember&&<button className="quiet invitation-alternative" disabled={!!busy} onClick={()=>{setGuest(!guest);setApproved(false);setIssue(undefined);}}>
+        {preview&&!terminal&&!session&&!preview.alreadyMember&&<button className="quiet invitation-alternative" disabled={!!busy} onClick={()=>{setGuest(!guest);setApproved(false);setIssue(undefined);}}>
           {guest?'Use an account instead':'Join without an account'}
         </button>}
         {failure&&<p role="alert" className="invitation-error">{failure.text}{failure.reference&&<small>Error reference {failure.reference}</small>}</p>}

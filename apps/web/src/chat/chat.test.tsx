@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { after,test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import { AccountProvider } from '../accounts/AccountProvider';
 import { conversationDemo,demoThreadId } from './demo';
 import ChatApp from './ChatApp';
+import ChatEntry from './ChatEntry';
+import { writeChatCredential } from './client';
 GlobalRegistrator.register({url:'http://127.0.0.1:5173/?design=chat',settings:{enableJavaScriptEvaluation:false,disableJavaScriptFileLoading:true,enableCSSFileLoading:false,enableImageFileLoading:false}});Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});window.confirm=()=>true;
 const {act}=await import('react'),{createRoot}=await import('react-dom/client');after(()=>GlobalRegistrator.unregister());
 const settle=()=>new Promise<void>(r=>setImmediate(r));
@@ -12,6 +15,48 @@ const button=(name:string,root:ParentNode=document)=>{const found=[...root.query
 async function click(node:Element){await act(async()=>{(node as HTMLElement).click();await settle();});}
 async function type(node:HTMLInputElement|HTMLTextAreaElement,text:string){await act(async()=>{Object.getOwnPropertyDescriptor(node.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value')!.set!.call(node,text);node.dispatchEvent(new Event('input',{bubbles:true}));await settle();});}
 async function mount(t:TestContext){let calls=0;t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('No real network in fixture UI');});const fixture=conversationDemo(0),client=fixture.client(0),host=document.createElement('div');document.body.append(host);const root=createRoot(host);t.after(async()=>{await act(async()=>root.unmount());host.remove();});await act(async()=>{root.render(<ChatApp client={client} initialId={demoThreadId} demo/>);await settle();});await wait(()=>!!document.querySelector('.chat-composer'));return{fixture,client,calls:()=>calls};}
+
+test('chat waits for account restore and uses its organizer identity despite a stored guest credential',async t=>{
+  const previous=location.href;
+  history.replaceState(null,'',`/chat?thread=${demoThreadId}`);
+  const account={id:crypto.randomUUID(),app_metadata:{provider:'google'},user_metadata:{full_name:'Synthetic organizer'},aud:'authenticated'};
+  localStorage.setItem('fuzl-organizer-auth',JSON.stringify({user:account,access_token:'synthetic-organizer-token',refresh_token:'synthetic-refresh-token',expires_at:Date.now()/1000+3600}));
+  writeChatCredential({threadId:demoThreadId,memberId:crypto.randomUUID(),joinId:crypto.randomUUID(),credential:'a'.repeat(43)});
+  const guestSlot=`fuzl-chat-member-${demoThreadId}`;
+  const host=document.body.appendChild(document.createElement('div')),root=createRoot(host);
+  t.after(async()=>{
+    await act(async()=>root.unmount());host.remove();history.replaceState(null,'',previous);
+    localStorage.removeItem('fuzl-organizer-auth');sessionStorage.removeItem(guestSlot);
+  });
+  const config=Promise.withResolvers<Response>();
+  const fixture=conversationDemo(0),accountClient=fixture.client(0),guestClient=fixture.client(1);
+  const identities:Array<{account:boolean;guest:boolean}>=[];
+  t.mock.method(globalThis,'fetch',async(input:string,init?:RequestInit)=>{
+    const url=new URL(input,location.origin);
+    if(url.pathname==='/api/account-config')return config.promise;
+    if(url.origin==='https://auth.fixture.invalid')return Response.json(account);
+    if(url.pathname==='/api/private/groups')return Response.json([]);
+    if(url.pathname.startsWith('/api/chat/')){
+      const headers=new Headers(init?.headers);
+      const identity={account:headers.has('authorization'),guest:headers.has('x-chat-credential')};
+      identities.push(identity);
+      return Response.json(await (identity.account?accountClient:guestClient).call(url.pathname.slice('/api/chat'.length)+url.search));
+    }
+    throw Error('Unmatched fixture path');
+  });
+  await act(async()=>{root.render(<AccountProvider><ChatEntry inviteToken={null} invalidInvite={false} onInvitationDone={()=>{}} onOpenSession={()=>{}}/></AccountProvider>);await settle();});
+  assert.match(host.textContent!,/Checking your account/);
+  assert.deepEqual(identities,[]);
+  await act(async()=>{
+    config.resolve(Response.json({configured:true,url:'https://auth.fixture.invalid',publishableKey:'synthetic-publishable-only',appOrigin:location.origin}));
+    await settle();
+  });
+  await wait(()=>[...host.querySelectorAll<HTMLButtonElement>('button')].some(node=>node.textContent==='Make a plan'&&!node.disabled));
+  assert.ok(host.querySelector('.profile-menu'));
+  assert.ok(identities.length>0);
+  assert.ok(identities.every(identity=>identity.account&&!identity.guest));
+});
+
 test('fixture native discussion → explicit plan → shortlist → shared approval → recorded question uses existing components without network',async t=>{
   const {calls}=await mount(t);assert.match(document.querySelector('.chat-messages')!.textContent!,/Maybe after 7/);assert.equal(document.querySelectorAll('.kind-fuzl').length,0);await click(button('Make a plan'));await wait(()=>!!document.querySelector('.phase-success .chat-idea'));assert.match(document.querySelector('.kind-fuzl')!.textContent!,/Simulated response/);await click(button('View plan →'));await click(document.querySelector('.chat-options summary')!);await click(button('Add to shortlist',document.querySelector('.chat-options .chat-idea')!));assert.match(document.querySelector('.chat-voting summary')!.textContent!,/Shortlist \(1\)/);await click(button('Review suggestion'));assert.ok(document.querySelector('.chat-approval')!.compareDocumentPosition(document.querySelector('.chat-plan-editor .summary-review')!) & Node.DOCUMENT_POSITION_FOLLOWING,'approval stays before the long details');assert.match(document.querySelector('.chat-plan-editor')!.textContent!,/Suggested/);const approve=document.querySelector<HTMLInputElement>('.chat-approval input')!;await click(approve);await click(button('Use this plan'));await wait(()=>!document.querySelector('.chat-approval'));assert.match(document.querySelector('.chat-plan-editor')!.textContent!,/Applied · revision 1/);await click([...document.querySelectorAll('.chat-tabs button')].find(b=>b.textContent==='Chat')!);
   await type(document.querySelector('#chat-message-input')!,'@Fuzl when is Sam available?');await click(button('Send'));await wait(()=>document.querySelectorAll('.kind-fuzl').length>=2);assert.match(document.querySelector('.chat-messages')!.textContent!,/Maybe after 7/);assert.equal(calls(),0);

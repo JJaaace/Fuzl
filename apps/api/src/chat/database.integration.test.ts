@@ -10,8 +10,9 @@ import { authoredChatExtraction, fixtureChoice } from './fixtures.js';
 import { createApp } from '../app.js';
 import { httpFailure } from '../extraction/provider-diagnostics.js';
 import { ExtractionError } from '../extraction/errors.js';
-import { GEMINI_MODEL, emptySummary, savedSummarySchema } from '@fuzl/planning';
+import { GEMINI_MODEL, chatRequestResultSchema, chatThreadSchema, emptySummary, savedSummarySchema } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
+import type { ChatOptions } from './router.js';
 const enabled=process.env.FUZL_DISPOSABLE_DATABASE==='owned-by-test-runner'&&!!process.env.FUZL_TEST_DATABASE_URL;
 const key=()=>Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
 test('native conversations: actual PostgreSQL ownership, idempotency, ordering, credentials, SSE, AI receipts, approval and deletion',{skip:!enabled},async t=>{
@@ -251,14 +252,18 @@ test('native venue comparison uses real store boundaries for votes, private rout
   const member=await store.join(invitation,friend.subject,{
     joinId:crypto.randomUUID(),credential:key(),displayName:'Sam',acknowledgeHistory:true,
   });
+  const guestCredential=key();
+  await store.join(invitation,null,{joinId:crypto.randomUUID(),credential:guestCredential,displayName:'Old guest identity',acknowledgeHistory:true});
   const message=await store.send(owner,id,{submissionId:crypto.randomUUID(),text:'Bowling? My firm limit is USD 25 per person.'});
   await store.send(friend,id,{submissionId:crypto.randomUUID(),text:'Could do bowling, at most 20 minutes driving.'});
   const before=await store.thread(owner,id);
   let searches=0, resolutions=0, extractions=0;
   const fixtureFor=(requested:{area:string; radiusKm:number;category:'any'})=>demoPlaces({...requested,date:null,start:null,end:null,timeZone:null},new Date(now).toISOString());
-  const planner=new ChatPlanner(store,async input=>{extractions++;assert.equal(input.referenceDate,'2030-01-09');return authoredChatExtraction(input);},
-    ()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),()=>now,
-    async()=>assert.fail('Generic selector must never run'),{
+  const chatOptions = {
+    store:()=>store, now:()=>now,
+    extract:async input=>{extractions++;assert.equal(input.referenceDate,'2030-01-09');return authoredChatExtraction(input);},
+    checkAI:()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),
+    venues:{
       search:async()=>assert.fail('Automatic planning must not geocode twice'),
       resolve:async location=>{
         resolutions++;
@@ -272,7 +277,10 @@ test('native venue comparison uses real store boundaries for votes, private rout
         return {area,candidates:found.candidates.map(candidate=>({...candidate,source:'geoapify' as const}))};
       },
       driveTimes:async()=>[21,null],
-    });
+    },
+  } satisfies ChatOptions;
+  const planner=new ChatPlanner(store,chatOptions.extract,chatOptions.checkAI,chatOptions.now,
+    async()=>assert.fail('Generic selector must never run'),chatOptions.venues);
   const request={requestId:crypto.randomUUID(),kind:'plan' as const,contentVersion:before.contentVersion,sharedVersion:before.sharedVersion,
     venueIntent:chatVenueIntentSchema.parse({area:'02108'})};
   const abort=new AbortController().signal;
@@ -318,6 +326,49 @@ test('native venue comparison uses real store boundaries for votes, private rout
   assert.equal(clarifying.plan?.venues?.kind,'choose-area');
   assert.equal(extractions,1,'Ambiguous areas do not submit conversation text to Gemini');
   assert.equal((await store.thread(friend,id)).confirmedVenue?.requestId,receipt.id);
+
+  const tokens=new Map([['synthetic-organizer-token',owner.subject],['synthetic-friend-token',friend.subject],['synthetic-foreign-token',stranger.subject]]);
+  const app=createApp({chat:{...chatOptions,verify:async token=>{
+    const subject=tokens.get(token);
+    if(!subject)throw new ExtractionError(401,'session_expired','Session expired');
+    return subject;
+  }}});
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise<void>(resolve=>server.once('listening',resolve));
+  t.after(()=>new Promise<void>(resolve=>server.close(()=>resolve())));
+  const endpoint=`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/chat/threads/${id}`;
+  const organizerHeaders={Authorization:'Bearer synthetic-organizer-token','Content-Type':'application/json'};
+  const guestHeaders={'X-Chat-Credential':guestCredential};
+  const asGuest=chatThreadSchema.parse(await (await fetch(endpoint,{headers:guestHeaders})).json());
+  assert.deepEqual([asGuest.me.role,asGuest.me.identity,asGuest.me.canAI],['member','guest',false]);
+  assert.equal((await fetch(endpoint,{headers:{...organizerHeaders,...guestHeaders}})).status,400);
+  assert.equal((await fetch(endpoint,{headers:{Authorization:'Bearer synthetic-foreign-token'}})).status,403);
+  const asOrganizer=chatThreadSchema.parse(await (await fetch(endpoint,{headers:organizerHeaders})).json());
+  assert.deepEqual([asOrganizer.me.role,asOrganizer.me.identity,asOrganizer.me.canAI],['organizer','account',true]);
+  const post={...request,requestId:crypto.randomUUID(),contentVersion:asOrganizer.contentVersion,sharedVersion:asOrganizer.sharedVersion};
+  const generated=await fetch(endpoint+'/requests',{method:'POST',headers:organizerHeaders,body:JSON.stringify(post)});
+  assert.equal(generated.status,200);
+  const newReceipt=chatRequestResultSchema.parse(await generated.json());
+  assert.equal(newReceipt.state,'ready');
+  assert.equal(newReceipt.plan?.venues?.kind,'venues');
+  assert.equal(extractions,2);
+  const friendHeaders={Authorization:'Bearer synthetic-friend-token','Content-Type':'application/json'};
+  for(const headers of [organizerHeaders,friendHeaders]){
+    for(const optionId of [first,second]){
+      const vote=await fetch(`${endpoint}/requests/${newReceipt.id}/vote`,{method:'PUT',headers,body:JSON.stringify({optionId})});
+      assert.equal(vote.status,200);
+      await vote.json();
+    }
+  }
+  for(const headers of [organizerHeaders,friendHeaders]){
+    const latest=chatThreadSchema.parse(await (await fetch(endpoint,{headers})).json());
+    assert.equal(latest.sharedVersion,asOrganizer.sharedVersion);
+    assert.deepEqual(latest.confirmedVenue,asOrganizer.confirmedVenue);
+    const tallies=chatVenueResponseSchema.parse(await (await fetch(`${endpoint}/requests/${newReceipt.id}/venues`,{headers})).json());
+    assert.equal(tallies.counts[first],0);
+    assert.equal(tallies.counts[second],2);
+    assert.equal(tallies.vote,second);
+  }
   await store.deleteMessage(owner,id,message.id);
   assert.equal((await store.thread(owner,id)).confirmedVenue?.comparison.kind,'venues');
   assert.ok(!JSON.stringify(await store.thread(owner,id)).includes('My firm limit'));

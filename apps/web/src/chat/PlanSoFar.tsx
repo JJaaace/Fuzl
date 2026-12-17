@@ -30,7 +30,7 @@ export default function PlanSoFar({ thread, latest, onPlan }: {
     const selection = venues.kind === 'venues' && venues.selected ? venues.options.find(item=>item.candidate.id===venues.selected) : null;
     return <div className="chat-plan-so-far">
       <header><h2>{selection?'Shared plan':'Venue comparison'}</h2></header>
-      <p>{selection?.candidate.name ?? (venues.kind==='choose-area'?'Choose an area to search.':`${venues.options.length} listed venues to review.`)}</p>
+      <p>{selection?.candidate.name ?? (venues.kind==='choose-area'?'Choose an area to search.':venues.kind==='choose-time'?venues.message:`${venues.options.length} listed venues to review.`)}</p>
       {selection&&<p className="note">Nothing booked.</p>}
       <button type="button" className="quiet" onClick={onPlan}>Open Plan →</button>
     </div>;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { chatVenueResponseSchema, moneyText, newRecordId, shortlistPlace, venueWindow } from '@fuzl/planning';
+import { chatRouteInputSchema, chatVenueResponseSchema, moneyText, newRecordId, shortlistPlace, venueWindow } from '@fuzl/planning';
 import type { ChatThread, ChatVenueResults } from '@fuzl/planning';
 import { useShortlist } from '../ballots/context';
 import { localClock, zoneName } from './ChatDetails';
@@ -7,9 +7,17 @@ import Icon from '../ui/Icon';
 import type { ChatClient } from './client';
 
 const activity = { any: 'Outing', bowling: 'Bowling', cafe: 'Coffee or dessert', restaurant: 'Food', museum: 'Museum', park: 'Park' };
+const modeLabel = {drive:'driving',walk:'walking',bicycle:'cycling'};
+function savedOrigin(key:string){
+  try {
+    const stored=chatRouteInputSchema.safeParse(JSON.parse(sessionStorage.getItem(key)??'null'));
+    return stored.success?stored.data:null;
+  } catch {return null;}
+}
 const licenses = {
   'CC BY 4.0': 'https://creativecommons.org/licenses/by/4.0/',
   'CC BY-SA 4.0': 'https://creativecommons.org/licenses/by-sa/4.0/',
+  'CC BY-SA 3.0': 'https://creativecommons.org/licenses/by-sa/3.0/',
   'CC0 1.0': 'https://creativecommons.org/publicdomain/zero/1.0/',
 };
 
@@ -18,7 +26,7 @@ function Photo({ item }: { item: ChatVenueResults['options'][number] }) {
   const photo = item.photo;
   return <figure className="chat-venue-photo">
     <div className="chat-venue-image" data-has-photo={Boolean(photo)}>
-      <span><Icon name="image"/> {photo && !failed ? 'Loading venue photo…' : 'Photo unavailable'}</span>
+      {(!loaded||failed)&&<span><Icon name="image"/> {photo && !failed ? 'Loading venue photo…' : 'Photo unavailable'}</span>}
       {photo && !failed && <img src={photo.image} alt={`${item.candidate.name}, ${item.candidate.address ?? ''}`}
         loading="lazy" decoding="async" referrerPolicy="no-referrer" data-loaded={loaded}
         onLoad={() => setLoaded(true)} onError={() => setFailed(true)}/>}
@@ -45,6 +53,8 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
   const pending = useRef<AbortController | null>(null);
   const add = useShortlist();
   const path = `/threads/${thread.id}/requests/${requestId}`;
+  const originKey=`fuzl-chat-origin-${thread.me.id}`;
+  const [origin,setOrigin]=useState(()=>savedOrigin(originKey));
   const options = comparison.selected ? comparison.options.filter(item => item.candidate.id === comparison.selected) : comparison.options;
   const voters = thread.members.filter(member => member.active);
   useEffect(() => {
@@ -76,12 +86,15 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
   return <section className="chat-venue-compare" aria-label={title} data-confirmed={Boolean(comparison.selected)}>
     <h2 tabIndex={-1}>{title}</h2>
     {fixture&&<p className="badge">Demo · fictional venues, costs and routes</p>}
-    <p className="note">{comparison.area.label} · {comparison.selected ? 'Confirmed by the organizer. Nothing booked.' : 'Proposed timing. Votes help you choose.'}</p>
+    <p className="note">{comparison.area.label} · {comparison.selected ? 'Confirmed by the organizer. Nothing booked.' : comparison.timing==='default'?'Suggested time · check who can make it.':'Proposed timing. Votes help you choose.'}</p>
+    {!comparison.selected&&onSearch&&options[0]&&<button type="button" className="quiet chat-time-chip" onClick={onSearch}>{whenLabel(options[0],comparison)} · Refine</button>}
+    {comparison.evidenceLimited&&<p className="note">Some details still need checking. A venue listing alone can’t verify total cost, opening hours, or your trip.</p>}
     {options.length === 0 ? <div className="chat-empty"><h3>{comparison.found ? 'No listed venue clears the current checks.' : 'No venues were listed in this area.'}</h3>
       {onSearch && <button onClick={onSearch}>Change area, date or activity</button>}</div> :
       <div className="chat-venue-grid">{options.map(item => {
         const candidate = item.candidate, id = candidate.id;
-        const own = status?.routes.find(route => route.memberId === thread.me.id)?.minutes[id];
+        const ownRoute=status?.routes.find(route => route.memberId===thread.me.id);
+        const own = ownRoute?.minutes[id];
         const count = status?.counts[id];
         const canVote = !comparison.selected && status?.canVote;
         const conflict = status?.blocked.includes(id);
@@ -89,12 +102,12 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
           <Photo key={item.photo?.image ?? id} item={item}/>
           <div className="chat-venue-copy">
             <div className="chat-venue-tags"><span>{activity[candidate.category]}</span>{id === pick && <strong>Fuzl’s pick</strong>}</div>
-            <h3>{candidate.name}</h3><p className="note">{item.effectiveAddress ?? candidate.address}</p>
+            <h3>{candidate.name}</h3><p className="note">{item.visitor?.address ?? item.effectiveAddress ?? candidate.address}</p>
             <dl>
               <div><dt><Icon name="clock"/> When</dt><dd>{whenLabel(item, comparison)}</dd></div>
               <div><dt><Icon name="wallet"/> Cost</dt><dd>{candidate.price.amount !== null && candidate.price.currency && candidate.price.basis === 'per-person'
-                ? `Est. ${moneyText(candidate.price.amount, candidate.price.currency)} each` : 'Price to check'}</dd></div>
-              <div><dt><Icon name="car"/> Driving</dt><dd>{own == null ? 'Your travel time is unknown' : `About ${own} min from your ZIP`}</dd></div>
+                ? candidate.price.coverage==='admission-only'?`${moneyText(candidate.price.amount,candidate.price.currency)} adult admission · total unknown`:`Est. ${moneyText(candidate.price.amount, candidate.price.currency)} each` : 'Price to check'}</dd></div>
+              <div><dt><Icon name="car"/> Travel</dt><dd>{own == null ? 'Your travel time is unknown' : `About ${own} min ${modeLabel[ownRoute?.mode??'drive']}`}</dd></div>
             </dl>
             <p>{item.reason}</p>
             <p className="note">{conflict ? 'A firm travel check blocks this option' : item.status === 'fits' ? 'Meets the recorded checks' : 'Still needs checking'}</p>
@@ -105,13 +118,16 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
               {onChoose && !comparison.selected && <button className="quiet" disabled={conflict} onClick={() => onChoose(id)}>Review choice</button>}</div>
             <details><summary>Group travel</summary>
               <ul>{voters.map(member => {
-                const minutes = status?.routes.find(route => route.memberId === member.id)?.minutes[id];
-                return <li key={member.id}>{member.id === thread.me.id ? 'You' : member.name} · {minutes == null ? 'Unknown' : `about ${minutes} min driving`}</li>;
+                const route=status?.routes.find(item=>item.memberId===member.id);
+                const minutes = route?.minutes[id];
+                return <li key={member.id}>{member.id === thread.me.id ? 'You' : member.name} · {minutes == null ? 'Unknown' : `about ${minutes} min ${modeLabel[route?.mode??'drive']}`}</li>;
               })}</ul>
                 <p className="note">One-way estimates from ZIP centers. Traffic, departure address, and parking can change the trip.</p>
             </details>
             <details><summary>Evidence &amp; checks</summary>
               {candidate.sourceUrl && <a href={candidate.sourceUrl} target="_blank" rel="noreferrer">View listed venue on the map</a>}
+              {item.visitor&&<p><a href={item.visitor.url} target="_blank" rel="noreferrer">Official visitor directions</a> · {item.visitor.address}. Listing address: {candidate.address}.</p>}
+              {item.postedHours&&<p><a href={item.postedHours.url} target="_blank" rel="noreferrer">Published regular hours</a> · {localClock(item.postedHours.start)}–{localClock(item.postedHours.end)} {zoneName(item.postedHours.timeZone)}. Confirm the outing date.</p>}
               {item.priceSource && <p><a href={item.priceSource} target="_blank" rel="noreferrer">Price source</a></p>}
               <ul>{[...new Set(item.checks.filter(check => check.status !== 'fits' && check.kind !== 'travel').map(check => check.detail))].map(detail => <li key={detail}>{detail}</li>)}</ul>
               {thread.me.role === 'organizer' && add && !comparison.selected && <button disabled={conflict} onClick={() => add(() => ({
@@ -122,17 +138,27 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
         </article>;
       })}</div>}
     {!!options.length && !comparison.selected && status?.canVote && thread.me.identity === 'account' && <details className="chat-route-options">
-      <summary>Estimate my drive</summary>
+      <summary>Estimate my travel</summary>
       <form onSubmit={event => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
-        void change('/routes', { zip: data.get('zip'), shareMinutes: data.has('share') });
+        const input=chatRouteInputSchema.safeParse({zip:data.get('zip'),mode:data.get('mode'),shareMinutes:data.has('share')});
+        if(!input.success)return;
+        try {
+          if(data.has('reuse')) sessionStorage.setItem(originKey,JSON.stringify({...input.data,shareMinutes:false}));
+          else sessionStorage.removeItem(originKey);
+          setOrigin(savedOrigin(originKey));
+        } catch { /* Optional browser storage. Estimates still work. */ }
+        void change('/routes',input.data);
       }}>
-        <label className="field">Starting ZIP<input name="zip" inputMode="numeric" autoComplete="off" pattern="[0-9]{5}" maxLength={5} required/></label>
+        <label className="field">Starting ZIP<input name="zip" inputMode="numeric" autoComplete="off" pattern="[0-9]{5}" maxLength={5} defaultValue={origin?.zip??''} required/></label>
+        <label className="field">Travel mode<select name="mode" defaultValue={origin?.mode??'drive'}><option value="drive">Driving</option><option value="walk">Walking</option><option value="bicycle">Cycling</option></select></label>
         <label className="check-label"><input type="checkbox" name="share"/>Share the minutes with this chat</label>
+        <label className="check-label"><input type="checkbox" name="reuse" defaultChecked={!!origin}/>Reuse this ZIP and travel mode in this tab</label>
         <p className="note">Geoapify receives the ZIP and route coordinates. Fuzl keeps the estimates. Your ZIP stays out of chat and saved plans.</p>
-        <button disabled={busy}>Calculate drive times</button>
+        <button disabled={busy}>Calculate travel times</button>
       </form>
+      {origin&&<button className="quiet" onClick={()=>{try{sessionStorage.removeItem(originKey);}catch{/* Storage can be blocked. */}setOrigin(null);}}>Forget saved starting area</button>}
     </details>}
     {message && <p role="status">{message} <button className="quiet" onClick={() => {setMessage('');setReload(value => value + 1);}}>Refresh votes and routes</button></p>}
     {onSearch && !!options.length && !comparison.selected && <button className="quiet" onClick={onSearch}>Change the search</button>}

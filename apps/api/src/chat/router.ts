@@ -106,9 +106,9 @@ export function chatRouter(options:ChatOptions={}){
     const close = () => { if (!res.writableEnded) controller.abort(); };
     res.once('close', close);
     try {
-      const values = await (options.venues ?? chatVenueProvider()).driveTimes(input.zip, targets, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
+      const values = await (options.venues ?? chatVenueProvider()).driveTimes(input.zip, targets, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]), input.mode);
       if (controller.signal.aborted) return;
-      res.json(await store().saveVenueRoutes(who, threadId, requestId, time, Object.fromEntries(targets.map(({id}, i) => [id, values[i] ?? null])), input.shareMinutes));
+      res.json(await store().saveVenueRoutes(who, threadId, requestId, time, Object.fromEntries(targets.map(({id}, i) => [id, values[i] ?? null])), input.shareMinutes, input.mode));
     } finally { res.off('close', close); }
   });
   router.get('/threads/:id/requests/:requestId',async(req,res)=>res.json(await store().receipt(await actor(req),id(req),parse(recordId,req.params.requestId))));

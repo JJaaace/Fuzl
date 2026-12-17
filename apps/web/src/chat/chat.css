@@ -433,3 +433,10 @@ main.chat-main {flex:1;min-width:0;margin:0;max-width:none;overflow:auto;min-hei
 .chat-route-options { margin-block:10px; }
 .chat-route-options form { display:grid; max-width:430px; gap:8px; }
 .chat-route-options input { min-height:44px; }
+.chat-plan-preferences { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; padding:4px var(--gutter) 8px; min-width:0; }
+.chat-plan-preferences p { margin:0; flex:1 1 210px; }
+.chat-plan-preferences summary { color:var(--accent); cursor:pointer; font-size:.85rem; }
+.chat-plan-preferences details[open] { flex:1 1 100%; }
+.chat-plan-preferences input { width:100%; }
+.chat-plan-preferences button,.chat-time-chip { min-height:40px; }
+.chat-venue-compare .chat-time-chip { border:1px solid var(--border); border-radius:18px; padding:8px 12px; margin-bottom:8px; text-align:left; }

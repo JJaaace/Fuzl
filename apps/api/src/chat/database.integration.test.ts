@@ -241,7 +241,7 @@ test('native venue comparison uses real store boundaries for votes, private rout
   assert.equal(new URL(url).hostname,'127.0.0.1');
   const db=new PrismaClient({adapter:new PrismaPg({connectionString:url,max:1},{schema:'fuzl'}),log:[]});
   t.after(()=>db.$disconnect());
-  const {demoPlaces, chatVenueResponseSchema}=await import('@fuzl/planning');
+  const {demoPlaces, chatVenueResponseSchema, chatVenueIntentSchema}=await import('@fuzl/planning');
   const owner={subject:crypto.randomUUID()},friend={subject:crypto.randomUUID()},stranger={subject:crypto.randomUUID()};
   const now=Date.parse('2030-01-10T00:00:00Z'),store=new ChatStore(db,()=>now),owners=new OrganizerStore(db);
   const group=await owners.createGroup(owner.subject,{name:'Synthetic venue check',aliases:[]});
@@ -254,30 +254,40 @@ test('native venue comparison uses real store boundaries for votes, private rout
   const message=await store.send(owner,id,{submissionId:crypto.randomUUID(),text:'Bowling? My firm limit is USD 25 per person.'});
   await store.send(friend,id,{submissionId:crypto.randomUUID(),text:'Could do bowling, at most 20 minutes driving.'});
   const before=await store.thread(owner,id);
-  let searches=0, extractions=0;
-  const planner=new ChatPlanner(store,async input=>{extractions++;return authoredChatExtraction(input);},
+  let searches=0, resolutions=0, extractions=0;
+  const fixtureFor=(requested:{area:string; radiusKm:number;category:'any'})=>demoPlaces({...requested,date:null,start:null,end:null,timeZone:null},new Date(now).toISOString());
+  const planner=new ChatPlanner(store,async input=>{extractions++;assert.equal(input.referenceDate,'2030-01-09');return authoredChatExtraction(input);},
     ()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),()=>now,
     async()=>assert.fail('Generic selector must never run'),{
-      search:async (area)=>{
-        searches++;
-        assert.deepEqual(Object.keys(area).sort(),['area','category','radiusKm','resolutionId']);
-        const found=demoPlaces({...area,date:null,start:null,end:null,timeZone:null},new Date(now).toISOString());
-        return 'choices' in found?found:{...found,candidates:found.candidates.map(candidate=>({...candidate,source:'geoapify' as const}))};
+      search:async()=>assert.fail('Automatic planning must not geocode twice'),
+      resolve:async location=>{
+        resolutions++;
+        const found=fixtureFor({area:location.area,radiusKm:8,category:'any'});
+        return 'choices' in found?found:{area:found.area};
+      },
+      searchResolved:async(area,query)=>{
+        searches++;assert.equal(query.category,'any');
+        const found=fixtureFor({area:'02108',radiusKm:query.radiusKm,category:'any'});
+        if('choices' in found)assert.fail('Boston must resolve');
+        return {area,candidates:found.candidates.map(candidate=>({...candidate,source:'geoapify' as const}))};
       },
       driveTimes:async()=>[21,null],
     });
   const request={requestId:crypto.randomUUID(),kind:'plan' as const,contentVersion:before.contentVersion,sharedVersion:before.sharedVersion,
-    venueSearch:{area:'02108',category:'any' as const,radiusKm:8,date:'2030-01-12',start:'19:00',end:'20:00',timeZone:null}};
+    venueIntent:chatVenueIntentSchema.parse({area:'02108'})};
   const abort=new AbortController().signal;
   await assert.rejects(planner.run(stranger,id,request,abort));
   const receipt=await planner.run(owner,id,request,abort);
   assert.equal(receipt.state,'ready');
   assert.equal(receipt.plan?.venues?.kind,'venues');
   if(receipt.plan?.venues?.kind!=='venues')throw Error('Missing venue fixture');
+  assert.equal(receipt.plan.venues.timing,'default');
+  assert.equal(receipt.plan.venues.query.date,'2030-01-09');
+  assert.equal(receipt.plan.venues.query.start,'20:00');
   assert.ok(receipt.plan.venues.options.length>1);
   const [first,second]=receipt.plan.venues.options.map(option=>option.candidate.id);
   assert.equal((await planner.run(owner,id,request,abort)).id,receipt.id);
-  assert.equal(searches,1);assert.equal(extractions,1);
+  assert.equal(searches,1);assert.equal(resolutions,1);assert.equal(extractions,1);
   await assert.rejects(store.voteVenue(stranger,id,receipt.id,first));
   await store.voteVenue(friend,id,receipt.id,first);
   await store.voteVenue(friend,id,receipt.id,first);
@@ -303,7 +313,7 @@ test('native venue comparison uses real store boundaries for votes, private rout
   await assert.rejects(store.voteVenue(friend,id,receipt.id,first),{code:'chat_stale'});
   const clarifying=await planner.run(owner,id,{
     ...request,requestId:crypto.randomUUID(),contentVersion:reopened.contentVersion,sharedVersion:reopened.sharedVersion,
-    venueSearch:{...request.venueSearch,area:'Springfield'},
+    venueIntent:chatVenueIntentSchema.parse({area:'Springfield'}),
   },abort);
   assert.equal(clarifying.plan?.venues?.kind,'choose-area');
   assert.equal(extractions,1,'Ambiguous areas do not submit conversation text to Gemini');

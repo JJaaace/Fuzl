@@ -58,4 +58,4 @@ export function writeChatCredential(value:ChatCredential,storage:Pick<Storage,'s
 export function readChatCredential(id:string,storage:Pick<Storage,'getItem'>=sessionStorage):ChatCredential|null{
   try{const value=JSON.parse(storage.getItem(slot(id))??'null') as ChatCredential|null;return value&&value.threadId===id&&guestTokenSchema.safeParse(value.credential).success&&typeof value.memberId==='string'&&typeof value.joinId==='string'?value:null;}catch{return null;}
 }
-export function clearChatCredentials(storage:Storage=sessionStorage){for(let i=storage.length-1;i>=0;i--){const key=storage.key(i);if(key?.startsWith('fuzl-chat-member-'))storage.removeItem(key);}}
+export function clearChatCredentials(storage:Storage=sessionStorage){for(let i=storage.length-1;i>=0;i--){const key=storage.key(i);if(key?.startsWith('fuzl-chat-member-')||key?.startsWith('fuzl-chat-origin-'))storage.removeItem(key);}}

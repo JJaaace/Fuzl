@@ -2,9 +2,9 @@ import { readChatImage } from './vision.js';
 import { selectSuggestion } from './suggestion.js';
 import {makeConversationPlan} from '../extraction/planner.js';
 import { PlaceStore } from '../places/store.js';
-import { chatVenueProvider, compareVenues, discoverChatVenues, futureWindow } from './venues.js';
+import { chatVenueProvider, compareVenues, discoverChatVenues, futureWindow, preferredVenueCategories } from './venues.js';
 import type { ChatVenueProvider } from './venues.js';
-import { proposalWindow, normalizeNativeMeaning, analysisResponseSchema, answerRecordedPlan, assessIdeaOptions, chatPlanResultSchema, emptySummary, ideaChoices, manualPlaces, savedSummarySchema, summaryReferencesValid } from '@fuzl/planning';
+import { proposalWindow, normalizeNativeMeaning, analysisResponseSchema, answerRecordedPlan, assessIdeaOptions, chatPlanResultSchema, emptySummary, ideaChoices, manualPlaces, savedSummarySchema, summaryReferencesValid, localParts, suggestVenueTime } from '@fuzl/planning';
 import type { AnalysisRequest, AnalysisResponse, PlanningSummary, PlanningFact, ChatRequestInput } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import { extractConversation } from '../extraction/provider.js';
@@ -85,6 +85,19 @@ export class ChatPlanner{
       const venueDiscovery = input.venueSearch
         ? await discoverChatVenues(this.venueProvider ?? chatVenueProvider(), input.venueSearch, time, signal)
         : null;
+      const intent = input.venueIntent;
+      const provider = intent ? this.venueProvider ?? chatVenueProvider() : null;
+      if (intent) stage = 'venue_discovery';
+      const resolved = intent ? await provider?.resolve?.(intent,signal) : null;
+      if (intent && !resolved) throw new ExtractionError(503,'places_unconfigured','Location resolution is unavailable. Try again after checking venue discovery setup.');
+      if (resolved && 'choices' in resolved) {
+        return await this.store.finish(actor,id,input.requestId,{plan:chatPlanResultSchema.parse({
+          summary:emptySummary(),suggestions:[],followUp:'Choose the area to search.',usedMessages:0,
+          venues:{kind:'choose-area',choices:resolved.choices.map(({id,label})=>({id,label}))},
+        })});
+      }
+      const zone = intent && resolved && 'area' in resolved ? intent.timeZone ?? resolved.area.timeZone : null;
+      if (intent && !zone) throw new ExtractionError(422,'venue_zone','This area has no reliable time zone. Choose one in Refine.');
       if (venueDiscovery && 'choices' in venueDiscovery) {
         const plan = chatPlanResultSchema.parse({
           summary: emptySummary(), suggestions: [], followUp: 'Choose the area to search.',
@@ -117,37 +130,55 @@ export class ChatPlanner{
       }
       const privateSession=await this.store.db.planningSession.findUniqueOrThrow({where:{id:snapshot.thread.sessionId}}),privateSummary=savedSummarySchema.parse(privateSession.summary),privateStore=new PlaceStore(this.store.db,this.now);
       const baseline=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,{summary:privateSummary,sessionRevision:snapshot.sessionRevision});
-      const context=nativeContext(snapshot);await this.store.db.chatRequest.update({where:{id:input.requestId},data:{contextHash:baseline.version,sourceVersions:context.lines.map(line=>({id:line.messageId,version:snapshot.messages.find(m=>m.id===line.messageId)!.changeVersion}))}});if(!context.lines.length)throw new ExtractionError(422,'chat_messages_needed','Add an outing message first. Questions and Fuzl responses are not extracted as new claims.');
-      this.total++;this.attempts.push({at:time,member:snapshot.me.id});
+      const context=nativeContext(snapshot);
+      const previouslyShared=savedSummarySchema.parse(snapshot.thread.sharedSummary);
+      if(!context.lines.length&&(!intent||!previouslyShared.facts.length))throw new ExtractionError(422,'chat_messages_needed','Add an outing message first. Questions and Fuzl responses are not extracted as new claims.');
+      await this.store.db.chatRequest.update({where:{id:input.requestId},data:{contextHash:baseline.version,sourceVersions:context.lines.map(line=>({id:line.messageId,version:snapshot.messages.find(m=>m.id===line.messageId)!.changeVersion}))}});
       stage='extraction';
       const previous=input.retryOf?await this.store.db.chatRequest.findFirst({
         where:{id:input.retryOf,threadId:id,memberId:snapshot.me.id,state:'failed',contextHash:baseline.version},
         select:{result:true},
       }):null;
       const cached=analysisResponseSchema.safeParse((previous?.result as {extraction?:unknown}|null)?.extraction);
-      let response=cached.success?cached.data:
-        analysisResponseSchema.parse(await this.extract({conversation:context.conversation,expectedProvider:'gemini',referenceDate:input.referenceDate??null},signal));
-      stage='validation';
-      const bound=bindNativeSummary(response.summary,snapshot,context),shared=mergeNativeSummary(savedSummarySchema.parse(snapshot.thread.sharedSummary),bound.summary);
-      if (input.venueSearch && venueDiscovery && 'area' in venueDiscovery) {
-        stage = 'fit_check';
-        const checking = mergeNativeSummary(privateSummary, bound.summary);
-        const query = { ...input.venueSearch, timeZone: input.venueSearch.timeZone ?? venueDiscovery.area.timeZone };
-        const owned = await privateStore.context(snapshot.thread.group.owner.authSubject, snapshot.thread.sessionId, {
-          summary: checking, sessionRevision: snapshot.sessionRevision, query,
-        });
-        const latest = await privateStore.context(snapshot.thread.group.owner.authSubject, snapshot.thread.sessionId,
-          { summary: privateSummary, sessionRevision: snapshot.sessionRevision });
-        if (latest.version !== baseline.version) throw new ExtractionError(409, 'chat_private_context_stale', 'Planning constraints changed during search. Try again with the current plan.');
-        if (response.proposal) throw new ExtractionError(502, 'invalid_proposal', 'The extraction response included an unexpected suggestion.');
-        const venues = compareVenues(venueDiscovery.area, venueDiscovery.candidates, query, owned, checking, this.now());
-        const plan = chatPlanResultSchema.parse({
-          summary: shared, suggestions: [], usedMessages: context.lines.length, venues,
-          followUp: venues.options.length ? 'Compare these venues before choosing.' : 'No eligible listed options. Change the search area, activity or date.',
-        });
-        signal.throwIfAborted();
-        return await this.store.finish(actor, id, input.requestId, {plan}, {...snapshot.thread.sharedSources as Record<string,string>, ...bound.sourceMap});
+      let response:AnalysisResponse|null=null;
+      if(context.lines.length){
+        this.total++;this.attempts.push({at:time,member:snapshot.me.id});
+        response=cached.success?cached.data:analysisResponseSchema.parse(await this.extract({conversation:context.conversation,expectedProvider:'gemini',referenceDate:input.referenceDate??(zone?localParts(time,zone).date:null)},signal));
       }
+      stage='validation';
+      const bound=response?bindNativeSummary(response.summary,snapshot,context):{summary:emptySummary(),sourceMap:{}};
+      const shared=mergeNativeSummary(previouslyShared,bound.summary);
+      const evidence={...snapshot.thread.sharedSources as Record<string,string>, ...bound.sourceMap};
+      let discovery=venueDiscovery && 'area' in venueDiscovery?venueDiscovery:null;
+      let query=input.venueSearch&&discovery?{...input.venueSearch,timeZone:input.venueSearch.timeZone??discovery.area.timeZone}:null;
+      let timing: 'conversation'|'default'|'organizer'|undefined;
+      if (intent && zone && resolved && 'area' in resolved) {
+        const chosen = suggestVenueTime(intent,shared,zone,this.now());
+        if ('message' in chosen) return await this.store.finish(actor,id,input.requestId,{plan:chatPlanResultSchema.parse({
+          summary:shared,suggestions:[],usedMessages:context.lines.length,followUp:chosen.message,venues:{kind:'choose-time',...chosen},
+        })},evidence);
+        stage = 'venue_discovery';
+        discovery=await provider?.searchResolved?.(resolved.area,chosen.query,signal,preferredVenueCategories(shared))??null;
+        if(!discovery)throw new ExtractionError(503,'places_unconfigured','Venue search is unavailable.');
+        query=chosen.query;
+        timing=chosen.timing;
+      }
+      if (query && discovery) {
+        stage='fit_check';
+        if(response?.proposal)throw new ExtractionError(502,'invalid_proposal','The extraction response included an unexpected suggestion.');
+        const checking=mergeNativeSummary(privateSummary,bound.summary);
+        const owned=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
+          {summary:checking,sessionRevision:snapshot.sessionRevision,query});
+        const latest=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
+          {summary:privateSummary,sessionRevision:snapshot.sessionRevision});
+        if(latest.version!==baseline.version)throw new ExtractionError(409,'chat_private_context_stale','Planning constraints changed during search. Try again with the current plan.');
+        const venues=compareVenues(discovery.area,discovery.candidates,query,owned,checking,this.now(),undefined,timing);
+        const plan=chatPlanResultSchema.parse({summary:shared,suggestions:[],usedMessages:context.lines.length,venues,
+          followUp:venues.options.length?'Compare these venues before choosing.':'No listed venue meets the current checks. Review the constraints or refine your search.'});
+        signal.throwIfAborted();
+        return await this.store.finish(actor,id,input.requestId,{plan},evidence);
+      }
+      if(!response)throw new ExtractionError(422,'chat_messages_needed','Add an outing message or choose a planning area.');
       const ideas=ideaChoices(shared,undefined,0).map(({candidate})=>({
         ...candidate,name:candidate.name.slice(0,160)
       }));

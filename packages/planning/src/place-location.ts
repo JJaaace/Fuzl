@@ -15,7 +15,7 @@ export function parseUsArea(value: string): { zip: string; city: null; state: nu
 }
 // Resolve local clocks without choosing one side of a DST fold or gap.
 function formatter(timeZone: string) { return new Intl.DateTimeFormat('en-US-u-ca-iso8601-nu-latn', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); }
-function localParts(instant: number, timeZone: string, format = formatter(timeZone)) {
+export function localParts(instant: number, timeZone: string, format = formatter(timeZone)) {
   const parts = format.formatToParts(instant);
   const get = (name: string) => parts.find(p => p.type === name)!.value;
   return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` };

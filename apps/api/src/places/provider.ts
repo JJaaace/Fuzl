@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { candidateSchema, unknownHours, unknownPrice, normalizePlaceName, parseUsArea, usState, zoneSchema } from '@fuzl/planning';
-import type { AreaChoice, PlaceCandidate, PlaceQuery, PlaceDiscovery } from '@fuzl/planning';
+import type { AreaChoice, ChatTravelMode, PlaceCandidate, PlaceQuery, PlaceDiscovery } from '@fuzl/planning';
 import { ExtractionError } from '../extraction/errors.js';
 export interface VenueProvider { search(query: Pick<PlaceQuery, 'area' | 'radiusKm' | 'category' | 'resolutionId'>, signal: AbortSignal): Promise<PlaceDiscovery> }
 const categories = { any: 'leisure.park,entertainment.museum,catering.restaurant,catering.cafe,entertainment.bowling_alley', park: 'leisure.park', museum: 'entertainment.museum', restaurant: 'catering.restaurant', cafe: 'catering.cafe', bowling: 'entertainment.bowling_alley' };
@@ -58,7 +58,7 @@ export class GeoapifyProvider implements VenueProvider {
     const area = { label: selected.label, lat: selected.lat, lon: selected.lon, city: selected.city, state: selected.state, postcode: selected.postcode, timeZone: selected.timeZone };
     return { area };
   }
-  async driveTimes(zip: string, targets: { lat: number; lon: number }[], signal: AbortSignal): Promise<(number | null)[]> {
+  async driveTimes(zip: string, targets: { lat: number; lon: number }[], signal: AbortSignal, mode:ChatTravelMode='drive'): Promise<(number | null)[]> {
     if (!/^\d{5}$/.test(zip) || targets.length < 1 || targets.length > 3) throw new ExtractionError(400, 'route_input', 'Enter a five-digit starting ZIP for up to three venues.');
     const origin = await this.resolve({ area: zip }, signal);
     if ('choices' in origin) throw new ExtractionError(422, 'route_area', 'The starting ZIP did not resolve to one area. Try another nearby ZIP.');
@@ -67,7 +67,7 @@ export class GeoapifyProvider implements VenueProvider {
     const result = z.object({ sources_to_targets: z.tuple([z.array(z.object({
       source_index: z.literal(0), target_index: z.number().int().nonnegative(), time: z.number().finite().nonnegative().nullable(),
     })).length(targets.length)]) }).safeParse(await this.json(url, signal, {
-      mode: 'drive', sources: [{ location: [origin.area.lon, origin.area.lat] }],
+      mode, sources: [{ location: [origin.area.lon, origin.area.lat] }],
       targets: targets.map(target => ({ location: [target.lon, target.lat] })),
     }));
     if (!result.success) throw upstream();
@@ -82,10 +82,12 @@ export class GeoapifyProvider implements VenueProvider {
   async search(query: Pick<PlaceQuery, 'area' | 'radiusKm' | 'category' | 'resolutionId'>, signal: AbortSignal): Promise<PlaceDiscovery> {
     const resolved = await this.resolve(query, signal);
     if ('choices' in resolved) return resolved;
-    const { area } = resolved;
-    const location = area;
+    return this.searchResolved(resolved.area,query,signal);
+  }
+  async searchResolved(area: import('@fuzl/planning').PlaceArea, query: Pick<PlaceQuery,'radiusKm'|'category'>, signal: AbortSignal, ideas:readonly Exclude<PlaceQuery['category'],'any'>[] = []) {
     const url = new URL('https://api.geoapify.com/v2/places');
-    url.searchParams.set('apiKey', this.key); url.searchParams.set('categories', categories[query.category]); url.searchParams.set('limit', '20'); url.searchParams.set('filter', `circle:${location.lon},${location.lat},${query.radiusKm * 1000}|countrycode:us`); url.searchParams.set('bias', `proximity:${location.lon},${location.lat}`);
+    const types=query.category==='any'&&ideas.length?ideas.map(type=>categories[type]).join(','):categories[query.category];
+    url.searchParams.set('apiKey', this.key); url.searchParams.set('categories', types); url.searchParams.set('limit', '20'); url.searchParams.set('filter', `circle:${area.lon},${area.lat},${query.radiusKm * 1000}|countrycode:us`); url.searchParams.set('bias', `proximity:${area.lon},${area.lat}`);
     const data = z.object({ features: z.array(z.object({ properties: z.unknown() })).max(20) }).safeParse(await this.json(url, signal));
     if (!data.success) throw upstream();
     const retrievedAt = new Date(this.now()).toISOString();

@@ -1,10 +1,10 @@
 import { normalizeChatImage } from './images.js';
-import { firmBudgetConflict, firmStartConflict, futureWindow, routeConflicts, venueEvidence } from './venues.js';
+import { firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure, overMaximum, routeConflicts, venueEvidence } from './venues.js';
 import type { ChatRoutes } from './venues.js';
 import { loadPlaceContext } from '../places/store.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { assessPlaces, chatVenueResponseSchema, nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatFailureSchema, chatDestinationSchema } from '@fuzl/planning';
-import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput, ChatRequestFailure, AnalysisResponse, ChatVenueResults } from '@fuzl/planning';
+import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput, ChatRequestFailure, AnalysisResponse, ChatVenueResults, ChatTravelMode } from '@fuzl/planning';
 import { Prisma } from '../generated/prisma/client.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { ExtractionError } from '../extraction/errors.js';
@@ -356,7 +356,7 @@ export class ChatStore {
         blocked: venues.options.filter(option=>routeConflicts(option.candidate.id, result.plan.summary,
           result.routes ?? [], thread.members.filter(member => active.has(member.id)))).map(option=>option.candidate.id),
         routes: (result.routes ?? []).filter(route => active.has(route.memberId) && (route.shared || route.memberId === me.id))
-          .map(({memberId, minutes}) => ({memberId, minutes})),
+          .map(({memberId, minutes, mode}) => ({memberId, minutes, mode})),
       });
     });
   }
@@ -392,12 +392,12 @@ export class ChatStore {
       return { time, targets: venues.options.map(({candidate}) => ({ id: candidate.id, lat: candidate.lat!, lon: candidate.lon! })) };
     });
   }
-  async saveVenueRoutes(actor: ChatActor, threadId: string, requestId: string, time: number, minutes: Record<string, number | null>, shared: boolean) {
+  async saveVenueRoutes(actor: ChatActor, threadId: string, requestId: string, time: number, minutes: Record<string, number | null>, shared: boolean, mode?:ChatTravelMode) {
     await this.locked(threadId, actor, async (tx, thread, me) => {
       const {job, result, venues} = await this.venueReceipt(tx, thread, requestId);
       await this.currentVenues(tx, thread, job, venues);
       if (result.routeAttempts?.[me.id] !== time) throw stale();
-      const routes = [...(result.routes ?? []).filter(route => route.memberId !== me.id), {memberId: me.id, minutes, shared}];
+      const routes = [...(result.routes ?? []).filter(route => route.memberId !== me.id), {memberId: me.id, minutes, shared, mode}];
       await tx.chatRequest.update({where: {id: requestId}, data: {result: json({...result, routes})}});
       await tx.chatThread.update({where: {id: threadId}, data: {version: {increment: 1}}});
     });
@@ -419,14 +419,19 @@ export class ChatStore {
       await this.currentVenues(tx, t, job, venues);
       const option = venues.options.find(option => option.candidate.id === input.venueId);
       if (!option) throw new ExtractionError(422, 'venue_choice_required', 'Choose a venue from these results before confirming the shared plan.');
-      if (option.priceSource && venueEvidence(option.candidate, this.now())?.price?.amount !== option.candidate.price.amount) throw stale();
+      if (option.priceSource) {
+        const price=venueEvidence(option.candidate,this.now())?.price;
+        if(!price||price.amount!==option.candidate.price.amount||price.currency!==option.candidate.price.currency||
+          price.coverage!==option.candidate.price.coverage||price.url!==option.priceSource)throw stale();
+      }
       const latestContext = await loadPlaceContext(tx, t.group.owner.authSubject, t.sessionId,
         { summary: merged, sessionRevision: session.revision, query: venues.query }, this.now());
       const checking = latestContext.checkingSummary ?? merged;
       const check = assessPlaces([option.candidate], venues.area, venues.query, checking, latestContext.privateSpending,
         latestContext.memories, latestContext.visitHistory, latestContext.participation, latestContext.travel).ranked?.[0];
       const people = t.members.filter(member => this.active(member));
-      if (!check || check.status === 'does-not-fit' || firmBudgetConflict(option.candidate, checking) || firmStartConflict(venues.query, checking) ||
+      if (!check || check.status === 'does-not-fit' || firmBudgetConflict(option.candidate, checking) || firmStartConflict(venues.query, checking) || knownVenueClosure(option.candidate,venues.query,this.now()) ||
+        latestContext.privateSpending.some(limit=>limit.state==='known'&&overMaximum(option.candidate,limit)) ||
         routeConflicts(option.candidate.id, checking, receipt.routes ?? [], people) ||
         routeConflicts(option.candidate.id, result.plan.summary, receipt.routes ?? [], people)) {
         throw new ExtractionError(422, 'venue_firm_conflict', 'This venue conflicts with a current firm requirement. Review the constraints before choosing.');

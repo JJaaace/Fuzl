@@ -1,6 +1,7 @@
 import FactEditor from '../planning/FactEditor';
 import PlanCard,{Ideas} from './PlanCard';
 import Logo from '../ui/Logo';
+import type { ChatVenueIntent } from '@fuzl/planning';
 import ChatVenueCards from './ChatVenueCards';
 import { useEffect,useImperativeHandle,useRef,useState } from 'react';
 import { savedSummarySchema,chatRequestResultSchema } from '@fuzl/planning';
@@ -9,7 +10,7 @@ import SummaryReview from '../planning/SummaryReview';
 import OrganizerBallot from '../ballots/OrganizerBallot';
 import { useShortlistDraft } from '../ballots/context';
 import type { ChatClient } from './client';
-export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=false,onChat,timing,loaded,loadError,onOpenSession,active,onSearch,onArea,canResolve}:{active?:boolean;onSearch?:()=>void;onArea?:(id:string)=>void;canResolve?:boolean;loaded:SavedSession|null;loadError:string;onOpenSession?:(saved:SavedSession)=>void;timing?:React.RefObject<(()=>void)|null>;onChat:()=>void;thread:ChatThread;client:ChatClient;proposal:ChatRequest|null;onRefresh:()=>Promise<void>;demo?:boolean}){
+export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=false,onChat,timing,loaded,loadError,onOpenSession,active,onSearch,onRefine,onArea,canResolve}:{active?:boolean;onSearch?:()=>void;onRefine?:(query?:ChatVenueIntent, time?:{date:string;start:string})=>void;onArea?:(id:string)=>void;canResolve?:boolean;loaded:SavedSession|null;loadError:string;onOpenSession?:(saved:SavedSession)=>void;timing?:React.RefObject<(()=>void)|null>;onChat:()=>void;thread:ChatThread;client:ChatClient;proposal:ChatRequest|null;onRefresh:()=>Promise<void>;demo?:boolean}){
   const [working,setWorking]=useState<{requestId:string;summary:PlanningSummary;venueId?:string}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[approved,setApproved]=useState(false);
   const [timeId,setTimeId]=useState<string|null>(null);
   const approvalHeading=useRef<HTMLHeadingElement|null>(null);
@@ -25,6 +26,8 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
   const selectedRequestId=thread.confirmedVenue?.requestId??appliedRequest?.id;
   const hasShared=thread.sharedVersion>0&&!!(applied||thread.sharedSummary.facts.length);
   const choices=current?.plan??applied;
+  const comparison=current?.plan?.venues;
+  const alternative=comparison?.kind==='choose-time'?comparison.alternative:undefined;
   const summary=working?.summary??thread.sharedSummary;
   function review(changeTime=false, venueId?:string){
     if(!current?.plan)return;
@@ -54,9 +57,12 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
     {current?.plan?.venues?.kind==='choose-area'&&<section className="chat-venue-compare"><h2>Which area?</h2>
       <p>Choose the match before searching for venues.</p>
       {canResolve?current.plan.venues.choices.map(choice=><button className="quiet" key={choice.id} onClick={()=>onArea?.(choice.id)}>{choice.label}</button>):
-        onSearch&&<button onClick={onSearch}>Enter a city and state or ZIP</button>}</section>}
-    {current?.plan?.venues?.kind==='venues'&&<ChatVenueCards key={current.id} comparison={current.plan.venues}
-      thread={thread} client={client} requestId={current.id} active={active} onSearch={onSearch} onChoose={owner?id=>review(false,id):undefined}/>}
+        onSearch&&<button onClick={()=>onRefine?.()}>Enter a city and state or ZIP</button>}</section>}
+    {current?.plan?.venues?.kind==='choose-time'&&<section className="chat-venue-compare"><h2>Choose a time</h2>
+      <p>{current.plan.venues.message}</p>{alternative&&onRefine&&<button onClick={()=>onRefine(undefined,alternative)}>Review {alternative.date} at {alternative.start}</button>}{onRefine&&<button onClick={()=>onRefine()} className="primary">Refine date and time</button>}
+    </section>}
+    {current&&comparison?.kind==='venues'&&<ChatVenueCards key={current.id} comparison={comparison}
+      thread={thread} client={client} requestId={current.id} active={active} onSearch={onRefine?()=>onRefine(comparison.query):undefined} onChoose={owner?id=>review(false,id):undefined}/>}
     {current?.plan&&!current.plan.venues&&<PlanCard thread={thread} summary={working?.requestId===current.id?working.summary:current.plan.summary} plan={current.plan}>
       {owner?(working?.requestId!==current.id&&<button className="primary" onClick={()=>review()}>{current.plan.proposal?'Review suggestion':'Review facts'}</button>):<p>Waiting for organizer review</p>}
     </PlanCard>}
@@ -66,7 +72,7 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
     {working&&current&&working.requestId!==current.id&&<p role="status">A different proposal is available. Open it explicitly; your current edits were kept.</p>}
     {hasShared&&!working&&!current&&<button disabled={busy||!!working} onClick={()=>{setBusy(true);void client.call(`/threads/${thread.id}/review`,'POST',{contentVersion:thread.contentVersion,sharedVersion:thread.sharedVersion},life.current?.signal).then(async raw=>{const value=chatRequestResultSchema.parse(raw);if(!value.plan)return;setWorking({requestId:value.id,summary:value.plan.summary});setApproved(false);await onRefresh();}).catch(e=>setMessage(e instanceof Error?e.message:'Could not open shared corrections.')).finally(()=>setBusy(false));}}>Edit shared plan</button>}
     {working&&<section className="chat-approval"><h3 tabIndex={-1} ref={approvalHeading}>{chosen?`Review ${chosen.candidate.name}`:'Review before sharing'}</h3>
-      {chosen&&<p>{chosen.candidate.address} · {chosen.status==='fits'?'Meets the checked constraints':'Check price, hours, travel, and any remaining requirements before going.'}</p>}{timeFact&&<FactEditor key={timeFact.id} fact={timeFact} summary={working.summary} onApply={fact=>{
+      {chosen&&<p>{chosen.visitor?.address??chosen.candidate.address} · {chosen.status==='fits'?'Meets the checked constraints':'Check price, hours, travel, and any remaining requirements before going.'}</p>}{timeFact&&<FactEditor key={timeFact.id} fact={timeFact} summary={working.summary} onApply={fact=>{
       setWorking({...working,summary:{...working.summary,facts:working.summary.facts.map(old=>old.id===fact.id?fact:old)}});
       setTimeId(null);setApproved(false);approvalHeading.current?.focus();
     }} onCancel={()=>setTimeId(null)}/>}<p className="note">Check the facts and sources below. Only shared details will be visible to members.</p><label className="check-label"><input type="checkbox" checked={approved} onChange={e=>setApproved(e.target.checked)}/>I reviewed this shared summary, its uncertainty and source quotes, and approve applying it to this outing.</label><p className="note">This does not book, publish or change a confirmed plan. Material plan changes still use the existing preview and RSVP-reconfirmation flow.</p><button className="primary" disabled={busy||!approved||!!timeFact||!current||current.plan?.proposal?.fit==='does-not-fit'||working.requestId!==current.id} onClick={()=>{

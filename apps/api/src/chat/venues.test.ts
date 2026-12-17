@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import { chatVenueComparisonSchema, emptySummary, unknownHours, unknownPrice } from '@fuzl/planning';
 import type { ChatVenueSearch, PlaceCandidate } from '@fuzl/planning';
 import { GeoapifyProvider } from '../places/provider.js';
-import { compareVenues, discoverChatVenues, firmStartConflict, routeConflicts, venueEvidence } from './venues.js';
+import { compareVenues, discoverChatVenues, firmStartConflict, routeConflicts, venueEvidence, knownVenueClosure } from './venues.js';
 import type { ChatVenueProvider } from './venues.js';
+import { reviewedVenueSources } from './venue-sources.js';
 
 const now = Date.parse('2030-01-10T00:00:00Z');
 const query: ChatVenueSearch = { area: '02108', date: '2030-01-12', start: '19:00', end: null, timeZone: 'America/New_York', radiusKm: 8, category: 'any' };
@@ -27,6 +28,20 @@ test('only explicitly checked, licensed photos match the complete venue identity
   assert.equal(venueEvidence(place,now,JSON.stringify(bad)),null);
   assert.equal(venueEvidence(place,now,JSON.stringify([{...registry[0],photo:{...photo,source:'https://commons.wikimedia.org/wiki/File:Another.jpg'}}])),null);
   assert.equal(venueEvidence(place,now+86400000*7,JSON.stringify(registry))?.price,undefined);
+});
+
+test('vetted Boston sources provide branch-specific admission and photos, and exclude a regular weekend closure',()=>{
+  const at=Date.parse('2026-12-17T16:00:00Z');
+  const candidates:PlaceCandidate[]=reviewedVenueSources.map(source=>({...place,id:source.id,name:source.name,address:source.address,lat:source.lat,lon:source.lon,
+    sourceUrl:'https://example.invalid/'+source.id,category:'museum'}));
+  const date={...query,date:'2026-12-19',start:'12:30'};
+  assert.equal(knownVenueClosure(candidates[2],date,at),true);
+  const compared=compareVenues(area,candidates,date,{version:'fixture',privateSpending:[]},emptySummary(),at,undefined,'default');
+  assert.equal(compared.options.length,2);
+  assert.ok(compared.options.every(option=>option.photo?.credit&&option.candidate.price.amount===18&&option.candidate.price.coverage==='admission-only'&&option.status==='needs-checking'));
+  assert.ok(compared.options.every(option=>option.visitor&&option.visitor.address!==option.candidate.address));
+  const cheap=compareVenues(area,candidates,date,{version:'fixture',privateSpending:[{state:'known',amount:17,currency:'USD'}]},emptySummary(),at,undefined,'default');
+  assert.equal(cheap.options.length,0);
 });
 
 test('comparison is bounded, deduplicates branches, and keeps private budgets and unknown prices out of fit claims', () => {
@@ -60,6 +75,7 @@ test('past days never reach discovery, and firm windows and route boundaries sur
   const me={memberId:'member',shared:false,minutes:{'branch-1':20}};
   const active=[{id:'member',planningParticipantId:null}];
   assert.equal(routeConflicts(place.id,summary,[me],active),true);
+  assert.equal(routeConflicts(place.id,summary,[{...me,mode:'walk'}],active),false);
   assert.equal(routeConflicts(place.id,summary,[{...me,minutes:{}}],active),false);
   assert.equal(routeConflicts(place.id,summary,[me],[]),false);
 });

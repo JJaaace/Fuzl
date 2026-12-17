@@ -17,7 +17,12 @@ const unused = {
 // Enforce kind-specific nulls in the provider contract, not only after generation.
 const wireFactSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...base, ...unused, kind: z.literal('schedule'), description: nullableText, exactDate: nullableText, startTime: nullableText, endTime: nullableText }),
-  z.strictObject({ ...base, ...unused, kind: z.literal('budget'), amount: z.number().nullable(), currency: nullableText }),
+  z.strictObject({
+    ...base, ...unused, kind: z.literal('budget'),
+    sourceIds: common.sourceIds.describe('Cite the original line stating this limit for this subject. A reminder to keep a prior limit cannot support a number by itself.'),
+    amount: z.number().nullable().describe('The budget number explicitly written in a cited quote. Use null if the amount is missing or unclear.'),
+    currency: nullableText.describe('The currency explicitly supported by the cited quotes, or null when unclear.'),
+  }),
   z.strictObject({ ...base, ...unused, kind: z.literal('activity'), description: nullableText }),
   z.strictObject({ ...base, ...unused, kind: z.literal('preference'), description: nullableText }),
   z.strictObject({ ...base, ...unused, kind: z.literal('travel'), maxMinutes: z.number().nullable(), mode: nullableText, comparison: z.enum(['unknown', 'under', 'at-most']) }),

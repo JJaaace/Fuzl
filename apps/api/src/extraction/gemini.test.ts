@@ -143,6 +143,62 @@ test('regression: budget travel-comparison mismatch is prohibited in generation 
   assert.deepEqual(travelBranch.properties.comparison.enum, ['unknown', 'under', 'at-most']);
 });
 
+test('regression: a follow-up about the same budget must cite the original numbered quote', async (t) => {
+  environment(t);
+  const original = 'Alex: My firm limit is USD 23 per person.';
+  const followUp = 'Alex: Keep my previous spending limit.';
+  const request = { conversation: `${original}\n${followUp}`, referenceDate: null };
+  const output = wireOutput(evaluationCases[1].authoredOutput);
+  output.sources = [{ id: 'q0', speakerId: 's0', text: original }, { id: 'q1', speakerId: 's0', text: followUp }];
+  const budget = output.facts[0].fact;
+  budget.amount = 23;
+  budget.sourceIds = ['q1'];
+  let guidance = '';
+  let budgetFieldGuidance = '';
+  const calls = t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    const body = JSON.parse(String(options.body));
+    guidance = body.systemInstruction.parts[0].text;
+    budgetFieldGuidance = body.generationConfig.responseJsonSchema.properties.facts.items.properties.fact.anyOf
+      .find((branch: { properties: { kind: { enum: string[] } } }) => branch.properties.kind.enum.includes('budget')).properties.amount.description;
+    return Response.json(envelope(output));
+  });
+
+  await assert.rejects(extractConversation(request, new AbortController().signal), (error: unknown) => {
+    assert.ok(error instanceof ExtractionError);
+    assert.equal(error.status, 502);
+    assert.equal(error.code, 'invalid_output');
+    assert.deepEqual(error.diagnostic, { stage: 'source_validation', path: 'facts[0].fact.amount', rule: 'number_not_in_quote' });
+    return true;
+  });
+  assert.equal(calls.mock.callCount(), 1);
+
+  budget.sourceIds = ['q0'];
+  const supported = await extractConversation(request, new AbortController().signal);
+  const fact = supported.summary.facts[0];
+  assert.equal(fact.kind, 'budget');
+  assert.equal(fact.amount, 23);
+  assert.equal(fact.currency, 'USD');
+  assert.deepEqual(fact.sourceIds, ['q0']);
+  assert.equal(fact.extraction?.reviewed, false);
+
+  // The earlier amount can be outside the bounded request. Leave it unresolved.
+  output.sources = [output.sources[1]];
+  budget.sourceIds = ['q1'];
+  const followUpOnly = { ...request, conversation: followUp };
+  await assert.rejects(extractConversation(followUpOnly, new AbortController().signal),
+    (error: unknown) => error instanceof ExtractionError && error.diagnostic?.rule === 'number_not_in_quote');
+  budget.amount = null;
+  budget.currency = null;
+  budget.status = 'proposed';
+  const unknown = (await extractConversation(followUpOnly, new AbortController().signal)).summary.facts[0];
+  assert.equal(unknown.kind, 'budget');
+  assert.equal(unknown.amount, null);
+  assert.equal(unknown.currency, null);
+  assert.equal(calls.mock.callCount(), 4, 'one call for each explicit invocation');
+  assert.match(guidance, /same budget.*earlier line/i);
+  assert.match(budgetFieldGuidance, /cited quote.*null/i);
+});
+
 test('safe diagnostics identify null/type/enum/unexpected-field and exact-source failures without values', () => {
   const base = wireOutput(evaluationCases[1].authoredOutput);
   const missing = structuredClone(base);

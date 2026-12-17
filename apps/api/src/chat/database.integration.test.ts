@@ -10,6 +10,7 @@ import { authoredChatExtraction, fixtureChoice } from './fixtures.js';
 import { createApp } from '../app.js';
 import { httpFailure } from '../extraction/provider-diagnostics.js';
 import { ExtractionError } from '../extraction/errors.js';
+import { validateExtraction } from '../extraction/validate.js';
 import { GEMINI_MODEL, chatRequestResultSchema, chatThreadSchema, emptySummary, savedSummarySchema } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import type { ChatOptions } from './router.js';
@@ -369,6 +370,35 @@ test('native venue comparison uses real store boundaries for votes, private rout
     assert.equal(tallies.counts[second],2);
     assert.equal(tallies.vote,second);
   }
+
+  await store.send(owner,id,{submissionId:crypto.randomUUID(),text:'Keep my previous spending limit.'});
+  const beforeRejection=await store.thread(owner,id);
+  const badEvidence=new ChatPlanner(store,async input=>{
+    const result=authoredChatExtraction(input);
+    const followUp=result.summary.sources.find(source=>source.text.endsWith('Keep my previous spending limit."'))!;
+    assert.ok(followUp);
+    const {facts,...summary}=result.summary;
+    const original=facts.find(fact=>fact.kind==='budget');
+    assert.ok(original);
+    const {extraction,...budget}=original;
+    const checked=validateExtraction({...summary,questions:[],facts:[{
+      fact:{...budget,subject:{kind:'speaker',speakerId:followUp.speakerId},sourceIds:[followUp.id]},
+      uncertainty:extraction!.uncertainty,scope:'current',supersedes:[],
+    }]},input);
+    return {...result,...checked};
+  },chatOptions.checkAI,chatOptions.now,undefined,chatOptions.venues);
+  const failedRequest={...request,requestId:crypto.randomUUID(),contentVersion:beforeRejection.contentVersion,sharedVersion:beforeRejection.sharedVersion};
+  const searchesBeforeRejection=searches;
+  await assert.rejects(badEvidence.run(owner,id,failedRequest,abort),error=>error instanceof ExtractionError&&
+    error.chatStage==='extraction'&&error.diagnostic?.rule==='number_not_in_quote');
+  const failedReceipt=await store.receipt(owner,id,failedRequest.requestId);
+  assert.equal(failedReceipt.state,'failed');
+  assert.equal(failedReceipt.failure?.retryable,false);
+  assert.equal(failedReceipt.plan,null);
+  assert.equal(searches,searchesBeforeRejection);
+  const afterRejection=await store.thread(friend,id);
+  assert.equal(afterRejection.sharedVersion,beforeRejection.sharedVersion);
+  assert.deepEqual(afterRejection.confirmedVenue,beforeRejection.confirmedVenue);
   await store.deleteMessage(owner,id,message.id);
   assert.equal((await store.thread(owner,id)).confirmedVenue?.comparison.kind,'venues');
   assert.ok(!JSON.stringify(await store.thread(owner,id)).includes('My firm limit'));

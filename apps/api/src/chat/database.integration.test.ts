@@ -26,6 +26,10 @@ test('native conversations: actual PostgreSQL ownership, idempotency, ordering, 
   const inviteToken=key(),invite=await store.invite(actor,id,{id:crypto.randomUUID(),token:inviteToken,days:7,allowAI:false});const preview=await store.invitePreview(inviteToken);assert.match(preview.history,/earlier history/);assert.ok(!JSON.stringify(preview).includes('private-person'));
   const credential=key(),join={joinId:crypto.randomUUID(),credential,displayName:'Sam',acknowledgeHistory:true as const};const joined=await store.join(inviteToken,null,join);assert.deepEqual(await store.join(inviteToken,null,join),joined);const guest:ChatActor={credential};
   const sameName=await store.join(inviteToken,c,{...join,joinId:crypto.randomUUID()});assert.notEqual(sameName.memberId,joined.memberId);await assert.rejects(store.thread({credential:key()},id));
+  assert.equal((await store.invitePreview(inviteToken,c)).alreadyMember,true);
+  assert.equal((await store.invitePreview(inviteToken,other.subject)).alreadyMember,false);
+  assert.equal(preview.alreadyMember,false);
+  assert.ok(!('groupName' in preview));
   const send={submissionId:crypto.randomUUID(),text:'Bowling Friday? My firm budget is USD 25.'};const first=await store.send(actor,id,send);assert.equal((await store.send(actor,id,send)).id,first.id);await assert.rejects(store.send(actor,id,{...send,text:'different text'}));
   const both=await Promise.all([store.send(guest,id,{submissionId:crypto.randomUUID(),text:'Maybe Friday after 7. My limit is USD 20.'}),store.send({subject:c},id,{submissionId:crypto.randomUUID(),text:'Keep the drive at most 20 minutes.'})]);assert.notEqual(both[0].sequence,both[1].sequence);
   const guestView=await store.thread(guest,id);assert.equal(guestView.me.identity,'guest');await assert.rejects(store.rename(guest,id,'Stolen',guestView.version));await assert.rejects(store.invite(guest,id,{id:crypto.randomUUID(),token:key(),days:1,allowAI:true}));await assert.rejects(store.deleteMessage(guest,id,first.id));

@@ -19,6 +19,15 @@ Open **http://127.0.0.1:5173/?design=chat** after `npm run dev`. No sign-in, ema
 
 The normal workspace at `/`, screenshot imports at their usual entry, and `/guest`, `/vote`, `/plan` routes remain separate and usable. Opening **full workspace** from a real thread reopens its owned session. A demo does not create a matching real account/session; remain inside the demo controls.
 
+## Phone invitation check
+
+1. The organizer opens the test conversation on desktop and selects **People → Invite people → Create 7-day chat invitation → Copy link**. Share that link privately. The browser address bar loses the invitation fragment on purpose after it opens, so use **Copy link** when sending an invitation.
+2. Open the original link in phone Safari. Check the exact outing name. Select **Continue with Google**, or **Switch account** if Safari has the organizer’s account. Pick the second account. The same tab should return to the invitation. Confirm the displayed name and that consent starts unchecked.
+3. Acknowledge the shared history and tap **Join chat** once. If that account already belongs, **Open chat** should reopen the existing conversation. Send one synthetic message. The organizer can open **People** to see the member after the chat refreshes, then both accounts should reload and reopen the same conversation.
+4. Run the single Boston venue acceptance search only after both accounts have joined. Keep screenshots free of invitation links, account identifiers and unrelated chats. If anything fails, note the screen and sanitized error reference. Use the original link again only after identifying the failure.
+
+Invitation-specific Google sign-in uses the same tab and the usual exact callback. If Safari blocks the temporary storage that preserves the invitation on return, Fuzl explains that before redirecting. Normal workspace sign-in still opens a separate tab to preserve unsaved work.
+
 ## Local setup for real persisted conversations
 
 Keep the existing backend-only Supabase, database/TLS and Gemini settings in ignored `apps/api/.env`. For venue comparison, enable the existing [Geoapify setup](CHAT_VENUES.md#provider-configuration-and-privacy). Never put tokens or credentials in frontend variables or chat.

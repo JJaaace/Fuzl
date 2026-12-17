@@ -26,7 +26,8 @@ export function SiteNavigationProvider({children}:{children:ReactNode}){
       setLocation(readLocation());
     }
     if(legacyGroupsUrl())window.history.replaceState(null,'','/chat');
-    window.addEventListener('popstate',sync);return()=>window.removeEventListener('popstate',sync);
+    window.addEventListener('popstate',sync);window.addEventListener('hashchange',sync);
+    return()=>{window.removeEventListener('popstate',sync);window.removeEventListener('hashchange',sync);};
   },[]);
   function navigate(destination:Destination,stage:WorkspaceStage='conversation',replace=false,sampleId:string|null=null,sessionId:string|null=null){
     if(window.location.pathname==='/chat')chatUrl.current=window.location.pathname+window.location.search;

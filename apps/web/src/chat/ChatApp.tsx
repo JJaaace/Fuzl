@@ -18,7 +18,7 @@ import { useChatProfile } from '../accounts/ChatProfileProvider';
 import Icon from '../ui/Icon';
 import Logo from '../ui/Logo';
 import DotField from '../ui/DotField';
-export default function ChatApp({client,initialId='',initialGroup='',initialSession='',demo=false,signOut,onOpenSession}:{signOut?:()=>void;onOpenSession?:(saved:SavedSession,focusOuting?:boolean)=>void;client:ChatClient;initialId?:string;initialGroup?:string;initialSession?:string;demo?:boolean}){
+export default function ChatApp({client,initialId='',initialGroup='',initialSession='',joinedThread,demo=false,signOut,onOpenSession}:{signOut?:()=>void;onOpenSession?:(saved:SavedSession,focusOuting?:boolean)=>void;client:ChatClient;initialId?:string;initialGroup?:string;initialSession?:string;joinedThread?:{id:string};demo?:boolean}){
   const profile = useChatProfile();
   const [listOpen,setListOpen]=useState(!initialId&&!initialGroup);
   const [sidebarOpen,toggleSidebar]=useLayoutPreference('conversations');
@@ -35,6 +35,10 @@ export default function ChatApp({client,initialId='',initialGroup='',initialSess
     return ()=>viewport.removeEventListener('resize',resize);
   },[]);
   const [threads,setThreads]=useState<ThreadItem[]>([]),[groups,setGroups]=useState<SavedGroup[]>([]),[selected,setSelected]=useState(initialId),[creating,setCreating]=useState(!!initialGroup&&!initialId),[title,setTitle]=useState(''),[displayName,setDisplayName]=useState(''),[groupId,setGroupId]=useState(initialGroup),[sessionId,setSessionId]=useState(initialSession),[busy,setBusy]=useState(false),[error,setError]=useState(''),[reload,setReload]=useState(0);
+  const [openedInvite,setOpenedInvite]=useState(joinedThread);
+  if(joinedThread&&joinedThread!==openedInvite){
+    setOpenedInvite(joinedThread);setSelected(joinedThread.id);setListOpen(false);setCreating(false);
+  }
   const manageDialog=useRef<HTMLDialogElement>(null);
   const [managing,setManaging]=useState(false);
   const [savedSessions,setSavedSessions]=useState<SessionListItem[]>([]);

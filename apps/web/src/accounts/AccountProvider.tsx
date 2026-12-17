@@ -9,7 +9,7 @@ import type { LinkResult, MagicLinkCallback } from './magicLink';
 interface Account { appOrigin: string; session: Session | null; client: SupabaseClient | null; loading: boolean; privacyEpoch: number; emailAvailable?: boolean; error: string; reload: () => void; logout: () => Promise<void> }
 const Context = createContext<Account>({ appOrigin: '', session: null, client: null, loading: true, privacyEpoch: 0, error: '', reload: () => {}, logout: async () => {} });
 const storageKey = 'fuzl-organizer-auth';
-export function AccountProvider({ children, magicLink = null }: { children: ReactNode; magicLink?: MagicLinkCallback | null }) {
+export function AccountProvider({ children, magicLink = null, invitationReturn = false }: { children: ReactNode; magicLink?: MagicLinkCallback | null; invitationReturn?: boolean }) {
   const [linkMessage, setLinkMessage] = useState(magicLink ? 'Completing sign-in…' : '');
   const [privacyEpoch, setPrivacyEpoch] = useState(0);
   const identity = useRef(new AccountIdentity()), lastIdentityEpoch=useRef(0);
@@ -78,7 +78,7 @@ export function AccountProvider({ children, magicLink = null }: { children: Reac
         setClient(auth);
         if (linkResult) setLinkMessage(linkResult.success && (failure || !data.session)
           ? 'The sign-in session is no longer available. Request a fresh link deliberately; keep your original workspace open.'
-          : linkResult.message);
+          : linkResult.success && invitationReturn ? 'Signed in. Review the invitation to join or open your chat.' : linkResult.message);
         if (failure) { setError('Sign-in could not be restored. Sign in again; temporary work remains available.'); return; }
         if (generation === initial && !loggingOut.current) acceptSession(data.session);
       } catch { if (!controller.signal.aborted) {
@@ -92,7 +92,7 @@ export function AccountProvider({ children, magicLink = null }: { children: Reac
       finally { window.clearTimeout(timer); if (!controller.signal.aborted) setLoading(false); }
     })();
     return () => { window.clearTimeout(timer); controller.abort(); subscription?.unsubscribe(); void auth?.auth.dispose(); };
-  }, [version, magicLink]);
+  }, [version, magicLink, invitationReturn]);
   function reload() { setLoading(true); setError(''); setClient(null); setVersion((value) => value + 1); }
   async function logout() {
     loggingOut.current = true; acceptSession(null); setError(''); setLinkMessage('');

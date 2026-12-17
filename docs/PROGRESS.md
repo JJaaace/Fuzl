@@ -1,3 +1,13 @@
+## Conversations — Phone invitation repair (December 16, 2026)
+
+Reproduced a same-document bug against the original app in Chrome. Setting a valid invitation fragment while `/chat` was already open produced no preview request and left the ordinary account screen visible. Reloading with that same fixture produced the correct preview. Fixed live fragment capture and scrubbing, and made invitation Google sign-in return in the same tab. The invite survives account cleanup while dedicated chat credentials are cleared. The backend still verifies membership, history consent, expiry, revocation and idempotency. The invitation shows the actual outing and signed-in profile, with a compact consent and join flow and original sunset illustration.
+
+Browser checks used synthetic identities and intercepted API responses. Chrome verified the reproduced case, account switching, reload, storage-blocked recovery, duplicate-click protection during a failed join, retry with the same submission ID, expired links and reopening as a member. At 360 and 390px the invite had no horizontal overflow. Chrome also checked the 360px chat list, composer, People, search dialog and fixture comparison. Playwright WebKit 27.2 verified the synthetic callback, unchecked consent, focus, 360px larger text and 667px landscape. These checks do not identify exactly which path the original phone followed. See [Phone invitation check](CONVERSATIONS.md#phone-invitation-check). Screenshots are in ignored `artifacts/beta/invitation/`.
+
+Physical Safari with two real accounts is next. No live Google, Geoapify or Gemini request was made for this repair. The hosted Boston venue acceptance, venue-specific photo verification and later portfolio roadmap steps remain pending. No migration.
+
+---
+
 ## Conversations — Venue-first Plan (December 16, 2026)
 
 The Conversations **Make a plan** action opens a US area/date search. It uses Geoapify listings and the existing Gemini extraction and fit checks to compare up to three actual venues. Cards show proposed local timing, available price evidence, one-way driving estimates on request, and remaining checks. Verified image and price evidence are optional and tied to the exact venue. Eligible members can change their vote. The organizer explicitly reviews and confirms a chosen venue; the change stays inside the chat until the organizer uses the existing publication flow. Confirmed outings survive new searches. New conversation forms no longer default to Nashville. [Setup, evidence and demo](CHAT_VENUES.md).

@@ -116,7 +116,14 @@ export class ChatStore {
     if(await tx.chatInvite.count({where:{threadId:id,revokedAt:null,expiresAt:{gt:new Date(this.now())}}})>=20)throw new ExtractionError(429,'chat_invitation_limit','This outing has 20 active invitations. Revoke an earlier one before creating another.');
     const row=await tx.chatInvite.create({data:{id:input.id,threadId:id,tokenDigest:hash,allowAI:input.allowAI,expiresAt:new Date(this.now()+input.days*86400000)}});return{id:row.id,expiresAt:row.expiresAt.toISOString(),allowAI:row.allowAI};
   });}
-  async invitePreview(token:string){const invite=await this.db.chatInvite.findUnique({where:{tokenDigest:digest(token)},include:{thread:{include:{group:true}}}});if(!invite||invite.revokedAt||invite.expiresAt.getTime()<=this.now())throw denied();return {id:invite.id,threadId:invite.threadId,title:invite.thread.title,groupName:invite.thread.group.name,allowAI:invite.allowAI,expiresAt:invite.expiresAt.toISOString(),history:'All native messages and group-visible plan responses in this outing, including earlier history. Private sessions, imports and budgets shared privately are excluded.'};}
+  async invitePreview(token:string,subject?:string|null){
+    const invite=await this.db.chatInvite.findUnique({where:{tokenDigest:digest(token)},include:{thread:{select:{title:true}}}});
+    if(!invite||invite.revokedAt||invite.expiresAt.getTime()<=this.now())throw denied();
+    const membership=subject?await this.db.chatMember.findUnique({where:{threadId_authSubject:{threadId:invite.threadId,authSubject:subject}},include:{invite:true}}):null;
+    return {id:invite.id,threadId:invite.threadId,title:invite.thread.title,allowAI:invite.allowAI,
+      expiresAt:invite.expiresAt.toISOString(),alreadyMember:membership!==null&&this.active(membership),
+      history:'All native messages and group-visible plan responses in this outing, including earlier history. Private sessions, imports and budgets shared privately are excluded.'};
+  }
   async join(token:string,subject:string|null,input:ChatJoin){
     const preview=await this.invitePreview(token);
     return this.db.$transaction(async tx=>{

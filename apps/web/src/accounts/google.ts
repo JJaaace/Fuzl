@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { untilAborted } from './deadline';
 import { localAppUrl } from './magicLink';
+import { chatInvitationSlot } from '../chat/entry';
 
 const returnSlot = 'fuzl-auth-return';
 export function authOriginAllowed(origin: string) {
@@ -27,6 +28,27 @@ export function takeAuthDestination(storage: Pick<Storage, 'getItem' | 'removeIt
     return safeAuthDestination(value.path);
   } catch { return null; }
 }
+async function googleUrl(auth: Pick<SupabaseClient['auth'], 'signInWithOAuth'>, origin: string) {
+  const { data, error } = await untilAborted(auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${origin}/auth/callback`, scopes: 'openid email profile', queryParams: { prompt: 'select_account' }, skipBrowserRedirect: true } }), AbortSignal.timeout(9000));
+  if (error || !data.url) throw new Error('OAuth unavailable');
+  return data.url;
+}
+
+// Invitation sign-in stays in the same tab so mobile Safari can restore its
+// sessionStorage without a popup, opener or browser-to-browser handoff.
+export async function requestGoogleInvitationSignIn(auth: Pick<SupabaseClient['auth'], 'signInWithOAuth'>, origin: string, configuredOrigin: string, invitation: string, storage: Pick<Storage, 'getItem' | 'setItem'>, navigate: (url: string) => void) {
+  if (!authOriginAllowed(origin) || origin !== configuredOrigin) return 'Open this invitation at the configured Fuzl address.';
+  try {
+    storage.setItem(chatInvitationSlot, invitation);
+    const destination = JSON.stringify({ path: '/chat', at: Date.now() });
+    storage.setItem(returnSlot, destination);
+    if (storage.getItem(chatInvitationSlot) !== invitation || storage.getItem(returnSlot) !== destination) throw new Error();
+  } catch {
+    return 'This browser can’t keep the invitation during sign-in. Open the original invite in a regular browser tab and try again.';
+  }
+  try { navigate(await googleUrl(auth, origin)); return ''; }
+  catch { return 'Google sign-in couldn’t start. Your invitation is still open. Try again.'; }
+}
 // A new tab preserves the original tab's temporary imports and unsent messages.
 // Only destination metadata and the existing invitation credential cross tabs;
 // no conversation or draft is written to browser storage.
@@ -35,13 +57,10 @@ export async function requestGoogleSignIn(auth: Pick<SupabaseClient['auth'], 'si
   try {
     if (!authOriginAllowed(origin) || origin !== configuredOrigin) { popup.close(); return 'Open the configured Fuzl address before signing in. Your draft was kept.'; }
     popup.sessionStorage.setItem(returnSlot, JSON.stringify({ path: safeAuthDestination(href), at: Date.now() }));
-    const invitation = sessionStorage.getItem('fuzl-chat-invite');
-    if (invitation) popup.sessionStorage.setItem('fuzl-chat-invite', invitation);
     popup.opener = null;
-    const { data, error } = await untilAborted(auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${origin}/auth/callback`, scopes: 'openid email profile', queryParams: { prompt: 'select_account' }, skipBrowserRedirect: true } }), AbortSignal.timeout(9000));
+    const url = await googleUrl(auth, origin);
     if (popup.closed) return 'The sign-in tab was closed. Continue with Google when you’re ready.';
-    if (error || !data.url) throw new Error('OAuth unavailable');
-    popup.location.replace(data.url);
+    popup.location.replace(url);
     return '';
   } catch { popup.close(); return 'Google sign-in could not start. Check that Google is enabled in Supabase and retry deliberately. Your draft was kept.'; }
 }

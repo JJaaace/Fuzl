@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseEvents,readChatCredential,writeChatCredential } from './client';
+import { clearChatCredentials,parseEvents,readChatCredential,writeChatCredential } from './client';
 import { reconcileMessages,remainingOutbox,nearConversationBottom,prependScrollTop } from './messageState';
 import { aiBurst,aiSparkPose } from '../ui/aiSparks';
 import type { ChatMessage } from '@fuzl/planning';
@@ -19,7 +19,7 @@ test('only dedicated credentials persist; scroll math preserves older-history po
 test('AI completion has a bounded damped brand-color burst and settles without retaining dead particles',()=>{
   const sparks=aiBurst(100,200,0);assert.equal(sparks.length,24);assert.equal(aiBurst(100,200,0,true).length,12);assert.equal(new Set(sparks.map(s=>s.color)).size,3);for(const spark of sparks){assert.equal(aiSparkPose(spark,0).opacity,1);assert.equal(aiSparkPose(spark,2).alive,false);assert.ok(aiSparkPose(spark,.6).opacity<aiSparkPose(spark,.2).opacity);}
 });
-import {captureChatEntry} from './entry';
+import {captureChatEntry,hasChatInvitation} from './entry';
 
 test('reopening a signed-in thread preserves its URL; invitation fragments are scrubbed before requests',()=>{
  const stored=new Map<string,string>(),storage={getItem:(k:string)=>stored.get(k)??null,setItem:(k:string,v:string)=>{stored.set(k,v);}};let replacements=0;
@@ -27,6 +27,20 @@ test('reopening a signed-in thread preserves its URL; invitation fragments are s
  assert.equal(captureChatEntry(`https://beta.example/chat?thread=${id}`,()=>{replacements++;},storage),null);assert.equal(replacements,0);
  const token='a'.repeat(43);assert.equal(captureChatEntry(`https://beta.example/chat#invite=${token}`,path=>{replacements++;assert.equal(path,'/chat');},storage),token);
  assert.equal(replacements,1);assert.equal(stored.get('fuzl-chat-invite'),token);
+ assert.equal(captureChatEntry(`https://beta.example/chat?thread=${id}#invite=${token}`,path=>assert.equal(path,'/chat'),storage),token);
+});
+
+test('a live invitation survives identity cleanup, including in-memory capture when storage throws',()=>{
+ const stored=new Map([['fuzl-chat-invite','a'.repeat(43)],['fuzl-chat-member-thread','old credential']]);
+ clearChatCredentials({get length(){return stored.size;},key:(index:number)=>[...stored.keys()][index],removeItem:(key:string)=>stored.delete(key)} as unknown as Storage);
+ assert.equal(stored.size,1);
+ assert.equal(stored.has('fuzl-chat-invite'),true);
+ const url='https://beta.example/chat#invite='+'b'.repeat(43);
+ let replaced='';
+ assert.equal(hasChatInvitation(url),true);
+ assert.equal(hasChatInvitation('https://beta.example/chat?thread=123'),false);
+ assert.equal(captureChatEntry(url,path=>{replaced=path;},{getItem:()=>null,setItem:()=>{throw Error();}}),'b'.repeat(43));
+ assert.equal(replaced,'/chat');
 });
 
 test('mentions keep duplicate-name identities and move only when their ranges survive an edit',async()=>{

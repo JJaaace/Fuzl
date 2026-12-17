@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { requestGoogleSignIn, safeAuthDestination, takeAuthDestination } from './google';
+import { requestGoogleInvitationSignIn, requestGoogleSignIn, safeAuthDestination, takeAuthDestination } from './google';
 import { captureMagicLink } from './magicLink';
 const origin = 'https://fuzl-beta.example';
 const thread = '11111111-1111-4111-8111-111111111111';
-test('Google uses identity-only scopes and exact callback, preserving the invitation without persisting a draft', async () => {
+test('Google uses identity-only scopes and exact callback, keeping ordinary navigation separate from invitations', async () => {
   const values = new Map<string,string>(), moved: string[] = [];
   const storage = {getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value),removeItem:(key:string)=>{values.delete(key);}};
   const original = Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
@@ -16,9 +16,23 @@ test('Google uses identity-only scopes and exact callback, preserving the invita
       return {data:{provider:'google',url:'https://synthetic.supabase.co/auth/v1/authorize'},error:null};
     }},origin,origin,`${origin}/chat?thread=${thread}`,popup);
     assert.equal(result,''); assert.equal(popup.opener,null); assert.equal(moved.length,1);
-    assert.equal(values.size,2); assert.equal(values.get('fuzl-chat-invite'),'synthetic-invitation');
+    assert.equal(values.size,1); assert.equal(values.has('fuzl-chat-invite'),false);
     assert.equal(takeAuthDestination(storage),`/chat?thread=${thread}`); assert.equal(takeAuthDestination(storage),null);
   } finally { if(original)Object.defineProperty(globalThis,'sessionStorage',original);else Reflect.deleteProperty(globalThis,'sessionStorage'); }
+});
+test('invitation OAuth stores the exact invite in the same tab and handles unavailable storage before redirect', async () => {
+  const values=new Map<string,string>();
+  const storage={getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>{values.set(key,value);},removeItem:(key:string)=>{values.delete(key);}};
+  let starts=0, navigations=0;
+  const auth={signInWithOAuth:async()=>{starts++;return {data:{provider:'google' as const,url:'https://synthetic.supabase.co/auth/v1/authorize'},error:null};}};
+  const token='a'.repeat(43);
+  const navigate=()=>{navigations++;};
+  const failure=await requestGoogleInvitationSignIn(auth,origin,origin,token,{...storage,setItem:()=>{}},navigate);
+  assert.match(failure,/can’t keep the invitation/);assert.equal(starts,0);assert.equal(navigations,0);
+  assert.equal(await requestGoogleInvitationSignIn(auth,origin,origin,token,storage,navigate),'');
+  assert.equal(starts,1);assert.equal(navigations,1);
+  assert.equal(takeAuthDestination(storage),'/chat');
+  assert.equal(storage.getItem('fuzl-chat-invite'),token);
 });
 test('OAuth callback removes credentials synchronously and only accepts its pending same-site destination', async () => {
   let path=''; let verified=0;

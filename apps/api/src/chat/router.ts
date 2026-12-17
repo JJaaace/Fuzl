@@ -69,7 +69,10 @@ export function chatRouter(options:ChatOptions={}){
   });
   router.get('/threads',async(req,res)=>{const a=await actor(req);if(!a.subject)throw new ExtractionError(401,'chat_account','Sign in to list account conversations.');res.json(await store().list(a.subject));});
   router.post('/threads',async(req,res)=>{const a=await actor(req);if(!a.subject)throw new ExtractionError(401,'chat_account','Only a signed-in organizer can create an outing thread.');const threadId=await store().create(a.subject,parse(chatCreateSchema,req.body));res.status(201).json(await store().thread(a,threadId));});
-  router.get('/invite',async(req,res)=>res.json(await store().invitePreview(invite(req))));
+  router.get('/invite',async(req,res)=>{
+    const identity=req.get('authorization')?await actor(req):null;
+    res.json(await store().invitePreview(invite(req),identity?.subject));
+  });
   router.post('/join',async(req,res)=>{const a=req.get('authorization')?await actor(req):null;res.json(await store().join(invite(req),a?.subject??null,parse(chatJoinSchema,req.body)));});
   router.get('/threads/:id',async(req,res)=>res.json(await store().thread(await actor(req),id(req))));
   router.put('/threads/:id',async(req,res)=>{const input=parse(chatRenameSchema,req.body);await store().rename(await actor(req),id(req),input.title,input.version);res.json({ok:true});});

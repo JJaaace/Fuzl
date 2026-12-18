@@ -120,11 +120,93 @@ test('a lost response recovers the completed receipt without starting a second r
     return original(path,method,body,signal);
   };
   await click(button('Make a plan'));
-  await wait(()=>!!document.querySelector('.phase-error'));
-  assert.ok(button('Make a plan').disabled);
-  await click(button('Check request status'));
   await wait(()=>!!document.querySelector('.phase-success .chat-idea'));
   assert.equal(posts,1);
   assert.equal(reads,1);
   assert.equal(document.querySelectorAll('.kind-fuzl').length,1);
+});
+
+test('definite provider failure recovers the terminal receipt and enables a deliberate retry while keeping the applied plan',async t=>{
+  const {fixture,client}=await mount(t);
+  fixture.setMode('fast');
+  await click(button('Make a plan'));
+  await wait(()=>!!document.querySelector('.phase-success .chat-idea'));
+  await click(button('View plan →'));
+  await click(button('Review suggestion'));
+  await click(document.querySelector('.chat-approval input')!);
+  await click(button('Use this plan'));
+  await wait(()=>!document.querySelector('.chat-approval'));
+  const baseline=await client.call<{sharedVersion:number;sharedSummary:unknown}>(`/threads/${demoThreadId}`);
+  await click(button('Chat',document.querySelector('.chat-tabs')!));
+  const original=client.call.bind(client);
+  let posts=0,reads=0;
+  client.call=async(path,method,body,signal)=>{
+    if(path.endsWith('/requests')&&method==='POST')posts++;
+    if(path.includes('/requests/')&&method==='GET')reads++;
+    return original(path,method,body,signal);
+  };
+  fixture.setMode('error');
+  await click(button('Make a plan'));
+  await wait(()=>!!document.querySelector('.phase-error button')&&!button('Make a plan').disabled);
+  assert.equal(posts,1);
+  assert.equal(reads,1);
+  assert.equal(button('Retry').disabled,false);
+  assert.match(document.querySelector('.phase-error')!.textContent!,/Planning failed. Retry when ready/);
+  assert.doesNotMatch(document.querySelector('.phase-error')!.textContent!,/Try again\?|Check the previous request/);
+  const after=await client.call<typeof baseline>(`/threads/${demoThreadId}`);
+  assert.equal(after.sharedVersion,baseline.sharedVersion);
+  assert.deepEqual(after.sharedSummary,baseline.sharedSummary);
+  fixture.setMode('fast');
+  await click(button('Retry'));
+  await wait(()=>!!document.querySelector('.phase-success .chat-idea'));
+  assert.equal(posts,2,'a new provider request requires explicit Retry');
+});
+
+test('uncertain status stays blocked until Check request status reads the failed receipt, without sending another plan',async t=>{
+  const {fixture,client}=await mount(t);
+  fixture.setMode('error');
+  const original=client.call.bind(client);
+  let posts=0,reads=0;
+  client.call=async(path,method,body,signal)=>{
+    if(path.endsWith('/requests')&&method==='POST')posts++;
+    if(path.includes('/requests/')&&method==='GET'){
+      if(++reads===1)throw Error('Synthetic lost status response');
+    }
+    return original(path,method,body,signal);
+  };
+  await click(button('Make a plan'));
+  await wait(()=>!!document.querySelector('.phase-error')&&!!document.querySelector('.phase-error button:not(:disabled)'));
+  assert.ok(button('Make a plan').disabled);
+  assert.match(document.querySelector('.phase-error')!.textContent!,/Check request status to continue/);
+  assert.doesNotMatch(document.querySelector('.phase-error')!.textContent!,/Try again\?/);
+  await click(button('Check request status'));
+  await wait(()=>!button('Make a plan').disabled);
+  assert.equal(posts,1);
+  assert.equal(reads,2);
+  assert.equal(button('Retry').disabled,false);
+});
+
+test('a pending receipt keeps planning blocked until an explicit status check observes completion',async t=>{
+  const {fixture,client}=await mount(t);
+  fixture.setMode('fast');
+  const original=client.call.bind(client);
+  let posts=0,reads=0;
+  client.call=async(path,method,body,signal)=>{
+    if(path.endsWith('/requests')&&method==='POST'){
+      posts++;
+      await original(path,method,body,signal);
+      throw Error('Synthetic interrupted acknowledgement');
+    }
+    const result=await original(path,method,body,signal);
+    if(path.includes('/requests/')&&method==='GET'&&++reads===1)return {...result as object,state:'pending',plan:null};
+    return result;
+  };
+  await click(button('Make a plan'));
+  await wait(()=>!!document.querySelector('.phase-pending'));
+  assert.ok(button('Make a plan').disabled);
+  await click(button('Check request status'));
+  await wait(()=>!!document.querySelector('.phase-success .chat-idea'));
+  assert.equal(button('Make a plan').disabled,false);
+  assert.equal(posts,1);
+  assert.equal(reads,2);
 });

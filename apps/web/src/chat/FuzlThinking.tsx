@@ -102,7 +102,7 @@ export default function FuzlThinking({ phase, startedAt, planning, madePlan, err
   const showReply = phase === 'success' && (!planning || reduced || revealed);
   const showPop = phase === 'success' && planning && !reduced && popped;
   const live = useRef<HTMLSpanElement>(null);
-  const label = phase === 'error' ? (errorLabel ?? 'Fuzl fizzled. Try again?')
+  const label = phase === 'error' ? (errorLabel ?? 'Planning stopped. Check the request details.')
     : phase === 'cancelled' ? 'Request cancelled.'
     : phase === 'pending' ? 'Waiting for the original request…'
     : slow && waiting ? 'Taking longer than usual…'

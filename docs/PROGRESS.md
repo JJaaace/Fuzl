@@ -28,6 +28,16 @@ The timing correction preserves the source-linked 12:30–13:30 proposal and the
 
 ---
 
+## Planning request recovery (December 18, 2026)
+
+Exact production reference `31fa0b7b-3646-42b4-8a36-23f5aa737423` matched Gemini HTTP 503 `UNAVAILABLE`. The stored extraction receipt was already failed and retryable with no active request lease. The browser classified the POST's 502 as uncertain and kept planning blocked pending a receipt read. Planning now reads that receipt once after an interrupted or failed POST. Terminal failure enables explicit retry; pending or unreadable status keeps **Check request status** without repeating the provider request. Recovery labels now match the available action.
+
+Offline regression checks cover terminal provider failure, lost acknowledgments, unavailable status, pending completion and restored controls. Chrome exercised simulated failure → enabled controls → explicit successful retry with no console or request errors. Production planning was not invoked during diagnosis. The stored confirmed plan remains at revision 1. [Request recovery](CHAT_VENUES.md#recovering-a-planning-request).
+
+Release checks passed: type checking (including the Vercel function entry), lint, build, 449 offline tests (19 database-only skips) and 105 disposable PostgreSQL tests. Database regression reads the same failed receipt twice, replays the original submission without another provider call, verifies the released lease and preserves the confirmed venue and shared revision. Existing bundle-size advisory remains. Real Safari, physical-device recovery and successful hosted planning after this provider outage remain unverified.
+
+---
+
 ## Conversations — Phone invitation repair (December 16, 2026)
 
 Reproduced a same-document bug against the original app in Chrome. Setting a valid invitation fragment while `/chat` was already open produced no preview request and left the ordinary account screen visible. Reloading with that same fixture produced the correct preview. Fixed live fragment capture and scrubbing, and made invitation Google sign-in return in the same tab. The invite survives account cleanup while dedicated chat credentials are cleared. The backend still verifies membership, history consent, expiry, revocation and idempotency. The invitation shows the actual outing and signed-in profile, with a compact consent and join flow and original sunset illustration.

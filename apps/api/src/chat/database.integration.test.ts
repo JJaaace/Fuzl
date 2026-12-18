@@ -399,6 +399,28 @@ test('native venue comparison uses real store boundaries for votes, private rout
   const afterRejection=await store.thread(friend,id);
   assert.equal(afterRejection.sharedVersion,beforeRejection.sharedVersion);
   assert.deepEqual(afterRejection.confirmedVenue,beforeRejection.confirmedVenue);
+  let unavailableCalls=0;
+  const unavailable=new ChatPlanner(store,async()=>{
+    unavailableCalls++;
+    throw new ExtractionError(502,'provider_http_error','Google returned a service error.',undefined,httpFailure(503,{error:{status:'UNAVAILABLE'}}));
+  },chatOptions.checkAI,chatOptions.now,undefined,chatOptions.venues);
+  const unavailableRequest={...failedRequest,requestId:crypto.randomUUID()};
+  await assert.rejects(unavailable.run(owner,id,unavailableRequest,abort),error=>error instanceof ExtractionError&&error.serverFailure?.upstreamStatus===503);
+  for(let read=0;read<2;read++){
+    const response=await fetch(`${endpoint}/requests/${unavailableRequest.requestId}`,{headers:organizerHeaders});
+    assert.equal(response.status,200);
+    const failure=chatRequestResultSchema.parse(await response.json());
+    assert.equal(failure.state,'failed');
+    assert.equal(failure.failure?.upstreamStatus,503);
+    assert.equal(failure.failure?.retryable,true);
+  }
+  assert.equal((await unavailable.run(owner,id,unavailableRequest,abort)).state,'failed');
+  assert.equal(unavailableCalls,1,'status reads and original submission replay cannot call the provider again');
+  const released=await db.chatThread.findUniqueOrThrow({where:{id},select:{activeRequestId:true,activeUntil:true}});
+  assert.deepEqual(released,{activeRequestId:null,activeUntil:null});
+  const afterUnavailable=await store.thread(friend,id);
+  assert.deepEqual(afterUnavailable.confirmedVenue,beforeRejection.confirmedVenue);
+  assert.equal(afterUnavailable.sharedVersion,beforeRejection.sharedVersion);
   await store.deleteMessage(owner,id,message.id);
   assert.equal((await store.thread(owner,id)).confirmedVenue?.comparison.kind,'venues');
   assert.ok(!JSON.stringify(await store.thread(owner,id)).includes('My firm limit'));

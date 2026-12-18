@@ -181,6 +181,8 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
     await sync();
   }
   function showReceipt(result:ChatRequest){
+    setError('');
+    setReference('');
     setDismissed(false);
     setLocalResult(result);
     setThread(old=>old?{...old,requests:[result,...old.requests.filter(r=>r.id!==result.id)].slice(0,12)}:old);
@@ -195,6 +197,16 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         ...(failure?{reference:failure.reference,detail:`${failure.stage.replaceAll('_',' ')} · ${failure.code} · HTTP ${failure.upstreamStatus??failure.status}`}:{}),
         ...(result.state==='pending'?{action:'check'}:failure?.retryable?{action:'retry'}:{}),
       });
+    }
+  }
+  async function readReceipt(requestId:string){
+    const result=chatRequestResultSchema.parse(await client.call(
+      `/threads/${id}/requests/${requestId}`,'GET',undefined,life.current.signal,
+    ));
+    if(result.id!==requestId)throw new Error('Unexpected request receipt');
+    if(!life.current.signal.aborted){
+      showReceipt(result);
+      void hydrateReply().catch(failure=>{if(!life.current.signal.aborted)handleError(failure);});
     }
   }
   function showRequestError(error:unknown, checkingReceipt=false){
@@ -235,7 +247,16 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         // The receipt is authoritative even if the follow-up timeline fetch fails.
         void hydrateReply().catch(failure=>{if(!life.current.signal.aborted)handleError(failure);});
       }
-    }catch(failure){if(!controller.signal.aborted)showRequestError(failure);}
+    }catch(failure){
+      if(!controller.signal.aborted){
+        showRequestError(failure);
+        setChecking(true);
+        // Reconcile the original request once. Reading its receipt cannot call a provider.
+        try{await readReceipt(input.requestId);}
+        catch(statusError){if(!life.current.signal.aborted)showRequestError(statusError,true);}
+        finally{setChecking(false);}
+      }
+    }
     finally{
       if(aiController.current===controller){aiController.current=null;lock.current=false;setAiBusy(false);}
     }
@@ -264,12 +285,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
     setChecking(true);
     setCopied(false);
     try{
-      const result=chatRequestResultSchema.parse(await client.call(
-        `/threads/${id}/requests/${previous.requestId}`,'GET',undefined,life.current.signal,
-      ));
-      if(result.id!==previous.requestId)throw new Error('Unexpected request receipt');
-      showReceipt(result);
-      void hydrateReply().catch(failure=>{if(!life.current.signal.aborted)handleError(failure);});
+      await readReceipt(previous.requestId);
     }catch(failure){if(!life.current.signal.aborted)showRequestError(failure,true);}
     finally{lock.current=false;setChecking(false);}
   }
@@ -411,7 +427,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         {older&&<button className="quiet chat-older" disabled={loadingOlder} onClick={()=>void olderMessages()}>{loadingOlder?'Loading earlier messages…':'Load earlier messages'}</button>}
         {!messages.length&&!outbox.length&&<div className="chat-empty"><Logo/><h2>Start with an idea.</h2><p>Ask who’s free, share a budget, or suggest something to do.</p></div>}
         <ChatTimeline activeRequest={turn?{id:turn.input.requestId,receipt:localResult,render:reply=><FuzlThinking
-          startedAt={turn.startedAt} planning={turn.input.kind==='plan'} phase={phase} errorLabel={localResult?.state==='stale'?'Planning details changed.':undefined} madePlan={!!(localResult?.plan?.proposal || localResult?.plan?.venues?.kind === 'venues' && localResult.plan.venues.options.length)}
+          startedAt={turn.startedAt} planning={turn.input.kind==='plan'} phase={phase} errorLabel={localResult?.state==='stale'?'Planning details changed.':requestIssue?.action==='check'?'Check request status to continue.':requestIssue?.action==='retry'?'Planning failed. Retry when ready.':'Planning stopped. Review the details below.'} madePlan={!!(localResult?.plan?.proposal || localResult?.plan?.venues?.kind === 'venues' && localResult.plan.venues.options.length)}
           recovery={<>
             {aiBusy&&<button className="quiet" onClick={cancel}>Cancel request</button>}
             {requestIssue&&<div className="chat-request-issue">

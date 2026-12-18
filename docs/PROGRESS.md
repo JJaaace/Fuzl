@@ -16,6 +16,16 @@ Reviewed exact-venue evidence for the Boston receipt adds sourced general admiss
 
 **Boston extraction follow-up.** A fresh lookup of exact production reference `583ba163-5ff4-4007-be04-e20aa9b1e8c7` found `source_validation` at `facts[6].fact.amount` with `number_not_in_quote`. A numeric budget lacked support in its cited quotes. A read-only check correlated the failed receipt and confirmed Old State House remained selected at shared revision 1. The local prompt and Gemini budget field guidance explicitly require the original numbered statement when a follow-up refers to a prior limit. Unsupported numeric claims still fail validation. Verified 442 offline tests, 19 database-only skips, 105 disposable PostgreSQL tests, typecheck, lint and build. No live model request, retry or deployment ran for this correction. [Synthetic regression and one-request verification protocol](CHAT_VENUES.md#boston-budget-citation-verification).
 
+**Boston time-review follow-up.** The one hosted check on `78ab8f7` passed extraction and returned **Choose a time**. Its source-linked `2026-12-19`, `12:30`–`13:30` Eastern proposal was excluded from timing because the subject was unknown. A separate attributed `14:00` cutoff remained. The picker paired its `17:00` default with that cutoff and rejected the resulting window. The local fix uses the explicit recorded proposal for search timing and continues to check attributed availability limits. Read-only replay of the captured timing inputs returned `12:30`–`13:30` in `America/New_York`. Typecheck, lint, build, 445 offline tests and 105 disposable PostgreSQL tests passed. Production still shows the original Old State House selection and saved summary at revision 1. No new planning receipt, live provider request or deployment. [Timing evidence and remaining gap](CHAT_VENUES.md#boston-time-review-diagnosis).
+
+---
+
+## Boston timing and budget release (December 18, 2026)
+
+Investigated the reported missing budget before release. The earlier diagnostic counted a null regular-expression match as a numeric limit. The source messages contain one explicit USD 25 limit and a reminder. The stored current budget retains USD 25 and the original source. The diagnostic now excludes null matches. The earlier two-limit gap report is withdrawn.
+
+The timing correction preserves the source-linked 12:30–13:30 proposal and the other recorded 14:00 cutoff. A combined synthetic regression validates the original budget quotes, reminder and proposed window through source validation, native identity binding and time selection, including independent amounts/currencies for different members. Typecheck, lint and build passed, alongside 446 offline tests and 105 disposable PostgreSQL tests. The offline suite skipped 19 database-only cases. The confirmed Old State House plan remains at revision 1. The next hosted acceptance uses the existing chat and a single explicit request, leaving new options unconfirmed.
+
 ---
 
 ## Conversations — Phone invitation repair (December 16, 2026)

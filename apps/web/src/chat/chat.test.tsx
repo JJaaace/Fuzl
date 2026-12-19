@@ -6,6 +6,7 @@ import { AccountProvider } from '../accounts/AccountProvider';
 import { conversationDemo,demoThreadId } from './demo';
 import ChatApp from './ChatApp';
 import ChatEntry from './ChatEntry';
+import type {ComparisonView} from './demo';
 import type {VenueScenario} from '@fuzl/planning';
 import { writeChatCredential } from './client';
 GlobalRegistrator.register({url:'http://127.0.0.1:5173/?design=chat',settings:{enableJavaScriptEvaluation:false,disableJavaScriptFileLoading:true,enableCSSFileLoading:false,enableImageFileLoading:false}});Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});window.confirm=()=>true;
@@ -15,7 +16,7 @@ async function wait(check:()=>boolean){for(let n=0;n<300&&!check();n++)await act
 const button=(name:string,root:ParentNode=document)=>{const found=[...root.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===name);assert.ok(found,name);return found;};
 async function click(node:Element){await act(async()=>{(node as HTMLElement).click();await settle();});}
 async function type(node:HTMLInputElement|HTMLTextAreaElement,text:string){await act(async()=>{Object.getOwnPropertyDescriptor(node.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value')!.set!.call(node,text);node.dispatchEvent(new Event('input',{bubbles:true}));await settle();});}
-async function mount(t:TestContext,scenario?:VenueScenario,photos=false){if(scenario){const before=location.href;history.replaceState(null,'','/?design=chat&venues=1');t.after(()=>history.replaceState(null,'',before));}let calls=0;t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('No real network in fixture UI');});const fixture=conversationDemo(0,!!scenario,scenario,photos),client=fixture.client(0),host=document.createElement('div');document.body.append(host);const root=createRoot(host);t.after(async()=>{await act(async()=>root.unmount());host.remove();});await act(async()=>{root.render(<ChatApp client={client} initialId={demoThreadId} demo/>);await settle();});await wait(()=>!!document.querySelector('.chat-composer'));return{fixture,client,calls:()=>calls};}
+async function mount(t:TestContext,scenario?:VenueScenario,photos=false,view?:ComparisonView){if(scenario){const before=location.href;history.replaceState(null,'','/?design=chat&venues=1');t.after(()=>history.replaceState(null,'',before));}let calls=0;t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('No real network in fixture UI');});const fixture=conversationDemo(0,!!scenario,scenario,photos,view),client=fixture.client(0),host=document.createElement('div');document.body.append(host);const root=createRoot(host);t.after(async()=>{await act(async()=>root.unmount());host.remove();});await act(async()=>{root.render(<ChatApp client={client} initialId={demoThreadId} demo/>);await settle();});await wait(()=>!!document.querySelector('.chat-composer'));return{fixture,client,calls:()=>calls};}
 
 test('chat waits for account restore and uses its organizer identity despite a stored guest credential',async t=>{
   const previous=location.href;
@@ -219,9 +220,9 @@ test('open-ended venue fixture opens three distinct cards with honest unknowns, 
   await wait(()=>document.querySelectorAll('.chat-venue-card').length===3);
   assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/Fixture data only/);
   assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/Add your starting point/);
-  assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/total unknown|Price to check/);
+  assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/other costs unknown|Cost unknown/);
   const cards=document.querySelectorAll('.chat-venue-card');
-  await wait(()=>!!cards[0].querySelector('button.primary'));
+  await wait(()=>!button('Vote for this',cards[0]).disabled);
   await click(button('Vote for this',cards[0]));
   await click(button('Vote for this',cards[1]));
   assert.equal(button('Your vote',cards[1]).getAttribute('aria-pressed'),'true');
@@ -291,6 +292,7 @@ test('personal routes use separate origins, remain private, reuse valid results,
   const travelMode=document.querySelector<HTMLSelectElement>('.chat-route-options > label select')!;
   await act(async()=>{travelMode.value='walk';travelMode.dispatchEvent(new Event('change',{bubbles:true}));await settle();});
   assert.doesNotMatch(document.querySelector('.chat-venue-card')!.textContent!,/About 10 min driving/);
+  assert.match(document.querySelector('.chat-venue-card .chat-venue-details')!.textContent!,/You · Unknown/,'Changed private origins also invalidate the own-row in expanded group details');
   await click(button('Estimate from this starting point'));
   await wait(()=>document.querySelector('.chat-venue-card')!.textContent!.includes('About 30 min walking'));
   await act(async()=>{held.resolve();await settle();});
@@ -341,4 +343,58 @@ test('photo layout fixtures retain accessible attribution, neutral alt and votin
   assert.match(cards[0].querySelector('.chat-venue-image')!.textContent!,/Photo unavailable/);
   await click(button('Vote for this',cards[0]));await wait(()=>cards[0].textContent!.includes('1 vote'));
   assert.ok(button('Review choice',cards[0]));
+});
+
+
+for(const [view,count] of [['one',1],['two',2],[undefined,3]] as const)test(`comparison keeps ${count} options compact with one shared time and one Details control per card`,async t=>{
+  await mount(t,'open',true,view);await click(button('Make a plan'));
+  await wait(()=>document.querySelectorAll('.chat-venue-card').length===count);
+  assert.equal(document.querySelectorAll('.chat-comparison-time').length,1);
+  assert.equal(document.querySelectorAll('.chat-venue-card details').length,count);
+  assert.ok([...document.querySelectorAll('.chat-venue-card summary')].every(summary=>summary.textContent==='Details'));
+  assert.ok([...document.querySelectorAll('.chat-venue-card dt')].every(label=>label.textContent!==' When'));
+  assert.ok(document.querySelector('[aria-label="Change proposed date and time"]'));
+  assert.doesNotMatch(document.querySelector('.chat-venue-compare')!.textContent!,/Matches the activity and search area|Still needs checking/);
+});
+
+test('firm conflict stays visible and unavailable for votes or organizer choice',async t=>{
+  await mount(t,'open',false,'conflict');await click(button('Make a plan'));
+  await wait(()=>document.querySelectorAll('.chat-venue-card').length===3);
+  const card=document.querySelector('.chat-venue-card')!;
+  assert.match(card.querySelector('.chat-venue-cautions')!.textContent!,/Exceeds a firm spending limit/);
+  assert.equal(button('Vote for this',card).disabled,true);
+  assert.equal(button('Review choice',card).disabled,true);
+  assert.equal(card.getAttribute('data-pick'),'false');
+});
+
+test('new options keep the confirmed choice in a closed compact Current plan with its own unchanged request',async t=>{
+  const {client}=await mount(t,'open');await click(button('Make a plan'));
+  await wait(()=>document.querySelectorAll('.chat-venue-card').length===3);
+  const cards=document.querySelectorAll('.chat-venue-card');
+  await click(button('Vote for this',cards[1]));
+  assert.equal(button('Review choice',cards[1]).className,'primary');
+  await click(button('Review choice',cards[1]));await click(document.querySelector('.chat-approval input')!);await click(button('Confirm shared plan'));
+  await wait(()=>!document.querySelector('.chat-approval'));
+  const before=await client.call<{requests:{id:string;state:string;plan:unknown}[]}>(`/threads/${demoThreadId}`),confirmed=before.requests.find(request=>request.state==='applied');
+  await click(button('Chat',document.querySelector('.chat-tabs')!));await click(button('Make a plan'));
+  await wait(()=>!!document.querySelector('.chat-current-plan'));
+  const previous=document.querySelector<HTMLDetailsElement>('.chat-current-plan')!;
+  assert.equal(previous.open,false);assert.match(previous.querySelector('summary')!.textContent!,/Current plan.*Demo riverside café/);
+  assert.match(document.querySelector('.chat-venue-compare[aria-label="New options"]')!.textContent!,/stays until the organizer confirms/);
+  await click(previous.querySelector('summary')!);assert.equal(previous.open,true);
+  const after=await client.call<typeof before>(`/threads/${demoThreadId}`);assert.deepEqual(after.requests.find(request=>request.id===confirmed!.id),confirmed);
+});
+
+test('a failed planning attempt remains actionable in Plan without hiding the previous comparison',async t=>{
+  const {fixture}=await mount(t,'open');await click(button('Make a plan'));
+  await wait(()=>document.querySelectorAll('.chat-venue-card').length===3);
+  await click(button('Chat',document.querySelector('.chat-tabs')!));fixture.setMode('error');await click(button('Make a plan'));
+  await wait(()=>!!document.querySelector('.phase-error'));
+  await click(button('Plan',document.querySelector('.chat-tabs')!));
+  await wait(()=>!!document.querySelector('.chat-plan-failure'));
+  assert.match(document.querySelector('.chat-plan-failure')!.textContent!,/Synthetic|Simulated/);
+  assert.equal(document.querySelectorAll('.chat-venue-card').length,3,'Earlier valid options remain available');
+  await click(button('View request in Chat'));
+  assert.equal(document.querySelector<HTMLElement>('.chat-conversation')!.hidden,false);
+  assert.equal(document.querySelector<HTMLElement>('.chat-plan-pane')!.hidden,true);
 });

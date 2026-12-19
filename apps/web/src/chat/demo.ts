@@ -10,7 +10,9 @@ import { planDemo } from '../plans/demo';
 export const demoThreadId='a1111111-1111-4111-8111-111111111111',groupId='b1111111-1111-4111-8111-111111111111',sessionId='c1111111-1111-4111-8111-111111111111';
 type FixtureRoute=Omit<ReturnType<typeof chatVenueResponseSchema.parse>['routes'][number],'memberId'>&{shared:boolean};
 const ids=['d1111111-1111-4111-8111-111111111111','d2222222-2222-4222-8222-222222222222','d3333333-3333-4333-8333-333333333333'];
-export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueScenario,photoDemo=false){
+export const comparisonViews=['one','two','long','conflict','windows'] as const;
+export type ComparisonView=typeof comparisonViews[number];
+export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueScenario,photoDemo=false,presentation?:ComparisonView){
   const scenarioSummary=scenario?venueRelevanceFixture(scenario):null;
   const destination=venuesDemo?{label:'Boston, MA',timeZone:'America/New_York'}:{label:'Nashville, TN',timeZone:'America/Chicago'};
   let version=1,contentVersion=1,sharedVersion=0,title=venuesDemo?'Boston outing':'Friday night',sequence=0,shared=emptySummary(),offline=false,mode:'success'|'fast'|'slow'|'error'='success',voteToken:string|null=null,planToken:string|null=null;
@@ -188,6 +190,13 @@ export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueSce
               source:`https://commons.wikimedia.org/wiki/File:Fuzl_layout_${index}.jpg`,
               credit:'Synthetic layout fixture',license:'CC0 1.0',width:index===0?640:267,height:400,
             }});
+          }
+          if(presentation&&result.plan?.venues?.kind==='venues'){
+            const options=result.plan.venues.options;
+            if(presentation==='one'||presentation==='two')result.plan.venues.options=options.slice(0,presentation==='one'?1:2);
+            if(presentation==='long'&&options[0])options[0].candidate.name='Demo Boston riverside community gardens and neighborhood nature conservancy';
+            if(presentation==='conflict'&&options[0]){options[0].status='does-not-fit';options[0].checks.push({kind:'budget',status:'does-not-fit',blocking:true,detail:'Synthetic firm-budget conflict. No private limit is disclosed.'});}
+            if(presentation==='windows'&&options[1]){options[1].candidate.timeZone='America/Chicago';options[1].effectiveAddress=options[1].candidate.address;}
           }
         } else result.plan=fixture.plan;
         result.sourceMessages=fixture.sourceMessages;}

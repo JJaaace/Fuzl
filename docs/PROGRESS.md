@@ -1,3 +1,13 @@
+## Plan comparison polish — Task 4 (December 18, 2026)
+
+Implemented one shared proposed time with Change, compact Current plan above New options, bounded responsive cards, one Details action per card, specific cost/uncertainty labels and visible firm conflicts. Shared unresolved checks appear once. Vote selection/live counts, organizer review, source attribution, private travel and existing confirmed snapshots are retained. Current-location/manual setup keeps its routing disclosure visible, collapses after success and restores focus. Fixed stale own-route text in expanded details after origin/mode edits. Consolidated existing failed-request recovery so Plan no longer also shows an empty-start invitation; prior usable options remain.
+
+Passed 487 offline tests (19 DB-only skips), typecheck, lint and build. Chrome MCP / Playwright WebKit rendered 1366/1440px desktop and 390px fixture views: one/two/three results, long names, portrait/landscape/missing/broken images, different private routes, unavailable travel, costs/conflicts, votes/shared tallies, organizer/member/current/new views, initial/loading/cancel/error/empty, keyboard focus and reduced motion. Screenshots were visually inspected; no observed console errors, unexpected failed requests or overflow. Existing bundle advisory remains. Task 3's 105 disposable DB passes are prior evidence; no DB rerun or migration was needed for this frontend-only change.
+
+No live provider requests, emails or hosted plan mutations. Real Safari/physical keyboard and combined authenticated acceptance remain pending. Prior user-reported phone join/reopen and live vote switching are not rerun here. [Changed files, fixture demo and one bounded Tasks 1–4 acceptance checklist](PLAN_COMPARISON.md). Photo coverage remains source-dependent, not nationwide proof.
+
+---
+
 ## Authentic venue photo resolution — Task 3 (December 18, 2026)
 
 Extended the existing reviewed photo/evidence pipeline with exact OSM/Wikidata/Commons resolution for new native comparisons. Stable identity, name/address/location, photograph evidence, source/thumbnail relationships and supported license/attribution are checked. Brand-only, mismatched, uncertain or restricted media is skipped. No generic images, image generation, website scraping, new credential or paid fallback. Existing Boston registry matches remain available; no more Boston rows were hardcoded.

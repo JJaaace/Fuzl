@@ -31,8 +31,9 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
     setUncertain(!settled);onStatus(next,!!next.routes.find(route=>route.memberId===memberId)&&next.routeState?.state==='ready');
     return next;
   }
-  async function calculate(value:RouteOrigin,resolutionId?:string){
+  async function calculate(value:RouteOrigin,resolutionId?:string,restoreFocus=false){
     if(pending.current||!allowed)return;
+    restoreFocus=restoreFocus||!!panel.current?.contains(document.activeElement);
     const controller=new AbortController();pending.current=controller;setBusy(true);setMessage('');onDirty();
     const input=resolutionId&&attempt.current?{...attempt.current,resolutionId}:{submissionId:newRecordId(),previousId:status?.routeState?.id??null,origin:value,mode};
     attempt.current=input;setOrigin(value);rememberStartingPoint(memberId,value,mode,remember);setSaved(remember?{origin:value,mode}:null);
@@ -40,7 +41,12 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
       const response=personalRouteResponseSchema.parse(await client.call(path+'/routes','POST',input,controller.signal));
       if(controller.signal.aborted)return;
       if('kind' in response){setChoices(response.choices);setMessage('Confirm your starting point. These matches are visible only to you.');await readStatus();}
-      else{setChoices([]);setUncertain(response.routeState?.state==='pending');onStatus(response,response.routeState?.state==='ready');}
+      else{setChoices([]);setUncertain(response.routeState?.state==='pending');onStatus(response,response.routeState?.state==='ready');
+        if(response.routeState?.state==='ready'&&panel.current){
+          if(panel.current.contains(document.activeElement)||panel.current.parentElement?.querySelector('.chat-location-action')===document.activeElement||restoreFocus&&document.activeElement===document.body)panel.current.querySelector<HTMLElement>(':scope > summary')?.focus();
+          panel.current.removeAttribute('open');
+        }
+      }
     }catch(error){
       if(!controller.signal.aborted){
         setMessage(error instanceof Error?error.message:'Travel is unavailable. Your plan is unchanged.');
@@ -52,12 +58,13 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
   async function locate(){
     if(busy||locating.current||pending.current||!allowed||uncertain)return;
     if(!window.isSecureContext){setMessage('Location needs HTTPS or the local app on this Mac. Enter a starting point manually.');if(manual.current)manual.current.open=true;return;}
+    const restoreFocus=panel.current?.parentElement?.querySelector('.chat-location-action')===document.activeElement;
     locating.current=true;
     const version=++generation.current;setBusy(true);setMessage('Finding your starting point…');
     try{
       const value=await currentStartingPoint(window.navigator.geolocation);
       if(version!==generation.current)return;
-      setBusy(false);setChoices([]);if(manual.current)manual.current.open=false;await calculate(value);
+      setBusy(false);setChoices([]);if(manual.current)manual.current.open=false;await calculate(value,undefined,restoreFocus);
     }catch(error){if(version===generation.current){setMessage(error instanceof Error?error.message:'Location is unavailable. Enter it manually.');if(manual.current)manual.current.open=true;setBusy(false);}}
     finally{locating.current=false;}
   }
@@ -70,12 +77,13 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
     finally{setBusy(false);}
   }
   const edit=()=>{setChoices([]);onDirty();};
-  return <details className="chat-route-options" ref={panel}>
-    <summary>Where are you starting from?</summary>
-    <p className="note">Your start goes to Geoapify for routing, never to Gemini or other members. Approximate locations give approximate one-way times, without live traffic.</p>
+  return <div className="chat-travel-setup" data-ready={!!own&&!dirty}>
+    <button type="button" className="primary chat-location-action" disabled={busy||!allowed||uncertain||terminal==='pending'} onClick={()=>void locate()}>{busy?'Checking your starting point…':origin?.kind==='location'?'Refresh current location':'Use my current location'}</button>
+    <details className="chat-route-options" ref={panel}>
+    <summary>{own&&!dirty?`Your start · ${{drive:'Driving',walk:'Walking',bicycle:'Cycling'}[own.mode??'drive']} · Change`:'Where are you starting from?'}</summary>
+    <p className="note">Approximate locations give approximate one-way times, without live traffic.</p>
     <label className="field">Travel mode<select value={mode} disabled={busy} onChange={event=>{setMode(event.target.value as ChatTravelMode);edit();}}><option value="drive">Driving</option><option value="walk">Walking</option><option value="bicycle">Cycling</option></select></label>
     {dirty&&<p className="note">Changes apply when you estimate again. Previous numbers are hidden here until recalculated.</p>}
-    <button type="button" className="primary" disabled={busy||!allowed||uncertain||terminal==='pending'} onClick={()=>void locate()}>{busy?'Checking your starting point…':origin?.kind==='location'?'Refresh current location':'Use my current location'}</button>
     <p className="note">One snapshot, after you click. Your intended departure point may be somewhere else.</p>
     {origin?.kind==='location'&&<p className="note">Device accuracy: about {Math.round(origin.accuracy)} m. {origin.accuracy>250?'This location is approximate. Manual entry is available below.':''}</p>}
     <details ref={manual}><summary>Enter a ZIP, neighborhood or address</summary>
@@ -103,5 +111,5 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
     {(origin||status?.routeState)&&<button className="quiet" disabled={busy} onClick={()=>void clear()}>Change starting point</button>}
     {!allowed&&<p className="note">Travel can be calculated for a current comparison or the current confirmed plan after signing in.</p>}
     {message&&<p role="status">{message}</p>}
-  </details>;
+  </details><p className="chat-route-disclosure">Your start goes to Geoapify for routing, never to Gemini or other members.</p></div>;
 }

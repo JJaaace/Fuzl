@@ -321,6 +321,8 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
   async function readSource(messageId:string){try{const value=chatMessageSchema.parse(await client.call(`/threads/${id}/messages/${messageId}`,'GET',undefined,life.current.signal));if(!life.current.signal.aborted)setSource(value);}catch(e){handleError(e);}}
   const goPlan=()=>{setTab('plan');requestAnimationFrame(()=>document.querySelector<HTMLElement>('.chat-plan-pane h2')?.focus());};
   const latest=thread?.requests.find(r=>r.kind==='plan'&&r.state!=='failed'&&r.state!=='cancelled')??null;
+  const latestPlanAttempt=thread?.requests.find(request=>request.kind==='plan');
+  const planIssue=turn?.input.kind==='plan'&&requestIssue?requestIssue:latestPlanAttempt?.state==='failed'?{text:latestPlanAttempt.message,reference:latestPlanAttempt.failure?.reference}:undefined;
   if(!thread||revoked)return <section className="chat-access"><button className="quiet mobile-only" onClick={showList}>← Chats</button><h1>{revoked?'Conversation access ended':error?'Couldn’t open this chat':'Opening your outing…'}</h1><p role={error?'alert':'status'}>{error||(revoked?'Check the invitation with your organizer.':'Loading messages and plan…')}</p>{draft&&<label className="field">Your unsent draft<textarea value={draft} readOnly/></label>}{(revoked||error)&&<button onClick={()=>{setError('');setRevoked(false);setRound(n=>n+1);}}>Check access again</button>}</section>;
   const organizer=thread.me.role==='organizer';
   const roster=thread.members.filter(m=>m.active);
@@ -467,13 +469,14 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         disabledReason={disabledReason} onChange={(text,files)=>{editVersion.current++;onDraft(text);onMedia(files);}} send={()=>void send()}/>
     </section>
     <section className="chat-plan-pane" hidden={tab!=='plan'}>
-      {requestIssue&&(turn?.input.venueIntent||turn?.input.venueSearch)&&<div className="notice" role="status">
-        <p>{requestIssue.text}</p>
-        {requestIssue.action==='check'&&<button disabled={checking} onClick={()=>void checkReceipt()}>Check previous request</button>}
-        {requestIssue.action==='retry'&&<button disabled={aiBusy} onClick={retryReply}>Retry search</button>}
-        {requestIssue.reference&&<details><summary>Error reference</summary><code>{requestIssue.reference}</code></details>}
+      {planIssue&&<div className="chat-plan-failure notice" role="status">
+        <p>{planIssue.text}</p>
+        {turn?.input.kind==='plan'&&requestIssue?.action==='check'&&<button disabled={checking} onClick={()=>void checkReceipt()}>Check previous request</button>}
+        {turn?.input.kind==='plan'&&requestIssue?.action==='retry'&&<button disabled={aiBusy} onClick={retryReply}>Retry search</button>}
+        <button className="quiet" onClick={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}>View request in Chat</button>
+        {planIssue.reference&&<details><summary>Error reference</summary><code>{planIssue.reference}</code></details>}
       </div>}
-      <ChatPlanPanel active={active&&tab==='plan'} onSearch={thread.me.canAI&&venueFlow&&!aiBusy&&!disabledReason?()=>makePlan():undefined}
+      <ChatPlanPanel hasIssue={!!planIssue} active={active&&tab==='plan'} onSearch={thread.me.canAI&&venueFlow&&!aiBusy&&!disabledReason?()=>makePlan():undefined}
         onRefine={thread.me.canAI&&venueFlow&&!aiBusy?(value,time)=>{
           const initial=value??venueIntent;
           openRefine(initial&&time?{...initial,...time,end:null}:initial);

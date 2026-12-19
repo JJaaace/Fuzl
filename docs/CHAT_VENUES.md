@@ -52,3 +52,7 @@ The picker previously excluded the proposed window because its availability subj
 If a planning POST fails, Fuzl reads the original request receipt once. This read performs no provider request. A stored failed receipt is terminal, releases the planning block and offers an explicit Retry where the server permits it. A pending receipt or unavailable status keeps the original request under **Check request status**. That action reads the same receipt and never starts another plan. The heading shows the available recovery action. It no longer asks the user to try again while retry is blocked.
 
 Production reference `31fa0b7b-3646-42b4-8a36-23f5aa737423` matched upstream HTTP 503 `UNAVAILABLE` from Gemini. The server had already stored a failed, retryable extraction receipt and cleared its active lease. The browser previously treated every provider 5xx as an uncertain outcome until a manual status read. The corrected workflow resolves that mismatch through the receipt. Existing confirmed plans stay visible during failure and recovery. Provider availability and successful venue discovery require their own live acceptance evidence.
+
+## Plan comparison presentation
+
+[Task 4 comparison guide](PLAN_COMPARISON.md) records compact Current plan/new options, shared timing, personal travel controls, vote/review behavior, fixture evidence and the single prepared combined acceptance checklist. No confirmed evidence is silently refreshed.

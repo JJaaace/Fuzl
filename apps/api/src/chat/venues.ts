@@ -25,6 +25,7 @@ export interface ChatVenueProvider extends VenueProvider {
   searchResolved?: GeoapifyProvider['searchResolved'];
   driveTimes: GeoapifyProvider['driveTimes'];
   personalRoutes?:GeoapifyProvider['personalRoutes'];
+  photoIdentity?:GeoapifyProvider['photoIdentity'];
 }
 export function chatVenueProvider(): ChatVenueProvider {
   if (process.env.VENUE_SEARCH_ENABLED !== 'true' || !process.env.GEOAPIFY_API_KEY) {
@@ -149,7 +150,7 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
         reason: status === 'fits' ? 'Meets the checked group constraints.' :
           price ? (price.coverage==='total'?'The venue publishes a per-person price.':'Adult admission is published. Check other costs before deciding.') :
           query.category === 'any' ? 'A listed venue within the search area.' : 'Matches the activity and search area.',
-        ...(details?.photo ? { photo: details.photo } : {}),
+        ...(details?.photo ? { photo: {...details.photo,match:{venue:{id:candidate.id,name:candidate.name,address:candidate.address!,lat:candidate.lat!,lon:candidate.lon!},method:'reviewed-registry' as const,resolvedAt:new Date(now).toISOString()}} } : {}),
         ...(details?.price ? { priceSource: details.price.url } : {}),
         ...(details?.visitor ? { visitor: details.visitor } : {}),
         ...(details?.hours?.start&&details.hours.end?{postedHours:{start:details.hours.start,end:details.hours.end,timeZone:details.hours.timeZone,url:details.hours.url}}:{}),

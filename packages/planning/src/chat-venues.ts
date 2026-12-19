@@ -28,26 +28,47 @@ export const ROUTE_TTL_MS=15*60*1000;
 export const ROUTE_PENDING_MS=45000;
 export const chatVenueIdSchema = z.string().min(1).max(300);
 
-const commonsPage = sourceLinkSchema.refine(value => {
-  const url = new URL(value);
-  return url.origin === 'https://commons.wikimedia.org' && url.pathname.startsWith('/wiki/File:') && !url.search && !url.hash;
+export const commonsPage = sourceLinkSchema.refine(value => {
+  try{const url = new URL(value);
+    return url.origin === 'https://commons.wikimedia.org' && url.pathname.startsWith('/wiki/File:') && !url.search && !url.hash;
+  }catch{return false;}
 });
+function photoTracking(url:URL,kind:'original'|'thumbnail'){
+  if(!url.search)return true;
+  const pairs=[...url.searchParams];
+  return pairs.length===3&&url.searchParams.get('utm_source')==='commons.wikimedia.org'&&url.searchParams.get('utm_campaign')==='imageinfo'&&url.searchParams.get('utm_content')===kind&&new Set(pairs.map(([key])=>key)).size===3;
+}
+const photoFile=(value:string)=>{
+  try{const url=new URL(value);return url.origin==='https://upload.wikimedia.org'&&photoTracking(url,'original')&&!url.hash&&
+    /^\/wikipedia\/commons\/[a-f0-9]\/[a-f0-9]{2}\/[^/]+\.(jpe?g|png|webp)$/i.test(url.pathname);}catch{return false;}
+};
+export const photoVenueSchema=z.strictObject({id:z.string().min(1).max(300),name:z.string().min(1).max(160),address:z.string().min(1).max(300),lat:z.number().min(-90).max(90),lon:z.number().min(-180).max(180)});
+export const osmIdentitySchema=z.strictObject({type:z.enum(['n','w','r']),id:z.string().regex(/^[1-9]\d{0,15}$/),wikidata:z.string().regex(/^Q[1-9]\d{0,15}$/)});
+export type PhotoIdentity=z.infer<typeof osmIdentitySchema>;
+const photoDimensions=z.number().int().min(1).max(100000);
 export const venuePhotoSchema = z.strictObject({
-  image: sourceLinkSchema.refine(value => {
-    const url = new URL(value);
-    return url.origin === 'https://upload.wikimedia.org' && url.pathname.startsWith('/wikipedia/commons/') &&
-      /\.(jpe?g|png|webp)$/i.test(url.pathname) && !url.search && !url.hash;
-  }),
-  source: commonsPage,
-  credit: z.string().trim().min(1).max(180),
-  license: z.enum(['CC BY 4.0', 'CC BY-SA 4.0', 'CC BY-SA 3.0', 'CC0 1.0']),
+  image: sourceLinkSchema.refine(photoFile), source: commonsPage,
+  credit: z.string().trim().min(1).max(500),
+  license: z.enum(['CC BY 2.0','CC BY 4.0', 'CC BY-SA 4.0', 'CC BY-SA 3.0', 'CC0 1.0']),
+  thumbnail:sourceLinkSchema.optional(),width:photoDimensions.optional(),height:photoDimensions.optional(),
+  creditLine:z.string().max(1000).optional(),
+  match:z.strictObject({venue:photoVenueSchema,method:z.enum(['reviewed-registry','wikidata-commons']),resolvedAt:z.string().datetime(),
+    identity:osmIdentitySchema.optional(),entityRevision:z.number().int().positive().optional(),commonsPageId:z.number().int().positive().optional(),
+    fileSha1:z.string().regex(/^[a-z0-9]{20,50}$/).optional(),depictsChecked:z.boolean().optional(),photographEvidence:z.enum(['camera-metadata','structured-photo']).optional(),
+  }).refine(m=>m.method!=='wikidata-commons'||!!(m.identity&&m.entityRevision&&m.commonsPageId&&m.fileSha1&&m.photographEvidence)).optional(),
 }).refine(photo => {
   const filename = (path: string) => decodeURIComponent(path).replaceAll(' ', '_');
   try {
-    return filename(new URL(photo.image).pathname.split('/').at(-1) ?? '') ===
-      filename(new URL(photo.source).pathname.slice('/wiki/File:'.length));
+    const original=new URL(photo.image),file=filename(original.pathname.split('/').at(-1)??'');
+    if(file!==filename(new URL(photo.source).pathname.slice('/wiki/File:'.length))||file.includes('/')||file.includes('\\'))return false;
+    if((photo.width===undefined)!==(photo.height===undefined))return false;
+    if(!photo.thumbnail)return true;
+    const thumb=new URL(photo.thumbnail),prefix=original.pathname.replace('/commons/','/commons/thumb/')+'/';
+    return [original.origin,'https://thumb.wikimedia.org'].includes(thumb.origin)&&photoTracking(thumb,'thumbnail')&&!thumb.hash&&thumb.pathname.startsWith(prefix)&&
+      filename(thumb.pathname.slice(prefix.length)).match(/^\d{2,4}px-/)?.[0]!==undefined&&
+      filename(thumb.pathname.slice(prefix.length)).replace(/^\d{2,4}px-/,'')===file&&!!photo.width&&!!photo.height;
   } catch { return false; }
-}, {path: ['source'], message: 'The file page must reference the displayed image.'});
+}, {path: ['source'], message: 'The source page and optional thumbnail must reference the displayed Commons file.'});
 export type VenuePhoto = z.infer<typeof venuePhotoSchema>;
 const venueOption = assessedPlaceSchema.extend({
   alternativeTo: z.string().min(1).max(80).optional(),
@@ -57,7 +78,7 @@ const venueOption = assessedPlaceSchema.extend({
   priceSource: sourceLinkSchema.optional(),
   visitor: z.strictObject({address:z.string().max(300),url:sourceLinkSchema,checkedOn:localDateSchema}).optional(),
   postedHours:z.strictObject({start:clockSchema,end:clockSchema,timeZone:zoneSchema,url:sourceLinkSchema}).optional(),
-});
+}).refine(option=>{const venue=option.photo?.match?.venue,c=option.candidate;return !venue||venue.id===c.id&&venue.name===c.name&&venue.address===c.address&&venue.lat===c.lat&&venue.lon===c.lon;},{path:['photo','match'],message:'The photo must match this venue snapshot.'});
 export const chatVenueComparisonSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('choose-area'), choices: z.array(z.strictObject({ id: z.string().min(1).max(300), label: z.string().max(300) })).min(1).max(5) }),
   z.strictObject({ kind: z.literal('venues'), area: areaSchema, query: chatVenueSearchSchema,

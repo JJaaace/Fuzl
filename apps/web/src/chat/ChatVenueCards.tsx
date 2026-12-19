@@ -6,30 +6,10 @@ import { localClock, zoneName } from './ChatDetails';
 import Icon from '../ui/Icon';
 import type { ChatClient } from './client';
 import PersonalTravel from './PersonalTravel';
+import VenuePhoto,{PhotoEvidence} from './VenuePhoto';
 
 const activity = { any: 'Outing', bowling: 'Bowling', cafe: 'Coffee or dessert', restaurant: 'Food', museum: 'Museum', park: 'Park' };
 const modeLabel = {drive:'driving',walk:'walking',bicycle:'cycling'};
-const licenses = {
-  'CC BY 4.0': 'https://creativecommons.org/licenses/by/4.0/',
-  'CC BY-SA 4.0': 'https://creativecommons.org/licenses/by-sa/4.0/',
-  'CC BY-SA 3.0': 'https://creativecommons.org/licenses/by-sa/3.0/',
-  'CC0 1.0': 'https://creativecommons.org/publicdomain/zero/1.0/',
-};
-
-function Photo({ item }: { item: ChatVenueResults['options'][number] }) {
-  const [loaded, setLoaded] = useState(false), [failed, setFailed] = useState(false);
-  const photo = item.photo;
-  return <figure className="chat-venue-photo">
-    <div className="chat-venue-image" data-has-photo={Boolean(photo)}>
-      {(!loaded||failed)&&<span><Icon name="image"/> {photo && !failed ? 'Loading venue photo…' : 'Photo unavailable'}</span>}
-      {photo && !failed && <img src={photo.image} alt={`${item.candidate.name}, ${item.candidate.address ?? ''}`}
-        loading="lazy" decoding="async" referrerPolicy="no-referrer" data-loaded={loaded}
-        onLoad={() => setLoaded(true)} onError={() => setFailed(true)}/>}
-    </div>
-    {photo && !failed && <figcaption><a href={photo.source} target="_blank" rel="noreferrer">{photo.credit}</a> · <a href={licenses[photo.license]} target="_blank" rel="noreferrer">{photo.license}</a></figcaption>}
-  </figure>;
-}
-
 function whenLabel(venue: ChatVenueResults['options'][number], result: ChatVenueResults) {
   const { date, start, end } = result.query;
   const window = venue.effectiveAddress && !venue.checks.some(check => check.kind === 'address' && check.status !== 'fits')
@@ -111,7 +91,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
         const personalConflict=!routeDirty&&status?.personalBlocked.includes(id);
         const conflict = status?.blocked.includes(id)||personalConflict;
         return <article className="chat-venue-card" key={id} data-pick={id === pick}>
-          <Photo key={item.photo?.image ?? id} item={item}/>
+          <VenuePhoto key={item.photo?.image ?? id} item={item}/>
           <div className="chat-venue-copy">
             <div className="chat-venue-tags"><span>{item.activityLabel??activity[candidate.category]}</span>{id === pick && <strong>Fuzl’s pick</strong>}</div>
             <h3>{candidate.name}</h3><p className="note">{item.visitor?.address ?? item.effectiveAddress ?? candidate.address}</p>
@@ -137,6 +117,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
                 <p className="note">One-way estimates from each member’s chosen starting point. Only deliberately shared minutes are visible. Missing travel remains unknown; no live traffic guarantee.</p>
             </details>
             <details><summary>Evidence &amp; checks</summary>
+              <PhotoEvidence photo={item.photo}/>
               {candidate.sourceUrl && <a href={candidate.sourceUrl} target="_blank" rel="noreferrer">View listed venue on the map</a>}
               {item.visitor&&<p><a href={item.visitor.url} target="_blank" rel="noreferrer">Official visitor directions</a> · {item.visitor.address}. Listing address: {candidate.address}.</p>}
               {item.postedHours&&<p><a href={item.postedHours.url} target="_blank" rel="noreferrer">Published regular hours</a> · {localClock(item.postedHours.start)}–{localClock(item.postedHours.end)} {zoneName(item.postedHours.timeZone)}. Confirm the outing date.</p>}

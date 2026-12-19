@@ -15,7 +15,7 @@ async function wait(check:()=>boolean){for(let n=0;n<300&&!check();n++)await act
 const button=(name:string,root:ParentNode=document)=>{const found=[...root.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===name);assert.ok(found,name);return found;};
 async function click(node:Element){await act(async()=>{(node as HTMLElement).click();await settle();});}
 async function type(node:HTMLInputElement|HTMLTextAreaElement,text:string){await act(async()=>{Object.getOwnPropertyDescriptor(node.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value')!.set!.call(node,text);node.dispatchEvent(new Event('input',{bubbles:true}));await settle();});}
-async function mount(t:TestContext,scenario?:VenueScenario){if(scenario){const before=location.href;history.replaceState(null,'','/?design=chat&venues=1');t.after(()=>history.replaceState(null,'',before));}let calls=0;t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('No real network in fixture UI');});const fixture=conversationDemo(0,!!scenario,scenario),client=fixture.client(0),host=document.createElement('div');document.body.append(host);const root=createRoot(host);t.after(async()=>{await act(async()=>root.unmount());host.remove();});await act(async()=>{root.render(<ChatApp client={client} initialId={demoThreadId} demo/>);await settle();});await wait(()=>!!document.querySelector('.chat-composer'));return{fixture,client,calls:()=>calls};}
+async function mount(t:TestContext,scenario?:VenueScenario,photos=false){if(scenario){const before=location.href;history.replaceState(null,'','/?design=chat&venues=1');t.after(()=>history.replaceState(null,'',before));}let calls=0;t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('No real network in fixture UI');});const fixture=conversationDemo(0,!!scenario,scenario,photos),client=fixture.client(0),host=document.createElement('div');document.body.append(host);const root=createRoot(host);t.after(async()=>{await act(async()=>root.unmount());host.remove();});await act(async()=>{root.render(<ChatApp client={client} initialId={demoThreadId} demo/>);await settle();});await wait(()=>!!document.querySelector('.chat-composer'));return{fixture,client,calls:()=>calls};}
 
 test('chat waits for account restore and uses its organizer identity despite a stored guest credential',async t=>{
   const previous=location.href;
@@ -324,4 +324,21 @@ test('location permission is requested only on click; denial opens manual entry 
   assert.match(document.querySelector('.chat-route-options')!.textContent!,/1500 m/);
   assert.match(document.querySelector('.chat-venue-card')!.textContent!,/approximate location/);
   assert.ok(button('Refresh current location'));
+});
+
+
+test('photo layout fixtures retain accessible attribution, neutral alt and voting when an image breaks',async t=>{
+  await mount(t,'open',true);await click(button('Make a plan'));
+  await wait(()=>document.querySelectorAll('.chat-venue-card').length===3);
+  const cards=document.querySelectorAll('.chat-venue-card'),photo=cards[0].querySelector<HTMLImageElement>('.chat-venue-image img')!;
+  assert.equal(photo.loading,'lazy');assert.match(photo.alt,/not venue evidence/);
+  assert.equal(cards[0].querySelector('figcaption a')!.textContent,'Synthetic layout fixture');
+  assert.match(cards[2].querySelector('.chat-venue-image')!.textContent!,/Photo unavailable/);
+  await act(async()=>{photo.dispatchEvent(new Event('load'));await settle();});
+  assert.equal(photo.dataset.loaded,'true');
+  await act(async()=>{photo.dispatchEvent(new Event('error'));await settle();});
+  assert.equal(cards[0].querySelector('.chat-venue-image img'),null);
+  assert.match(cards[0].querySelector('.chat-venue-image')!.textContent!,/Photo unavailable/);
+  await click(button('Vote for this',cards[0]));await wait(()=>cards[0].textContent!.includes('1 vote'));
+  assert.ok(button('Review choice',cards[0]));
 });

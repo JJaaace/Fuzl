@@ -1,13 +1,23 @@
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
-import { candidateSchema, unknownHours, unknownPrice, normalizePlaceName, parseUsArea, usState, zoneSchema } from '@fuzl/planning';
-import type { AreaChoice, ChatTravelMode, PlaceCandidate, PlaceQuery, PlaceDiscovery, RouteOrigin } from '@fuzl/planning';
+import { candidateSchema, placeSourceIdentitySchema, osmIdentitySchema, unknownHours, unknownPrice, normalizePlaceName, parseUsArea, usState, zoneSchema } from '@fuzl/planning';
+import type { AreaChoice, ChatTravelMode, PlaceCandidate, PlaceQuery, PlaceDiscovery, RouteOrigin, PhotoIdentity } from '@fuzl/planning';
 import { ExtractionError } from '../extraction/errors.js';
 export interface VenueProvider { search(query: Pick<PlaceQuery, 'area' | 'radiusKm' | 'category' | 'resolutionId'>, signal: AbortSignal): Promise<PlaceDiscovery> }
 const categories = { any: 'leisure.park,entertainment.museum,catering.restaurant,catering.cafe,entertainment.bowling_alley', park: 'leisure.park', museum: 'entertainment.museum', restaurant: 'catering.restaurant', cafe: 'catering.cafe', bowling: 'entertainment.bowling_alley' };
 const upstream = () => new ExtractionError(502, 'places_invalid_response', 'The venue provider returned unsupported location or place data. No demo results were substituted.');
-const placeProperties = z.object({ place_id: z.string().min(1).max(300), name: z.string().min(1).max(160), formatted: z.string().max(300).nullish(), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), categories: z.array(z.string()).optional(), city: z.string().max(100).nullish(), town: z.string().max(100).nullish(), village: z.string().max(100).nullish(), municipality: z.string().max(100).nullish(), state: z.string().max(100).nullish(), state_code: z.string().max(100).nullish(), timezone: z.object({ name: z.string() }).nullish() });
+const placeProperties = z.object({ datasource:z.unknown().optional(),wiki_and_media:z.unknown().optional(), place_id: z.string().min(1).max(300), name: z.string().min(1).max(160), formatted: z.string().max(300).nullish(), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), categories: z.array(z.string()).optional(), city: z.string().max(100).nullish(), town: z.string().max(100).nullish(), village: z.string().max(100).nullish(), municipality: z.string().max(100).nullish(), state: z.string().max(100).nullish(), state_code: z.string().max(100).nullish(), timezone: z.object({ name: z.string() }).nullish() });
 const geoResult = z.object({ formatted: z.string().min(1).max(300), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), country_code: z.literal('us'), result_type: z.enum(['unknown', 'amenity', 'building', 'street', 'suburb', 'district', 'postcode', 'city', 'county', 'state', 'country']), place_id: z.string().max(300).optional(), city: z.string().nullish(), town: z.string().nullish(), village: z.string().nullish(), municipality: z.string().nullish(), suburb: z.string().nullish(), district: z.string().nullish(), name: z.string().nullish(), state: z.string().nullish(), state_code: z.string().nullish(), postcode: z.string().nullish(), timezone: z.object({ name: z.string() }).nullish() });
+// Only the POI's own wikidata tag is eligible; brand/operator links are ignored.
+function sourceIdentity(input:{datasource?:unknown;wiki_and_media?:unknown}){
+  const source=z.object({sourcename:z.literal('openstreetmap'),raw:z.object({osm_type:z.enum(['n','w','r']),osm_id:z.union([z.string(),z.number().int().positive().max(Number.MAX_SAFE_INTEGER)]),wikidata:z.string().optional()})}).safeParse(input.datasource);
+  if(!source.success)return undefined;
+  const wiki=z.object({wikidata:z.string().optional()}).safeParse(input.wiki_and_media);
+  const raw=source.data.raw,tag=wiki.success?wiki.data.wikidata:undefined;
+  const q=tag&&raw.wikidata&&tag!==raw.wikidata?undefined:tag??raw.wikidata;
+  const id=placeSourceIdentitySchema.safeParse({type:raw.osm_type,id:String(raw.osm_id),...(q&&/^Q[1-9]\d{0,15}$/.test(q)?{wikidata:q}:{})});
+  return id.success?id.data:undefined;
+}
 export type PersonalRoutes = {kind:'choose-origin';choices:{id:string;label:string}[]} |
   {kind:'routes';values:{minutes:number|null;meters:number|null}[];approximate:boolean};
 export class GeoapifyProvider implements VenueProvider {
@@ -60,6 +70,27 @@ export class GeoapifyProvider implements VenueProvider {
     // area contract, so do not leak an extra id into Places/Events responses.
     const area = { label: selected.label, lat: selected.lat, lon: selected.lon, city: selected.city, state: selected.state, postcode: selected.postcode, timeZone: selected.timeZone };
     return { area };
+  }
+  async photoIdentity(candidate:PlaceCandidate,signal:AbortSignal):Promise<PhotoIdentity|null>{
+    if(candidate.source!=='geoapify'||!candidate.address||candidate.lat===null||candidate.lon===null)return null;
+    if(candidate.providerIdentity?.wikidata)return osmIdentitySchema.parse(candidate.providerIdentity);
+    const url=new URL('https://api.geoapify.com/v2/place-details');
+    url.searchParams.set('apiKey',this.key);url.searchParams.set('features','details');
+    const original=candidate.providerIdentity;
+    if(original){url.searchParams.set('osm_type',original.type);url.searchParams.set('osm_id',original.id);}
+    else url.searchParams.set('id',candidate.id);
+    const reply=z.object({features:z.array(z.object({properties:z.unknown()})).max(10)}).safeParse(await this.json(url,signal));
+    if(!reply.success)return null;
+    const matches=reply.data.features.flatMap(feature=>{
+      const p=placeProperties.extend({feature_type:z.literal('details')}).safeParse(feature.properties);
+      if(!p.success)return [];
+      const identity=sourceIdentity(p.data);
+      if(!identity?.wikidata||(original?identity.id!==original.id||identity.type!==original.type:p.data.place_id!==candidate.id)||
+        normalizePlaceName(p.data.name)!==normalizePlaceName(candidate.name)||normalizePlaceName(p.data.formatted??'')!==normalizePlaceName(candidate.address!)||
+        Math.abs(p.data.lat-candidate.lat!)>.0002||Math.abs(p.data.lon-candidate.lon!)>.0002)return [];
+      return [osmIdentitySchema.parse(identity)];
+    });
+    return matches.length===1?matches[0]:null;
   }
   async driveTimes(zip: string, targets: { lat: number; lon: number }[], signal: AbortSignal, mode:ChatTravelMode='drive'): Promise<(number | null)[]> {
     if (!/^\d{5}$/.test(zip) || targets.length < 1 || targets.length > 3) throw new ExtractionError(400, 'route_input', 'Enter a five-digit starting ZIP for up to three venues.');
@@ -133,7 +164,8 @@ export class GeoapifyProvider implements VenueProvider {
       if (!parsed.success) throw upstream();
       const p = parsed.data;
       const category = (Object.keys(categories) as (keyof typeof categories)[]).find(k => k !== 'any' && p.categories?.some(c => c === categories[k] || c.startsWith(categories[k] + '.'))) ?? 'any';
-      candidates.push(candidateSchema.parse({ id: p.place_id, name: p.name, address: p.formatted ?? null, lat: p.lat, lon: p.lon, category, source: 'geoapify', sourceUrl: `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`, retrievedAt, price: unknownPrice, hours: unknownHours, city: p.city ?? p.town ?? p.village ?? p.municipality ?? null, state: p.state_code ?? p.state ?? null, timeZone: zoneSchema.safeParse(p.timezone?.name).success ? p.timezone!.name : null }));
+      const identity=sourceIdentity(p);
+      candidates.push(candidateSchema.parse({ ...(identity?{providerIdentity:identity}:{}),id: p.place_id, name: p.name, address: p.formatted ?? null, lat: p.lat, lon: p.lon, category, source: 'geoapify', sourceUrl: `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`, retrievedAt, price: unknownPrice, hours: unknownHours, city: p.city ?? p.town ?? p.village ?? p.municipality ?? null, state: p.state_code ?? p.state ?? null, timeZone: zoneSchema.safeParse(p.timezone?.name).success ? p.timezone!.name : null }));
     }
     return { area, candidates };
   }

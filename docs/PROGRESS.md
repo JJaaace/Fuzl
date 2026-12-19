@@ -1,3 +1,15 @@
+## Authentic venue photo resolution — Task 3 (December 18, 2026)
+
+Extended the existing reviewed photo/evidence pipeline with exact OSM/Wikidata/Commons resolution for new native comparisons. Stable identity, name/address/location, photograph evidence, source/thumbnail relationships and supported license/attribution are checked. Brand-only, mismatched, uncertain or restricted media is skipped. No generic images, image generation, website scraping, new credential or paid fallback. Existing Boston registry matches remain available; no more Boston rows were hardcoded.
+
+Optional enrichment is bounded to three options, at most three extra Geoapify details reads plus three serial Wikimedia batches, and a five-second wait. Process-local positive/negative caches deduplicate calls. Card loading, portrait containment, compact attribution, accessible evidence and stable unavailable/broken states preserve voting/travel/confirmation. Only new receipts gain photos; old confirmed evidence and revisions remain unchanged. No migration or dependency added.
+
+Passed 478 offline tests (19 DB-only skips), 105 disposable PostgreSQL checks, typecheck, lint and builds. An initial test-loader failure overlapped Prisma generation; serial verification passed. Chrome MCP and WebKit inspected desktop/390px diagnostic fixtures, including broken photos, vote changes, keyboard attribution, reduced motion and no overflow/errors. Public research used four Wikimedia metadata reads and one credited Chicago thumbnail download; recorded-response replay resolves that venue photograph. This was not live Fuzl/Geoapify discovery or a measured multi-city coverage test.
+
+No live Gemini/routing/Geoapify requests or hosted plan mutations. Real Safari/device behavior and combined hosted acceptance remain pending after Task 4; do not request it yet. Broader coverage depends on linked exact-venue source metadata and remains incomplete for many ordinary businesses. [Implementation, source requirements and evidence](VENUE_PHOTOS.md).
+
+---
+
 ## Personal venue travel (December 18, 2026)
 
 Implemented a deliberate **Use my current location** snapshot and manual ZIP/neighborhood/optional address fallback in Plan, reusing Geoapify driving/walking/cycling. Each signed-in member sees their own per-option minutes and available route distance. Approximation/accuracy and provider failures remain explicit. Remembering an origin in this tab and sharing minutes are separate opt-ins. No raw origin/coordinates are saved on the server, sent to Gemini or exposed to members. Effective corrected venue geometry is used; unresolved/conflicting geometry cannot inherit old coordinates.

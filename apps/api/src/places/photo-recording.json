@@ -1,0 +1,477 @@
+{
+  "source": "Public Wikimedia metadata research, 2026-12-18 America/New_York. Four metadata requests; no planning/Geoapify/routing calls. Combined Wikidata claims and info observations. Images not stored here.",
+  "wikidata": {
+    "entities": {
+      "Q239303": {
+        "type": "item",
+        "id": "Q239303",
+        "labels": {
+          "en": {
+            "language": "en",
+            "value": "Art Institute of Chicago"
+          }
+        },
+        "aliases": {
+          "en": [
+            {
+              "language": "en",
+              "value": "Art Institute Chicago"
+            },
+            {
+              "language": "en",
+              "value": "AIC"
+            },
+            {
+              "language": "en",
+              "value": "Chicago Art Institute"
+            }
+          ]
+        },
+        "claims": {
+          "P18": [
+            {
+              "mainsnak": {
+                "snaktype": "value",
+                "property": "P18",
+                "hash": "e18930b9c7d805683fcbb89ec9ba01d5a46c02e5",
+                "datavalue": {
+                  "value": "Art Institute of Chicago (51575570710).jpg",
+                  "type": "string"
+                },
+                "datatype": "commonsMedia"
+              },
+              "type": "statement",
+              "qualifiers": {
+                "P2096": [
+                  {
+                    "snaktype": "value",
+                    "property": "P2096",
+                    "hash": "6f9403ce1dbd0d74aea1713174a8aa86286892d4",
+                    "datavalue": {
+                      "value": {
+                        "text": "Главное здание музея",
+                        "language": "ru"
+                      },
+                      "type": "monolingualtext"
+                    },
+                    "datatype": "monolingualtext"
+                  }
+                ]
+              },
+              "qualifiers-order": [
+                "P2096"
+              ],
+              "id": "q239303$8AE7E262-C6F6-47E1-9763-1B729DBA979D",
+              "rank": "normal"
+            },
+            {
+              "mainsnak": {
+                "snaktype": "value",
+                "property": "P18",
+                "hash": "970dfd69f19433723495bf7d195a01bc3f42bc38",
+                "datavalue": {
+                  "value": "Art Institute of Chicago, Illinois, Estados Unidos, 2012-10-20, DD 01.jpg",
+                  "type": "string"
+                },
+                "datatype": "commonsMedia"
+              },
+              "type": "statement",
+              "id": "Q239303$06b6b839-45ca-ae04-0b90-b606b03a9498",
+              "rank": "normal"
+            }
+          ],
+          "P625": [
+            {
+              "mainsnak": {
+                "snaktype": "value",
+                "property": "P625",
+                "hash": "108dd919f9fdd92d9914dd8e21ce858135c4db6b",
+                "datavalue": {
+                  "value": {
+                    "latitude": 41.879444444444445,
+                    "longitude": -87.62388888888889,
+                    "altitude": null,
+                    "precision": 0.0002777777777777778,
+                    "globe": "http://www.wikidata.org/entity/Q2"
+                  },
+                  "type": "globecoordinate"
+                },
+                "datatype": "globe-coordinate"
+              },
+              "type": "statement",
+              "id": "q239303$37AD1AC5-4B59-43EB-A64E-F38E2DF17022",
+              "rank": "normal",
+              "references": [
+                {
+                  "hash": "ccfe0cd5ab26f5604a62371795ba03c8b625dd7f",
+                  "snaks": {
+                    "P854": [
+                      {
+                        "snaktype": "value",
+                        "property": "P854",
+                        "hash": "d9ed4e743898d5a683db339d94332c8a7e36235c",
+                        "datavalue": {
+                          "value": "https://www.artic.edu/visit",
+                          "type": "string"
+                        },
+                        "datatype": "url"
+                      }
+                    ]
+                  },
+                  "snaks-order": [
+                    "P854"
+                  ]
+                }
+              ]
+            }
+          ],
+          "P31": [
+            {
+              "mainsnak": {
+                "snaktype": "value",
+                "property": "P31",
+                "hash": "7fefa4b3e606d66399d31548c31343017fecd4d2",
+                "datavalue": {
+                  "value": {
+                    "entity-type": "item",
+                    "numeric-id": 3196771,
+                    "id": "Q3196771"
+                  },
+                  "type": "wikibase-entityid"
+                },
+                "datatype": "wikibase-item"
+              },
+              "type": "statement",
+              "id": "q239303$B7F836B5-FF6E-47E6-8554-0883366F04B5",
+              "rank": "normal",
+              "references": [
+                {
+                  "hash": "fb644e0ea4d43cca33c05c28f94b6641c2124ba2",
+                  "snaks": {
+                    "P854": [
+                      {
+                        "snaktype": "value",
+                        "property": "P854",
+                        "hash": "31e647d13bc834719c7630b6bee63aceb225a73e",
+                        "datavalue": {
+                          "value": "https://www.artic.edu/about-us/history",
+                          "type": "string"
+                        },
+                        "datatype": "url"
+                      }
+                    ]
+                  },
+                  "snaks-order": [
+                    "P854"
+                  ]
+                }
+              ]
+            },
+            {
+              "mainsnak": {
+                "snaktype": "value",
+                "property": "P31",
+                "hash": "0344abdcdc8ee17ad668cc1b7f883083cadd117a",
+                "datavalue": {
+                  "value": {
+                    "entity-type": "item",
+                    "numeric-id": 2385804,
+                    "id": "Q2385804"
+                  },
+                  "type": "wikibase-entityid"
+                },
+                "datatype": "wikibase-item"
+              },
+              "type": "statement",
+              "id": "Q239303$0e59ee34-41cc-ecab-e280-6dcca7a8ec37",
+              "rank": "normal",
+              "references": [
+                {
+                  "hash": "fb644e0ea4d43cca33c05c28f94b6641c2124ba2",
+                  "snaks": {
+                    "P854": [
+                      {
+                        "snaktype": "value",
+                        "property": "P854",
+                        "hash": "31e647d13bc834719c7630b6bee63aceb225a73e",
+                        "datavalue": {
+                          "value": "https://www.artic.edu/about-us/history",
+                          "type": "string"
+                        },
+                        "datatype": "url"
+                      }
+                    ]
+                  },
+                  "snaks-order": [
+                    "P854"
+                  ]
+                }
+              ]
+            },
+            {
+              "mainsnak": {
+                "snaktype": "value",
+                "property": "P31",
+                "hash": "5b555715d82fb2edce40e2f5a3854aa5b5ea0f76",
+                "datavalue": {
+                  "value": {
+                    "entity-type": "item",
+                    "numeric-id": 163740,
+                    "id": "Q163740"
+                  },
+                  "type": "wikibase-entityid"
+                },
+                "datatype": "wikibase-item"
+              },
+              "type": "statement",
+              "id": "Q239303$071E2BDC-F1BA-4FB5-882A-E7F449A2A57E",
+              "rank": "normal"
+            }
+          ]
+        },
+        "pageid": 232647,
+        "ns": 0,
+        "title": "Q239303",
+        "lastrevid": 2580685209,
+        "modified": "2026-12-10T20:41:17Z"
+      }
+    }
+  },
+  "commons": {
+    "batchcomplete": true,
+    "query": {
+      "pages": [
+        {
+          "pageid": 23070856,
+          "ns": 6,
+          "title": "File:Art Institute of Chicago, Illinois, Estados Unidos, 2012-10-20, DD 01.jpg",
+          "imagerepository": "local",
+          "imageinfo": [
+            {
+              "width": 3023,
+              "height": 2291,
+              "thumburl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1c/Art_Institute_of_Chicago%2C_Illinois%2C_Estados_Unidos%2C_2012-10-20%2C_DD_01.jpg/960px-Art_Institute_of_Chicago%2C_Illinois%2C_Estados_Unidos%2C_2012-10-20%2C_DD_01.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+              "thumbwidth": 528,
+              "thumbheight": 400,
+              "responsiveUrls": {
+                "2": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1c/Art_Institute_of_Chicago%2C_Illinois%2C_Estados_Unidos%2C_2012-10-20%2C_DD_01.jpg/1280px-Art_Institute_of_Chicago%2C_Illinois%2C_Estados_Unidos%2C_2012-10-20%2C_DD_01.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+              },
+              "thumbattribs": {
+                "src": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1c/Art_Institute_of_Chicago%2C_Illinois%2C_Estados_Unidos%2C_2012-10-20%2C_DD_01.jpg/960px-Art_Institute_of_Chicago%2C_Illinois%2C_Estados_Unidos%2C_2012-10-20%2C_DD_01.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+                "decoding": "async",
+                "loading": "lazy",
+                "width": 528,
+                "height": 400,
+                "srcset": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1c/Art_Institute_of_Chicago%2C_Illinois%2C_Estados_Unidos%2C_2012-10-20%2C_DD_01.jpg/1280px-Art_Institute_of_Chicago%2C_Illinois%2C_Estados_Unidos%2C_2012-10-20%2C_DD_01.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail 2x"
+              },
+              "url": "https://upload.wikimedia.org/wikipedia/commons/1/1c/Art_Institute_of_Chicago%2C_Illinois%2C_Estados_Unidos%2C_2012-10-20%2C_DD_01.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+              "descriptionurl": "https://commons.wikimedia.org/wiki/File:Art_Institute_of_Chicago,_Illinois,_Estados_Unidos,_2012-10-20,_DD_01.jpg",
+              "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/23070856",
+              "sha1": "8583e01ffa07fd3b18b7baea40fa7c1ec5a9efc1",
+              "metadata": [
+                {
+                  "name": "Make",
+                  "value": "Canon"
+                },
+                {
+                  "name": "Model",
+                  "value": "Canon EOS 5D Mark II"
+                },
+                {
+                  "name": "DateTimeOriginal",
+                  "value": "2012:10:21 22:56:53"
+                }
+              ],
+              "extmetadata": {
+                "ObjectName": {
+                  "value": "Art Institute of Chicago, Illinois, Estados Unidos, 2012-10-20, DD 01",
+                  "source": "mediawiki-metadata"
+                },
+                "Categories": {
+                  "value": "Taken with Canon EOS 5D Mark II|Fountains in Chicago|Prudential Plaza (Chicago)|Images by User:Poco a poco|Images of the United States by User:Poco a poco|October 2012 in Chicago|Unsuccessful FP candidates by User:Poco a poco|Images by User:Poco a poco taken in 2012|Art Institute of Chicago Arthur Rubloff Building|Remote views of Trump International Hotel and Tower (Chicago)",
+                  "source": "commons-categories",
+                  "hidden": ""
+                },
+                "ImageDescription": {
+                  "value": "Art Institute of Chicago, Chicago, Illinois, USA",
+                  "source": "commons-desc-page"
+                },
+                "Credit": {
+                  "value": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+                  "source": "commons-desc-page"
+                },
+                "Artist": {
+                  "value": "<bdi><a href=\"https://www.wikidata.org/wiki/Q28147777\" class=\"extiw\" title=\"d:Q28147777\"><span title=\"Spanish photographer\">Diego Delso</span></a></bdi>",
+                  "source": "commons-desc-page"
+                },
+                "LicenseShortName": {
+                  "value": "CC BY-SA 3.0",
+                  "source": "commons-desc-page",
+                  "hidden": ""
+                },
+                "UsageTerms": {
+                  "value": "Creative Commons Attribution-Share Alike 3.0",
+                  "source": "commons-desc-page"
+                },
+                "LicenseUrl": {
+                  "value": "https://creativecommons.org/licenses/by-sa/3.0",
+                  "source": "commons-desc-page"
+                },
+                "Restrictions": {
+                  "value": "",
+                  "source": "commons-desc-page",
+                  "hidden": ""
+                }
+              },
+              "mime": "image/jpeg",
+              "mediatype": "BITMAP"
+            }
+          ]
+        },
+        {
+          "pageid": 110893140,
+          "ns": 6,
+          "title": "File:Art Institute of Chicago (51575570710).jpg",
+          "imagerepository": "local",
+          "imageinfo": [
+            {
+              "width": 4836,
+              "height": 2720,
+              "thumburl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/Art_Institute_of_Chicago_%2851575570710%29.jpg/960px-Art_Institute_of_Chicago_%2851575570710%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+              "thumbwidth": 640,
+              "thumbheight": 360,
+              "responsiveUrls": {
+                "2": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/Art_Institute_of_Chicago_%2851575570710%29.jpg/1280px-Art_Institute_of_Chicago_%2851575570710%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+              },
+              "thumbattribs": {
+                "src": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/Art_Institute_of_Chicago_%2851575570710%29.jpg/960px-Art_Institute_of_Chicago_%2851575570710%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+                "decoding": "async",
+                "loading": "lazy",
+                "width": 640,
+                "height": 360,
+                "srcset": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/Art_Institute_of_Chicago_%2851575570710%29.jpg/1280px-Art_Institute_of_Chicago_%2851575570710%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail 2x"
+              },
+              "url": "https://upload.wikimedia.org/wikipedia/commons/f/f8/Art_Institute_of_Chicago_%2851575570710%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+              "descriptionurl": "https://commons.wikimedia.org/wiki/File:Art_Institute_of_Chicago_(51575570710).jpg",
+              "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/110893140",
+              "sha1": "90fcbaef30d1e35d5fd3a342ffc7821182ab9f39",
+              "metadata": [
+                {
+                  "name": "Make",
+                  "value": "OLYMPUS CORPORATION"
+                },
+                {
+                  "name": "Model",
+                  "value": "E-M1MarkIII"
+                },
+                {
+                  "name": "DateTimeOriginal",
+                  "value": "2021:09:30 16:17:20"
+                }
+              ],
+              "extmetadata": {
+                "ObjectName": {
+                  "value": "Art Institute of Chicago (51575570710)",
+                  "source": "mediawiki-metadata"
+                },
+                "Categories": {
+                  "value": "Flickr images reviewed by FlickreviewR 2|United States photographs taken on 2021-09-30|Files from ajay suresh Flickr stream|Entrance to the Art Institute of Chicago main building",
+                  "source": "commons-categories",
+                  "hidden": ""
+                },
+                "ImageDescription": {
+                  "value": "Art Institute of Chicago",
+                  "source": "commons-desc-page"
+                },
+                "Credit": {
+                  "value": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/ajay_suresh/51575570710/\">Art Institute of Chicago</a>",
+                  "source": "commons-desc-page"
+                },
+                "Artist": {
+                  "value": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/people/83136374@N05\">ajay_suresh</a>",
+                  "source": "commons-desc-page"
+                },
+                "LicenseShortName": {
+                  "value": "CC BY 2.0",
+                  "source": "commons-desc-page",
+                  "hidden": ""
+                },
+                "UsageTerms": {
+                  "value": "Creative Commons Attribution 2.0",
+                  "source": "commons-desc-page"
+                },
+                "LicenseUrl": {
+                  "value": "https://creativecommons.org/licenses/by/2.0",
+                  "source": "commons-desc-page"
+                },
+                "Restrictions": {
+                  "value": "",
+                  "source": "commons-desc-page",
+                  "hidden": ""
+                }
+              },
+              "mime": "image/jpeg",
+              "mediatype": "BITMAP"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "mediainfo": {
+    "entities": {
+      "M23070856": {
+        "id": "M23070856",
+        "statements": {
+          "P31": [
+            {
+              "mainsnak": {
+                "snaktype": "value",
+                "property": "P31",
+                "hash": "78817782cf2abc9d185934ba3b526591e12840f2",
+                "datavalue": {
+                  "value": {
+                    "entity-type": "item",
+                    "numeric-id": 125191,
+                    "id": "Q125191"
+                  },
+                  "type": "wikibase-entityid"
+                }
+              },
+              "type": "statement",
+              "id": "M23070856$8479096B-893C-49E7-A2EC-36377FBFAE3D",
+              "rank": "normal"
+            }
+          ],
+          "P180": []
+        }
+      },
+      "M110893140": {
+        "id": "M110893140",
+        "statements": {
+          "P31": [
+            {
+              "mainsnak": {
+                "snaktype": "value",
+                "property": "P31",
+                "hash": "78817782cf2abc9d185934ba3b526591e12840f2",
+                "datavalue": {
+                  "value": {
+                    "entity-type": "item",
+                    "numeric-id": 125191,
+                    "id": "Q125191"
+                  },
+                  "type": "wikibase-entityid"
+                }
+              },
+              "type": "statement",
+              "id": "M110893140$66068D5A-450A-4B4D-8C96-A837829CC739",
+              "rank": "normal"
+            }
+          ],
+          "P180": []
+        }
+      }
+    }
+  }
+}

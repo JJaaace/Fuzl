@@ -1,3 +1,4 @@
+import { enrichVenuePhotos } from '../places/photos.js';
 import { readChatImage } from './vision.js';
 import { selectSuggestion } from './suggestion.js';
 import {makeConversationPlan} from '../extraction/planner.js';
@@ -56,7 +57,7 @@ export class ChatPlanner{
   private running=new Map<string,AbortController>();
   private attempts:{at:number;member:string}[]=[];
   private total=0;
-  constructor(private store:ChatStore,private extract:ChatExtractor=extractConversation,private check=ensureAIConfigured,private now=Date.now,private select?:typeof import('../extraction/propose.js').choose,private venueProvider?:ChatVenueProvider){}
+  constructor(private store:ChatStore,private extract:ChatExtractor=extractConversation,private check=ensureAIConfigured,private now=Date.now,private select?:typeof import('../extraction/propose.js').choose,private venueProvider?:ChatVenueProvider,private photos:typeof enrichVenuePhotos=enrichVenuePhotos){}
   async run(actor:ChatActor,id:string,input:ChatRequestInput,outer:AbortSignal){
     const snapshot=await this.store.begin(actor,id,input);
     if(snapshot.existing)return this.store.requestDTO(snapshot.job,snapshot.thread);
@@ -82,11 +83,11 @@ export class ChatPlanner{
       const time=this.now();this.attempts=this.attempts.filter(a=>time-a.at<60000);
       if(process.env.NODE_ENV!=='production'&&(this.total>=10||this.attempts.filter(a=>a.member===snapshot.me.id).length>=3))throw new ExtractionError(429,'chat_ai_limit','The development AI limit was reached. Wait for the minute limit or review usage before restarting; no automatic retry.');
       if (input.venueSearch) stage = 'venue_discovery';
+      const provider=input.venueIntent||input.venueSearch?this.venueProvider??chatVenueProvider():null;
       const venueDiscovery = input.venueSearch
-        ? await discoverChatVenues(this.venueProvider ?? chatVenueProvider(), input.venueSearch, time, signal)
+        ? await discoverChatVenues(provider!, input.venueSearch, time, signal)
         : null;
       const intent = input.venueIntent;
-      const provider = intent ? this.venueProvider ?? chatVenueProvider() : null;
       if (intent) stage = 'venue_discovery';
       const resolved = intent ? await provider?.resolve?.(intent,signal) : null;
       if (intent && !resolved) throw new ExtractionError(503,'places_unconfigured','Location resolution is unavailable. Try again after checking venue discovery setup.');
@@ -170,10 +171,11 @@ export class ChatPlanner{
         const checking=mergeNativeSummary(privateSummary,bound.summary);
         const owned=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
           {summary:checking,sessionRevision:snapshot.sessionRevision,query});
+        const compared=compareVenues(discovery.area,discovery.candidates,query,owned,checking,this.now(),undefined,timing,shared);
+        const venues=await this.photos(compared,provider?.photoIdentity?.bind(provider),signal).catch(()=>compared);
         const latest=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
           {summary:privateSummary,sessionRevision:snapshot.sessionRevision});
         if(latest.version!==baseline.version)throw new ExtractionError(409,'chat_private_context_stale','Planning constraints changed during search. Try again with the current plan.');
-        const venues=compareVenues(discovery.area,discovery.candidates,query,owned,checking,this.now(),undefined,timing,shared);
         const plan=chatPlanResultSchema.parse({summary:shared,suggestions:[],usedMessages:context.lines.length,venues,
           followUp:venues.options.length?'Compare these venues before choosing.':venues.message??'No listed venue meets the current checks. Review the constraints or refine your search.'});
         signal.throwIfAborted();

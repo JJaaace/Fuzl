@@ -451,6 +451,20 @@ test('native venue comparison uses real store boundaries for votes, private rout
   assert.deepEqual(unchanged.confirmedVenue,asOrganizer.confirmedVenue);
   assert.equal((await routeStatus()).counts[second],2);
 
+  let photoRuns=0;
+  const photoPlanner=new ChatPlanner(store,chatOptions.extract,chatOptions.checkAI,chatOptions.now,undefined,chatOptions.venues,async comparison=>{
+    photoRuns++;return {...comparison,options:comparison.options.map((option,index)=>index?option:{...option,photo:{image:'https://upload.wikimedia.org/wikipedia/commons/a/ab/Photo_fixture.jpg',source:'https://commons.wikimedia.org/wiki/File:Photo_fixture.jpg',credit:'Synthetic photographer',license:'CC BY 4.0'}})};
+  });
+  const photoInput={...request,requestId:crypto.randomUUID(),contentVersion:unchanged.contentVersion,sharedVersion:unchanged.sharedVersion};
+  const withPhoto=await photoPlanner.run(owner,id,photoInput,abort);
+  assert.ok(withPhoto.plan?.venues?.kind==='venues'&&withPhoto.plan.venues.options[0].photo);
+  await photoPlanner.run(owner,id,photoInput,abort);assert.equal(photoRuns,1,'Receipt replay never resolves photos again');
+  assert.deepEqual((await store.thread(friend,id)).confirmedVenue,asOrganizer.confirmedVenue,'New comparison photos never update the old confirmed snapshot');
+  const failedPhotoPlanner=new ChatPlanner(store,chatOptions.extract,chatOptions.checkAI,chatOptions.now,undefined,chatOptions.venues,async()=>{throw Error('Synthetic optional photo failure');});
+  const noPhoto=await failedPhotoPlanner.run(owner,id,{...photoInput,requestId:crypto.randomUUID()},abort);
+  assert.equal(noPhoto.state,'ready','Optional photo failure cannot fail planning');
+  assert.deepEqual((await store.thread(friend,id)).confirmedVenue,asOrganizer.confirmedVenue);
+
   await store.send(owner,id,{submissionId:crypto.randomUUID(),text:'Keep my previous spending limit.'});
   const beforeRejection=await store.thread(owner,id);
   const badEvidence=new ChatPlanner(store,async input=>{

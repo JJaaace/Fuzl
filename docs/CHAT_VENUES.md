@@ -14,9 +14,11 @@ Set `VENUE_SEARCH_ENABLED=true` and `GEOAPIFY_API_KEY` privately in the backend 
 
 Geoapify listings alone do not establish total cost, exact photos, or dated hours. Fuzl uses a small reviewed registry for the exact Boston listings identified during hosted acceptance. The Old State House and Old South Meeting House have public adult admission, official visitor directions, regular hours and licensed exterior photos. Admission is labeled separately from total per-person cost. The Faneuil Hall museum's published weekend closure is checked in its local time. Published regular hours cannot confirm availability or special opening on the outing date. This reviewed coverage is local to those matched listings. Unknowns remain visible, and unmatched photos show **Photo unavailable**.
 
+New comparisons can also resolve exact-place Wikimedia photographs through provider-linked OSM/Wikidata identities. This is a reusable path, not nationwide commercial photo coverage; unsupported matches still show Photo unavailable. [Photo matching, rights, request bounds and actual verification](VENUE_PHOTOS.md). Older confirmed snapshots are not refreshed.
+
 The optional backend `FUZL_VENUE_EVIDENCE_JSON` replaces the bundled registry. Entries match provider ID, name, address and coordinates. Support may include:
 
-- `photo` with original HTTPS Wikimedia Commons image, corresponding file page, contributor credit and `CC BY 4.0`, `CC BY-SA 4.0`, `CC BY-SA 3.0` or `CC0 1.0`.
+- `photo` with original HTTPS Wikimedia Commons image, corresponding file page, contributor credit and `CC BY 2.0`, `CC BY 4.0`, `CC BY-SA 4.0`, `CC BY-SA 3.0` or `CC0 1.0`.
 - `price` with amount, currency, coverage (`total` for a supported all-in per-person price, or `admission-only`), check date and source URL.
 - `visitor` with official visitor address, check date and source URL. The provider listing remains available for comparison.
 - `hours` with venue time zone, weekdays known closed (0 = Sunday), optional regular start and end, check date and source URL.

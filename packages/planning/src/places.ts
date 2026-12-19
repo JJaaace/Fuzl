@@ -28,10 +28,12 @@ export const selectionSchema = z.strictObject({ address: z.string().max(80).null
 export const evidenceSchema = z.strictObject({ claims: z.array(placeClaimSchema).max(12), selected: selectionSchema, listingChanged: z.boolean(), confirmedOn: localDateSchema.nullable().optional() }).refine(e => new Set(e.claims.map(c => c.id)).size === e.claims.length && Object.entries(e.selected).every(([field, id]) => id === null || e.claims.some(c => c.id === id && c.field === field)));
 export const correctionSchema = z.strictObject({ candidateId: z.string().min(1).max(300), candidateSource: z.enum(['geoapify', 'demo', 'organizer']), listingKey: z.string().max(5000), claims: z.array(placeClaimSchema).max(8).refine(claims => new Set(claims.map(c => c.id)).size === claims.length && claims.every(c => !c.id.startsWith('listing-') && c.source.kind !== 'provider-listing' && c.source.verifiedForVenue && (c.field !== 'official-link' || c.source.kind === 'official-page' && c.value === c.source.url && c.value.startsWith('https://')))), selected: selectionSchema, confirmedOn: localDateSchema.nullable().optional() }).refine(v => (!v.selected.address || !!v.confirmedOn) && (!v.confirmedOn || v.confirmedOn <= new Date().toISOString().slice(0, 10)) && v.claims.every(c => c.source.checkedOn <= new Date().toISOString().slice(0, 10)));
 export type PlaceCorrection = z.infer<typeof correctionSchema>;
+export const placeSourceIdentitySchema=z.strictObject({type:z.enum(['n','w','r']),id:z.string().regex(/^[1-9]\d{0,15}$/),wikidata:z.string().regex(/^Q[1-9]\d{0,15}$/).optional()});
 export const candidateSchema = z.strictObject({
   id: z.string().min(1).max(300), name: z.string().min(1).max(160), address: z.string().max(300).nullable(), category: placeCategorySchema,
   lat: z.number().min(-90).max(90).nullable(), lon: z.number().min(-180).max(180).nullable(),
   source: z.enum(['geoapify', 'demo', 'organizer']), sourceUrl: sourceLinkSchema.nullable(), savedIdea: savedIdeaLabelSchema.optional(), retrievedAt: z.string().datetime(),
+  providerIdentity:placeSourceIdentitySchema.optional(),
   visit: visitEvidenceSchema.optional(), price: placePriceSchema, hours: placeHoursSchema, city: z.string().max(100).nullable().optional(), state: z.string().max(100).nullable().optional(), timeZone: zoneSchema.nullable().optional(), evidence: evidenceSchema.optional(),
 });
 export type PlaceCandidate = z.infer<typeof candidateSchema>;

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   assessPlaces, initialEvidence, localDateSchema, localInstant, localParts, normalizePlaceName, budgetCheck, budgetMeaning,
-  clockSchema, current, participantForFact, sourceLinkSchema, venuePhotoSchema, zoneSchema, venueActivityIntent, venueActivityMatch, selectRelevantVenues,
+  clockSchema, current, participantForFact, placeEvidence, sourceLinkSchema, venuePhotoSchema, zoneSchema, venueActivityIntent, venueActivityMatch, selectRelevantVenues,
 } from '@fuzl/planning';
 import type { ChatTravelMode, ChatVenueSearch, ChatVenueResults, PlaceArea, PlaceCandidate, PlanningSummary, PlaceDiscovery } from '@fuzl/planning';
 import { GeoapifyProvider } from '../places/provider.js';
@@ -10,10 +10,21 @@ import type { SearchContext } from '../places/store.js';
 import { ExtractionError } from '../extraction/errors.js';
 import { reviewedVenueSources } from './venue-sources.js';
 
+// A corrected address never inherits the listing's old routing coordinates.
+export function venueRouteTargets(venues:ChatVenueResults){
+  const options=venues.selected?venues.options.filter(option=>option.candidate.id===venues.selected):venues.options;
+  return options.flatMap(({candidate})=>{
+    const details=placeEvidence(candidate),point=details.effective;
+    return details.evidence.listingChanged||details.addressConflict&&details.addressNeedsChecking||point.lat===null||point.lon===null
+      ?[]:[{id:candidate.id,lat:point.lat,lon:point.lon}];
+  });
+}
+
 export interface ChatVenueProvider extends VenueProvider {
   resolve?: GeoapifyProvider['resolve'];
   searchResolved?: GeoapifyProvider['searchResolved'];
   driveTimes: GeoapifyProvider['driveTimes'];
+  personalRoutes?:GeoapifyProvider['personalRoutes'];
 }
 export function chatVenueProvider(): ChatVenueProvider {
   if (process.env.VENUE_SEARCH_ENABLED !== 'true' || !process.env.GEOAPIFY_API_KEY) {
@@ -73,7 +84,8 @@ export function futureWindow(query: ChatVenueSearch, zone: string, now: number) 
   }
 }
 
-export type ChatRoutes = { memberId: string; shared: boolean; minutes: Record<string, number | null>; mode?:ChatTravelMode }[];
+export type ChatRoutes = { memberId: string; shared: boolean; minutes: Record<string, number | null>; mode?:ChatTravelMode;
+  id?:string;originKind?:'zip'|'area'|'address'|'location';approximate?:boolean;accuracy?:number;checkedAt?:string;expiresAt?:string;meters?:Record<string,number|null> }[];
 const routeMode = {drive:/^(drive|driving|car)$/i,walk:/^(walk|walking|on foot)$/i,bicycle:/^(bike|biking|cycling|bicycle)$/i};
 export function preferredVenueCategories(summary:PlanningSummary) { return venueActivityIntent(summary).categories; }
 export function routeConflicts(optionId: string, summary: PlanningSummary, routes: ChatRoutes, active: { id: string; planningParticipantId: string | null }[]) {

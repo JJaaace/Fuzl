@@ -218,7 +218,7 @@ test('open-ended venue fixture opens three distinct cards with honest unknowns, 
   await click(button('Make a plan'));
   await wait(()=>document.querySelectorAll('.chat-venue-card').length===3);
   assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/Fixture data only/);
-  assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/Your travel time is unknown/);
+  assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/Add your starting point/);
   assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/total unknown|Price to check/);
   const cards=document.querySelectorAll('.chat-venue-card');
   await wait(()=>!!cards[0].querySelector('button.primary'));
@@ -261,4 +261,67 @@ test('confirming a flexible alternative presents the chosen shared plan without 
   assert.match(document.querySelector('.chat-venue-compare h2')!.textContent!,/Shared plan/);
   assert.equal(document.querySelectorAll('.chat-venue-alternatives').length,0);
   assert.doesNotMatch(document.querySelector('.chat-venue-compare')!.textContent!,/Optional alternative/);
+});
+
+test('personal routes use separate origins, remain private, reuse valid results, invalidate on mode changes and recover from failure',async t=>{
+  const {fixture,client}=await mount(t,'open');
+  await click(button('Make a plan'));await wait(()=>document.querySelectorAll('.chat-venue-card').length===3);
+  await click(document.querySelector('.chat-route-options > summary')!);
+  await click(document.querySelector('.chat-route-options details > summary')!);
+  const zip=document.querySelector<HTMLInputElement>('input[placeholder="02108"]')!;
+  await type(zip,'02108');await click(button('Estimate from this starting point'));
+  await wait(()=>document.querySelector('.chat-venue-card')!.textContent!.includes('About 10 min driving'));
+  assert.equal(fixture.routeCalls,1);
+  assert.match(document.querySelector('.chat-venue-card')!.textContent!,/Approx. from your ZIP code/);
+  const thread=await client.call<{requests:{id:string}[]}>(`/threads/${demoThreadId}`),path=`/threads/${demoThreadId}/requests/${thread.requests[0].id}`;
+  const friend=fixture.client(1);
+  let other:{routes:{memberId:string;minutes:Record<string,number>}[]}={routes:[]};
+  await act(async()=>{other=await friend.call(path+'/routes','POST',{submissionId:crypto.randomUUID(),previousId:null,origin:{kind:'zip',text:'02445'},mode:'drive'});await settle();});
+  assert.ok(Object.values(other.routes[0].minutes).includes(15));
+  const me=await client.call<{routes:unknown[]}>(path+'/venues');assert.equal(me.routes.length,1);
+  await click(button('Estimate from this starting point'));assert.equal(fixture.routeCalls,2,'Only the friend added a second route; the same starting point reuses the current estimate');
+  const originalCall=client.call;
+  const held=Promise.withResolvers<void>();let holdNext=true,captured=false;
+  t.mock.method(client,'call',async function<T>(path:string,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
+    const value=await originalCall<T>(path,method,body,signal);
+    if(holdNext&&path.endsWith('/venues')&&method==='GET'){holdNext=false;captured=true;await held.promise;}
+    return value;
+  });
+  await click(button('Chat'));await click(button('Plan'));await wait(()=>captured);
+  const travelMode=document.querySelector<HTMLSelectElement>('.chat-route-options > label select')!;
+  await act(async()=>{travelMode.value='walk';travelMode.dispatchEvent(new Event('change',{bubbles:true}));await settle();});
+  assert.doesNotMatch(document.querySelector('.chat-venue-card')!.textContent!,/About 10 min driving/);
+  await click(button('Estimate from this starting point'));
+  await wait(()=>document.querySelector('.chat-venue-card')!.textContent!.includes('About 30 min walking'));
+  await act(async()=>{held.resolve();await settle();});
+  assert.match(document.querySelector('.chat-venue-card')!.textContent!,/About 30 min walking/,'A late GET cannot restore the prior origin/mode estimate');
+  const callsBeforeNavigation=fixture.routeCalls;
+  await click(button('Chat'));await click(button('Plan'));
+  assert.equal(fixture.routeCalls,callsBeforeNavigation,'Navigation and reads never invoke routing');
+  fixture.setRouteMode('error');await type(zip,'02445');await click(button('Estimate from this starting point'));
+  await wait(()=>document.querySelector('.chat-route-options')!.textContent!.includes('Synthetic routing is unavailable'));
+  assert.doesNotMatch(document.querySelector('.chat-venue-card')!.textContent!,/About 30 min walking/);
+  assert.equal(fixture.routeCalls,4);
+  fixture.setRouteMode('success');await click(button('Retry travel estimate'));
+  await wait(()=>document.querySelector('.chat-venue-card')!.textContent!.includes('About 45 min walking'));
+  assert.equal(fixture.routeCalls,5);
+});
+
+test('location permission is requested only on click; denial opens manual entry and a granted approximate snapshot routes once',async t=>{
+  const {fixture}=await mount(t,'open');
+  const before=Object.getOwnPropertyDescriptor(window.navigator,'geolocation'),secure=Object.getOwnPropertyDescriptor(window,'isSecureContext');
+  let calls=0,denied=true;
+  Object.defineProperty(window,'isSecureContext',{value:true,configurable:true});
+  Object.defineProperty(window.navigator,'geolocation',{configurable:true,value:{getCurrentPosition(success:PositionCallback,error:PositionErrorCallback){calls++;if(denied)error({code:1} as GeolocationPositionError);else success({coords:{latitude:42.412345,longitude:-71.112345,accuracy:1500},timestamp:Date.now()} as GeolocationPosition);}}});
+  t.after(()=>{if(before)Object.defineProperty(window.navigator,'geolocation',before);else Reflect.deleteProperty(window.navigator,'geolocation');if(secure)Object.defineProperty(window,'isSecureContext',secure);else Reflect.deleteProperty(window,'isSecureContext');});
+  await click(button('Make a plan'));await wait(()=>document.querySelectorAll('.chat-venue-card').length===3);
+  assert.equal(calls,0);await click(document.querySelector('.chat-route-options > summary')!);
+  await click(button('Use my current location'));await wait(()=>document.querySelector('.chat-route-options')!.textContent!.includes('permission was denied'));
+  assert.equal(fixture.routeCalls,0);assert.ok(document.querySelector<HTMLDetailsElement>('.chat-route-options details')!.open);
+  denied=false;await click(button('Use my current location'));
+  await wait(()=>document.querySelector('.chat-venue-card')!.textContent!.includes('About 12 min driving'));
+  assert.equal(calls,2);assert.equal(fixture.routeCalls,1);
+  assert.match(document.querySelector('.chat-route-options')!.textContent!,/1500 m/);
+  assert.match(document.querySelector('.chat-venue-card')!.textContent!,/approximate location/);
+  assert.ok(button('Refresh current location'));
 });

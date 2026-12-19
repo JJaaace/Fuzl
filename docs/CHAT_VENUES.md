@@ -23,11 +23,11 @@ The optional backend `FUZL_VENUE_EVIDENCE_JSON` replaces the bundled registry. E
 
 Pricing, directions and hours expire after seven days. The photo remains linked to its license and is re-used only on the exact listing match. No source crawling or new paid provider was added.
 
-A member can choose **Estimate my travel**, add a ZIP and select driving, walking, or cycling. The approximate one-way route starts at the ZIP center. Optional reuse stores only that ZIP and mode for the member in the current browser tab. It can be forgotten and clears on account change. Sharing the resulting minutes is a separate opt-in that starts unchecked on each comparison. Fuzl sends the ZIP to Geoapify once for geocoding, then sends coordinates and mode to the route matrix. It keeps origins out of Gemini, API responses, saved plans and shared chat. [Geoapify Route Matrix](https://apidocs.geoapify.com/docs/route-matrix/).
+A signed-in member can open **Where are you starting from?** on Plan. **Use my current location** takes one deliberate browser snapshot; ZIP, neighborhood and optional address entry remain available. Driving, walking and cycling reuse Geoapify. Each person sees only their own estimate unless another member explicitly shares minutes. Optional tab-only remembering is separate from sharing. Origins never enter Gemini or group responses. [Personal travel, privacy, cache rules and exact fixture demo](PERSONAL_TRAVEL.md).
 
 ## Local demo
 
-Start `npm run dev` and open [the venue demo](http://127.0.0.1:5173/?design=chat&venues=1). The Boston area is already set. Choose **Make a plan** and compare the synthetic options. Use the timing chip to open **Refine** and try a 1 PM start, then use **Estimate my travel**, vote, and **Review choice → Confirm shared plan**. The fixture uses the outing’s local clock and makes no planning-provider calls. The hosted authenticated path requires its existing accounts and configuration.
+Start `npm run dev` and open [the venue demo](http://127.0.0.1:5173/?design=chat&venues=1). The Boston area is already set. Choose **Make a plan** and compare the synthetic options. Use the timing chip to open **Refine** and try a 1 PM start, then use **Where are you starting from?**, vote, and **Review choice → Confirm shared plan**. The fixture uses the outing’s local clock and makes no planning-provider calls. The hosted authenticated path requires its existing accounts and configuration.
 
 ## Boston budget-citation verification
 

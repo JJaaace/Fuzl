@@ -1,7 +1,7 @@
 import { Router, json } from 'express';
 import type { Request,Response } from 'express';
 import { z } from 'zod';
-import { encodedImage,chatRouteInputSchema,chatVenueIdSchema,chatCreateSchema,chatRenameSchema,chatInviteInput,chatJoinSchema,chatSendSchema,chatRequestInput,chatApplySchema,chatMappingSchema,guestTokenSchema,recordId } from '@fuzl/planning';
+import { ROUTE_TTL_MS, personalRouteInputSchema, routeSharingSchema, routeClearSchema, encodedImage,chatRouteInputSchema,chatVenueIdSchema,chatCreateSchema,chatRenameSchema,chatInviteInput,chatJoinSchema,chatSendSchema,chatRequestInput,chatApplySchema,chatMappingSchema,guestTokenSchema,recordId } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import { verifyOrganizer } from '../accounts/auth.js';
 import type { VerifyOrganizer } from '../accounts/auth.js';
@@ -99,6 +99,34 @@ export function chatRouter(options:ChatOptions={}){
   });
   router.post('/threads/:id/requests/:requestId/routes', async (req, res) => {
     const who = await actor(req), threadId = id(req), requestId = parse(recordId, req.params.requestId);
+    if(req.body&&typeof req.body==='object'&&'origin' in req.body){
+      const input=parse(personalRouteInputSchema,req.body);req.body=undefined;
+      const work=await store().preparePersonalRoutes(who,threadId,requestId,input);
+      if(!work){res.json(await store().venueVotes(who,threadId,requestId));return;}
+      const controller=new AbortController(),close=()=>{if(!res.writableEnded)controller.abort();};
+      res.once('close',close);
+      try{
+        const provider=options.venues??chatVenueProvider();
+        if(!provider.personalRoutes)throw new ExtractionError(503,'route_unconfigured','Personal routing is unavailable. Your plan is unchanged.');
+        const calculated=await provider.personalRoutes(input.origin,work.targets,AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]),input.mode,input.resolutionId);
+        if(calculated.kind==='choose-origin'){
+          await store().finishPersonalRoutes(who,threadId,requestId,work.id,undefined,true);
+          res.json({kind:'choose-origin',id:work.id,choices:calculated.choices});return;
+        }
+        const now=(options.now??Date.now)();
+        res.json(await store().finishPersonalRoutes(who,threadId,requestId,work.id,{
+          id:work.id,mode:input.mode,originKind:input.origin.kind,approximate:calculated.approximate,
+          ...(input.origin.kind==='location'?{accuracy:input.origin.accuracy}:{}),
+          checkedAt:new Date(now).toISOString(),expiresAt:new Date(now+ROUTE_TTL_MS).toISOString(),
+          minutes:Object.fromEntries(work.targets.map(({id},i)=>[id,calculated.values[i]?.minutes??null])),
+          meters:Object.fromEntries(work.targets.map(({id},i)=>[id,calculated.values[i]?.meters??null])),
+        }));
+      }catch(error){
+        try{await store().finishPersonalRoutes(who,threadId,requestId,work.id);}catch{/* A newer attempt or revoked membership wins. */}
+        throw error;
+      }finally{res.off('close',close);}
+      return;
+    }
     const input = parse(chatRouteInputSchema, req.body);
     req.body = undefined;
     const {time, targets} = await store().prepareVenueRoutes(who, threadId, requestId);
@@ -110,6 +138,14 @@ export function chatRouter(options:ChatOptions={}){
       if (controller.signal.aborted) return;
       res.json(await store().saveVenueRoutes(who, threadId, requestId, time, Object.fromEntries(targets.map(({id}, i) => [id, values[i] ?? null])), input.shareMinutes, input.mode));
     } finally { res.off('close', close); }
+  });
+  router.put('/threads/:id/requests/:requestId/routes/sharing',async(req,res)=>{
+    const input=parse(routeSharingSchema,req.body);req.body=undefined;
+    res.json(await store().changePersonalRoute(await actor(req),id(req),parse(recordId,req.params.requestId),input.id,input.shared));
+  });
+  router.delete('/threads/:id/requests/:requestId/routes',async(req,res)=>{
+    const input=parse(routeClearSchema,req.body);req.body=undefined;
+    res.json(await store().changePersonalRoute(await actor(req),id(req),parse(recordId,req.params.requestId),input.id));
   });
   router.get('/threads/:id/requests/:requestId',async(req,res)=>res.json(await store().receipt(await actor(req),id(req),parse(recordId,req.params.requestId))));
   router.post('/threads/:id/requests/:requestId/cancel',async(req,res)=>{await planning().cancel(await actor(req),id(req),parse(recordId,req.params.requestId));res.json({ok:true});});

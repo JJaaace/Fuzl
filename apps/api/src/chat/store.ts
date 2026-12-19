@@ -1,10 +1,10 @@
 import { normalizeChatImage } from './images.js';
-import { firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure, overMaximum, routeConflicts, venueEvidence } from './venues.js';
+import { firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure, overMaximum, routeConflicts, venueEvidence, venueRouteTargets } from './venues.js';
 import type { ChatRoutes } from './venues.js';
 import { loadPlaceContext } from '../places/store.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { assessPlaces, chatVenueResponseSchema, nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatFailureSchema, chatDestinationSchema } from '@fuzl/planning';
-import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput, ChatRequestFailure, AnalysisResponse, ChatVenueResults, ChatTravelMode } from '@fuzl/planning';
+import { ROUTE_TTL_MS, ROUTE_PENDING_MS, assessPlaces, chatVenueResponseSchema, nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatFailureSchema, chatDestinationSchema } from '@fuzl/planning';
+import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput, ChatRequestFailure, AnalysisResponse, ChatVenueResults, ChatTravelMode, PersonalRouteInput } from '@fuzl/planning';
 import { Prisma } from '../generated/prisma/client.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { ExtractionError } from '../extraction/errors.js';
@@ -16,7 +16,10 @@ interface VenueReceipt {
   votes?: { memberId: string; optionId: string }[];
   routes?: ChatRoutes;
   routeAttempts?: Record<string, number>;
+  personalRoutes?:Record<string,{id:string;hash:string;time:number;state:'pending'|'choose-origin'|'ready'|'unavailable'|'cancelled';continued?:boolean;recent:number[]}>;
 }
+function liveRoutes(result:VenueReceipt,now:number){return (result.routes??[]).filter(route=>now<
+  (route.expiresAt?Date.parse(route.expiresAt):(result.routeAttempts?.[route.memberId]??0)+ROUTE_TTL_MS));}
 interface RequestFailureReceipt {failure:ChatRequestFailure;extraction?:AnalysisResponse;retriedFrom?:string}
 const denied=()=>new ExtractionError(403,'chat_access_revoked','Conversation access is unavailable, expired or revoked. Your unsent text was kept. Ask the organizer for access.');
 const stale=()=>new ExtractionError(409,'chat_stale','The conversation or plan changed. Refresh and review the current version; nothing was replaced.');
@@ -334,11 +337,21 @@ export class ChatStore {
     }, this.now());
     if (job.contextHash !== context.version) throw stale();
   }
+  private async routableVenues(tx:Prisma.TransactionClient,thread:ThreadRow,job:RequestRow,venues:ChatVenueResults){
+    if(job.state!=='applied')return this.currentVenues(tx,thread,job,venues);
+    const latest=await this.confirmedVenue(tx,thread.id);
+    if(latest?.requestId!==job.id)throw stale();
+    futureWindow(venues.query,venues.timeZone,this.now());
+  }
   async venueVotes(actor: ChatActor, threadId: string, requestId: string) {
     return this.locked(threadId, actor, async (tx, thread, me) => {
       const { job, result, venues } = await this.venueReceipt(tx, thread, requestId);
       const active = new Set(thread.members.filter(member => this.active(member)).map(member => member.id));
       const votes = (result.votes ?? []).filter(vote => active.has(vote.memberId));
+      const routes=liveRoutes(result,this.now()).filter(route=>active.has(route.memberId));
+      const visible=routes.filter(route=>route.shared||route.memberId===me.id);
+      const own=result.personalRoutes?.[me.id];
+      const expired=own&&((own.state==='pending'&&this.now()-own.time>=ROUTE_PENDING_MS)||(own.state==='ready'&&!routes.some(route=>route.memberId===me.id)));
       let current = false;
       if (job.state === 'ready') {
         try {
@@ -351,12 +364,16 @@ export class ChatStore {
       const counts = Object.fromEntries(venues.options.map(option => [
         option.candidate.id, votes.filter(vote => vote.optionId === option.candidate.id).length,
       ]));
+      let canRoute=false;
+      if(me.authSubject){try{await this.routableVenues(tx,thread,job,venues);canRoute=true;}catch(error){if(!(error instanceof ExtractionError)||!['chat_stale','venue_time'].includes(error.code))throw error;}}
       return chatVenueResponseSchema.parse({
         vote: votes.find(vote => vote.memberId === me.id)?.optionId ?? null, counts, canVote: current,
+        canRoute,routeState:own?{id:own.id,state:expired?'expired':own.state}:null,
         blocked: venues.options.filter(option=>routeConflicts(option.candidate.id, result.plan.summary,
-          result.routes ?? [], thread.members.filter(member => active.has(member.id)))).map(option=>option.candidate.id),
-        routes: (result.routes ?? []).filter(route => active.has(route.memberId) && (route.shared || route.memberId === me.id))
-          .map(({memberId, minutes, mode}) => ({memberId, minutes, mode})),
+          visible.filter(route=>route.memberId!==me.id), thread.members.filter(member => active.has(member.id)))).map(option=>option.candidate.id),
+        personalBlocked:venues.options.filter(option=>routeConflicts(option.candidate.id,result.plan.summary,
+          routes.filter(route=>route.memberId===me.id),thread.members.filter(member=>active.has(member.id)))).map(option=>option.candidate.id),
+        routes: visible.map(route=>route.memberId===me.id?route:{memberId:route.memberId,minutes:route.minutes,mode:route.mode}),
       });
     });
   }
@@ -365,7 +382,7 @@ export class ChatStore {
       const {job, result, venues} = await this.venueReceipt(tx, thread, requestId);
       await this.currentVenues(tx, thread, job, venues);
       if (!venues.options.some(option => option.candidate.id === optionId) ||
-        routeConflicts(optionId, result.plan.summary, result.routes ?? [], thread.members.filter(member => this.active(member)))) {
+        routeConflicts(optionId, result.plan.summary, liveRoutes(result,this.now()).filter(route=>route.shared||route.memberId===me.id), thread.members.filter(member => this.active(member)))) {
         throw new ExtractionError(409, 'venue_vote_unavailable', 'That venue is unavailable or conflicts with a firm travel limit.');
       }
       const votes = result.votes ?? [];
@@ -382,6 +399,7 @@ export class ChatStore {
       const {job, result, venues} = await this.venueReceipt(tx, thread, requestId);
       await this.currentVenues(tx, thread, job, venues);
       if (!me.authSubject) throw new ExtractionError(401, 'route_account', 'Sign in to request an approximate driving time.');
+      if(result.personalRoutes?.[me.id])throw new ExtractionError(409,'route_updated','Use the current starting-point controls to change this estimate.');
       const time = this.now();
       if (time - (result.routeAttempts?.[me.id] ?? -Infinity) < 60000) {
         throw new ExtractionError(429, 'route_rate', 'Wait a minute before calculating another starting area.');
@@ -396,12 +414,70 @@ export class ChatStore {
     await this.locked(threadId, actor, async (tx, thread, me) => {
       const {job, result, venues} = await this.venueReceipt(tx, thread, requestId);
       await this.currentVenues(tx, thread, job, venues);
-      if (result.routeAttempts?.[me.id] !== time) throw stale();
+      // An older ZIP-only request must never overwrite the newer personal route flow.
+      if (result.personalRoutes?.[me.id] || result.routeAttempts?.[me.id] !== time) throw stale();
       const routes = [...(result.routes ?? []).filter(route => route.memberId !== me.id), {memberId: me.id, minutes, shared, mode}];
       await tx.chatRequest.update({where: {id: requestId}, data: {result: json({...result, routes})}});
       await tx.chatThread.update({where: {id: threadId}, data: {version: {increment: 1}}});
     });
     return this.venueVotes(actor, threadId, requestId);
+  }
+  async preparePersonalRoutes(actor:ChatActor,threadId:string,requestId:string,input:PersonalRouteInput){
+    return this.locked(threadId,actor,async(tx,thread,me)=>{
+      if(!me.authSubject)throw new ExtractionError(401,'route_account','Sign in to calculate your personal travel estimate.');
+      const {job,result,venues}=await this.venueReceipt(tx,thread,requestId);
+      await this.routableVenues(tx,thread,job,venues);
+      const targets=venueRouteTargets(venues);
+      if(!targets.length)throw new ExtractionError(422,'route_venue_location','These venues need a resolved address and coordinates before travel can be estimated. Your plan is unchanged.');
+      const time=this.now(),hash=digest(JSON.stringify([input.origin,input.mode]));
+      const previous=result.personalRoutes?.[me.id];
+      if(previous?.id===input.submissionId){
+        if(previous.hash!==hash)throw stale();
+        if(previous.state!=='choose-origin'||!input.resolutionId||previous.continued)return null;
+      }else{
+        if(input.previousId!==(previous?.id??null))throw stale();
+        if(previous?.state==='pending'&&time-previous.time<ROUTE_PENDING_MS)throw new ExtractionError(409,'route_pending','Your previous route is still being checked. Check its status or change your starting point explicitly.');
+        if(previous?.hash===hash&&liveRoutes(result,time).some(route=>route.memberId===me.id))return null;
+        if((previous?.recent??[]).filter(at=>time-at<60000).length>=3)throw new ExtractionError(429,'route_rate','Three route attempts were made this minute. Wait before calculating again.');
+      }
+      const recent=(previous?.recent??[]).filter(at=>time-at<60000);
+      const state={id:input.submissionId,hash,time,state:'pending' as const,recent:previous?.id===input.submissionId?recent:[...recent,time],continued:!!input.resolutionId};
+      await tx.chatRequest.update({where:{id:requestId},data:{result:json({...result,
+        personalRoutes:{...result.personalRoutes,[me.id]:state},routes:(result.routes??[]).filter(route=>route.memberId!==me.id),
+      })}});
+      if((result.routes??[]).some(route=>route.memberId===me.id&&route.shared))await tx.chatThread.update({where:{id:threadId},data:{version:{increment:1}}});
+      return {id:input.submissionId,targets};
+    });
+  }
+  async finishPersonalRoutes(actor:ChatActor,threadId:string,requestId:string,id:string,route?:Omit<ChatRoutes[number],'memberId'|'shared'>,choices=false){
+    await this.locked(threadId,actor,async(tx,thread,me)=>{
+      const {job,result,venues}=await this.venueReceipt(tx,thread,requestId);
+      await this.routableVenues(tx,thread,job,venues);
+      const attempt=result.personalRoutes?.[me.id];
+      if(!attempt||attempt.id!==id||attempt.state!=='pending'||this.now()-attempt.time>=ROUTE_PENDING_MS)throw stale();
+      const checked=route?chatVenueResponseSchema.shape.routes.element.parse({...route,memberId:me.id,shared:false}):undefined;
+      const state=route?'ready' as const:choices?'choose-origin' as const:'unavailable' as const;
+      await tx.chatRequest.update({where:{id:requestId},data:{result:json({...result,
+        personalRoutes:{...result.personalRoutes,[me.id]:{...attempt,state}},
+        routes:[...(result.routes??[]).filter(row=>row.memberId!==me.id),...(checked?[checked]:[])],
+      })}});
+    });
+    return this.venueVotes(actor,threadId,requestId);
+  }
+  async changePersonalRoute(actor:ChatActor,threadId:string,requestId:string,id:string,shared?:boolean){
+    await this.locked(threadId,actor,async(tx,thread,me)=>{
+      if(!me.authSubject)throw denied();
+      const {result}=await this.venueReceipt(tx,thread,requestId);
+      const attempt=result.personalRoutes?.[me.id];
+      if(!attempt||attempt.id!==id)throw stale();
+      if(shared!==undefined&&!liveRoutes(result,this.now()).some(route=>route.memberId===me.id))throw stale();
+      await tx.chatRequest.update({where:{id:requestId},data:{result:json({...result,
+        personalRoutes:{...result.personalRoutes,[me.id]:{...attempt,state:shared===undefined?'cancelled':attempt.state}},
+        routes:(result.routes??[]).flatMap(route=>route.memberId!==me.id?[route]:shared===undefined?[]:[{...route,shared}]),
+      })}});
+      await tx.chatThread.update({where:{id:threadId},data:{version:{increment:1}}});
+    });
+    return this.venueVotes(actor,threadId,requestId);
   }
   async apply(actor:ChatActor,id:string,jobId:string,input:ChatApply){return this.locked(id,actor,async(tx,t,me)=>{
     this.owner(t,me);const job=await tx.chatRequest.findFirst({where:{id:jobId,threadId:id,kind:'plan'}});if(job?.state==='applied'&&(job.result as {acceptedHash?:string})?.acceptedHash===digest(JSON.stringify(input)))return{sessionId:t.sessionId,revision:job.sessionRevision+1};if(!job||job.state!=='ready'||job.contentVersion!==t.contentVersion||job.sharedVersion!==t.sharedVersion||input.contentVersion!==t.contentVersion||input.sharedVersion!==t.sharedVersion)throw stale();
@@ -432,8 +508,8 @@ export class ChatStore {
       const people = t.members.filter(member => this.active(member));
       if (!check || check.status === 'does-not-fit' || firmBudgetConflict(option.candidate, checking) || firmStartConflict(venues.query, checking) || knownVenueClosure(option.candidate,venues.query,this.now()) ||
         latestContext.privateSpending.some(limit=>limit.state==='known'&&overMaximum(option.candidate,limit)) ||
-        routeConflicts(option.candidate.id, checking, receipt.routes ?? [], people) ||
-        routeConflicts(option.candidate.id, result.plan.summary, receipt.routes ?? [], people)) {
+        routeConflicts(option.candidate.id, checking, liveRoutes(receipt,this.now()), people) ||
+        routeConflicts(option.candidate.id, result.plan.summary, liveRoutes(receipt,this.now()), people)) {
         throw new ExtractionError(422, 'venue_firm_conflict', 'This venue conflicts with a current firm requirement. Review the constraints before choosing.');
       }
       chosen = { ...venues, selected: option.candidate.id };

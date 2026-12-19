@@ -245,7 +245,8 @@ test('native venue comparison uses real store boundaries for votes, private rout
   t.after(()=>db.$disconnect());
   const {demoPlaces, chatVenueResponseSchema, chatVenueIntentSchema}=await import('@fuzl/planning');
   const owner={subject:crypto.randomUUID()},friend={subject:crypto.randomUUID()},stranger={subject:crypto.randomUUID()};
-  const now=Date.parse('2030-01-10T00:00:00Z'),store=new ChatStore(db,()=>now),owners=new OrganizerStore(db);
+  let now=Date.parse('2030-01-10T00:00:00Z');
+  const store=new ChatStore(db,()=>now),owners=new OrganizerStore(db);
   const group=await owners.createGroup(owner.subject,{name:'Synthetic venue check',aliases:[]});
   const id=await store.create(owner.subject,{creationId:crypto.randomUUID(),groupId:group.id,title:'Venue test',displayName:'Alex'});
   const invitation=key();
@@ -258,7 +259,7 @@ test('native venue comparison uses real store boundaries for votes, private rout
   const message=await store.send(owner,id,{submissionId:crypto.randomUUID(),text:'Bowling? My firm limit is USD 25 per person.'});
   await store.send(friend,id,{submissionId:crypto.randomUUID(),text:'Could do bowling, at most 20 minutes driving.'});
   const before=await store.thread(owner,id);
-  let searches=0, resolutions=0, extractions=0;
+  let searches=0, resolutions=0, extractions=0,personalCalls=0;
   const fixtureFor=(requested:{area:string; radiusKm:number;category:'any'})=>demoPlaces({...requested,date:null,start:null,end:null,timeZone:null},new Date(now).toISOString());
   const chatOptions = {
     store:()=>store, now:()=>now,
@@ -278,6 +279,12 @@ test('native venue comparison uses real store boundaries for votes, private rout
         return {area,candidates:found.candidates.map(candidate=>({...candidate,source:'geoapify' as const}))};
       },
       driveTimes:async()=>[21,null],
+      personalRoutes:async(origin,targets,_signal,mode)=>{
+        personalCalls++;
+        if(origin.kind==='area')throw new ExtractionError(502,'places_http','Synthetic route provider failure.');
+        const base=origin.kind==='zip'?(origin.text==='02108'?10:15):30;
+        return {kind:'routes' as const,approximate:origin.kind!=='address',values:targets.map((_,index)=>({minutes:index===2?null:base+(mode==='walk'?20:0),meters:index===2?null:2200}))};
+      },
     },
   } satisfies ChatOptions;
   const planner=new ChatPlanner(store,chatOptions.extract,chatOptions.checkAI,chatOptions.now,
@@ -308,8 +315,9 @@ test('native venue comparison uses real store boundaries for votes, private rout
   await assert.rejects(store.prepareVenueRoutes(friend,id,receipt.id),{code:'route_rate'});
   state=await store.venueVotes(owner,id,receipt.id);
   assert.equal(state.counts[first],0);assert.equal(state.counts[second],1);
-  assert.equal(state.routes.length,0);assert.ok(state.blocked.includes(first));
+  assert.equal(state.routes.length,0);assert.ok(!state.blocked.includes(first),'A private route cannot become an organizer-visible group label');
   assert.equal((await store.venueVotes(friend,id,receipt.id)).routes[0].memberId,member.memberId);
+  assert.ok((await store.venueVotes(friend,id,receipt.id)).personalBlocked.includes(first));
   const payload={contentVersion:before.contentVersion,sharedVersion:before.sharedVersion,summary:receipt.plan.summary,approved:true as const};
   await assert.rejects(store.apply(owner,id,receipt.id,{...payload,venueId:first}),{code:'venue_firm_conflict'});
   await assert.rejects(store.apply(friend,id,receipt.id,{...payload,venueId:second}));
@@ -370,6 +378,78 @@ test('native venue comparison uses real store boundaries for votes, private rout
     assert.equal(tallies.counts[second],2);
     assert.equal(tallies.vote,second);
   }
+
+  const routeEndpoint=`${endpoint}/requests/${newReceipt.id}`;
+  const routeStatus=async(headers=organizerHeaders)=>chatVenueResponseSchema.parse(await(await fetch(routeEndpoint+'/venues',{headers})).json());
+  const originRequest=async(headers:typeof organizerHeaders,origin:import('@fuzl/planning').RouteOrigin,mode:'drive'|'walk'|'bicycle'='drive')=>{
+    const current=await routeStatus(headers);
+    return {submissionId:crypto.randomUUID(),previousId:current.routeState?.id??null,origin,mode};
+  };
+  const ownerRoute=await originRequest(organizerHeaders,{kind:'zip',text:'02108'});
+  const postRoute=(headers:typeof organizerHeaders,body:unknown)=>fetch(routeEndpoint+'/routes',{method:'POST',headers,body:JSON.stringify(body)});
+  assert.equal((await postRoute(organizerHeaders,ownerRoute)).status,200);
+  assert.equal(personalCalls,1);
+  assert.equal((await postRoute(organizerHeaders,ownerRoute)).status,200);
+  const duplicate={...ownerRoute,submissionId:crypto.randomUUID(),previousId:ownerRoute.submissionId};
+  assert.equal((await postRoute(organizerHeaders,duplicate)).status,200);
+  assert.equal(personalCalls,1,'Replaying the nonce or same valid origin never calls routing again');
+  await assert.rejects(store.prepareVenueRoutes(owner,id,newReceipt.id),{code:'route_updated'});
+  await assert.rejects(store.saveVenueRoutes(owner,id,newReceipt.id,now,{[first]:99},true),{code:'chat_stale'});
+  const friendRoute=await originRequest(friendHeaders,{kind:'zip',text:'02445'});
+  assert.equal((await postRoute(friendHeaders,friendRoute)).status,200);
+  assert.equal((await routeStatus()).routes[0].minutes[first],10);
+  assert.equal((await routeStatus(friendHeaders)).routes[0].minutes[first],15);
+  assert.equal((await routeStatus()).routes.length,1,'Organizer sees only their own private estimate');
+  assert.equal((await routeStatus(friendHeaders)).routes.length,1);
+  assert.equal((await postRoute(organizerHeaders,{...ownerRoute,memberId:member.memberId})).status,400);
+  assert.equal((await postRoute({...organizerHeaders,Authorization:'Bearer synthetic-foreign-token'},ownerRoute)).status,403);
+  assert.equal((await fetch(routeEndpoint+'/routes',{method:'POST',headers:{...guestHeaders,'Content-Type':'application/json'},body:JSON.stringify(friendRoute)})).status,401);
+  const walking=await originRequest(organizerHeaders,{kind:'zip',text:'02108'},'walk');
+  assert.equal((await postRoute(organizerHeaders,walking)).status,200);
+  assert.equal((await routeStatus()).routes[0].mode,'walk');
+  assert.equal((await routeStatus()).routes[0].minutes[first],30);
+  const device=await originRequest(friendHeaders,{kind:'location',lat:42.41234567,lon:-71.11234567,accuracy:750});
+  assert.equal((await postRoute(friendHeaders,device)).status,200);
+  const mine=await routeStatus(friendHeaders),notMine=await routeStatus();
+  assert.ok(mine.personalBlocked.includes(first));assert.ok(!notMine.blocked.includes(first));
+  assert.ok(!notMine.routes.some(route=>route.memberId===member.memberId));
+  const share=async(headers:typeof organizerHeaders,id:string,shared:boolean)=>fetch(routeEndpoint+'/routes/sharing',{method:'PUT',headers,body:JSON.stringify({id,shared})});
+  const callsBeforeShare=personalCalls;
+  assert.equal((await share(organizerHeaders,device.submissionId,true)).status,409,'An organizer cannot change another member’s private route');
+  assert.equal((await share(friendHeaders,device.submissionId,true)).status,200);
+  const sharedRoute=(await routeStatus()).routes.find(route=>route.memberId===member.memberId)!;
+  assert.equal(sharedRoute.minutes[first],30);assert.ok(!('accuracy' in sharedRoute)&&!('originKind' in sharedRoute)&&!('meters' in sharedRoute));
+  assert.ok((await routeStatus()).blocked.includes(first));
+  assert.equal((await share(friendHeaders,device.submissionId,false)).status,200);
+  assert.equal(personalCalls,callsBeforeShare,'Sharing never routes again');
+  const storedRoutes=(await db.chatRequest.findUniqueOrThrow({where:{id:newReceipt.id}})).result as {routes:unknown;personalRoutes:unknown};
+  const privateJSON=JSON.stringify([storedRoutes.routes,storedRoutes.personalRoutes]);
+  assert.ok(!privateJSON.includes('42.41234567')&&!privateJSON.includes('-71.11234567'));
+  const failure=await originRequest(organizerHeaders,{kind:'area',text:'PRIVATE ORIGIN CANARY'});
+  assert.equal((await postRoute(organizerHeaders,failure)).status,502);
+  const failedTravel=await routeStatus();
+  assert.equal(failedTravel.routeState?.state,'unavailable');assert.equal(failedTravel.routes.length,0);
+  const callsAfterFailure=personalCalls;
+  assert.equal((await postRoute(organizerHeaders,failure)).status,200);
+  assert.equal(personalCalls,callsAfterFailure,'A failed request is read, not retried automatically');
+  assert.ok(!JSON.stringify((await db.chatRequest.findUniqueOrThrow({where:{id:newReceipt.id}})).result).includes('PRIVATE ORIGIN CANARY'));
+  now+=60001;
+  const pendingInput=await originRequest(friendHeaders,{kind:'zip',text:'02108'});
+  assert.ok(await store.preparePersonalRoutes(friend,id,newReceipt.id,pendingInput));
+  assert.equal(await store.preparePersonalRoutes(friend,id,newReceipt.id,pendingInput),null);
+  await store.changePersonalRoute(friend,id,newReceipt.id,pendingInput.submissionId);
+  const replacement={...pendingInput,submissionId:crypto.randomUUID(),previousId:pendingInput.submissionId,mode:'bicycle' as const};
+  assert.ok(await store.preparePersonalRoutes(friend,id,newReceipt.id,replacement));
+  await assert.rejects(store.finishPersonalRoutes(friend,id,newReceipt.id,pendingInput.submissionId),{code:'chat_stale'});
+  await store.finishPersonalRoutes(friend,id,newReceipt.id,replacement.submissionId,{id:replacement.submissionId,mode:'bicycle',originKind:'zip',checkedAt:new Date(now).toISOString(),expiresAt:new Date(now+900000).toISOString(),minutes:{[first]:12,[second]:null}});
+  assert.equal((await routeStatus(friendHeaders)).routes[0].mode,'bicycle');
+  now+=900001;
+  assert.equal((await routeStatus(friendHeaders)).routes.length,0);
+  assert.equal((await routeStatus(friendHeaders)).routeState?.state,'expired');
+  const unchanged=await store.thread(owner,id);
+  assert.equal(unchanged.sharedVersion,asOrganizer.sharedVersion);
+  assert.deepEqual(unchanged.confirmedVenue,asOrganizer.confirmedVenue);
+  assert.equal((await routeStatus()).counts[second],2);
 
   await store.send(owner,id,{submissionId:crypto.randomUUID(),text:'Keep my previous spending limit.'});
   const beforeRejection=await store.thread(owner,id);

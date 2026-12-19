@@ -1,3 +1,15 @@
+## Personal venue travel (December 18, 2026)
+
+Implemented a deliberate **Use my current location** snapshot and manual ZIP/neighborhood/optional address fallback in Plan, reusing Geoapify driving/walking/cycling. Each signed-in member sees their own per-option minutes and available route distance. Approximation/accuracy and provider failures remain explicit. Remembering an origin in this tab and sharing minutes are separate opt-ins. No raw origin/coordinates are saved on the server, sent to Gemini or exposed to members. Effective corrected venue geometry is used; unresolved/conflicting geometry cannot inherit old coordinates.
+
+Found and fixed the existing private-route side channel in group-visible blocked labels. Only the viewer's own conflicts and explicitly shared route checks are returned. Server confirmation still enforces known firm travel limits. Personal requests have nonce/status recovery, previous-attempt and stale-response protection, 15-minute cache expiry, bounded attempts and no automatic provider calls on render/navigation/reload. Existing confirmed plans, voting and tallies are preserved. No migration, service or dependency added.
+
+Verification: **470 offline tests passed** (19 DB-only skips), **105 disposable PostgreSQL checks passed**, types, lint and production builds passed. Chrome MCP and local Playwright WebKit inspected 1280×900 and 390×844 fixtures: different members saw 10/15 minutes for the same venue, voting still counted two responses, mode changes invalidated local values, ambiguity required selection, failures recovered deliberately, and device snapshot/approximate/permission fallback paths worked. No console errors, unexpected failed requests or horizontal overflow were observed. A stale-GET regression protects the latest route. WebKit's microsecond timestamp compatibility and native select sizing were diagnosed in the running browser and corrected. Screenshots under ignored `artifacts/beta/personal-travel/` were visually inspected.
+
+These are synthetic provider/identity/browser-location fixtures and disposable database checks. **No live Geoapify/Gemini call or hosted travel acceptance ran.** Real Safari/OS permission dialogs, physical phone keyboard behavior and two-account hosted cache/sharing remain pending. The prior user-reported live voting behavior is historical evidence, not rerun here. Curated Boston photo coverage is unchanged. [Privacy, implementation, demo clicks and later bounded acceptance](PERSONAL_TRAVEL.md).
+
+---
+
 ## Recommendation relevance (December 18, 2026)
 
 User-reported hosted progress: live venue options appeared and both accounts changed votes with matching updates without reload. Preserve that behavior and the existing confirmed outing. No new live planning or discovery request ran during this implementation.

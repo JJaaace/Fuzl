@@ -1,0 +1,45 @@
+# Personal travel on venue cards
+
+From a conversation's **Plan** tab, open **Where are you starting from?** or **Add your starting point** on a venue. **Use my current location** is the primary option. It requests one browser location snapshot only after a click. It does not track movement. **Refresh current location** takes another deliberate snapshot; the departure point can instead be a ZIP, neighborhood/city, or optional address. Driving, walking and cycling reuse the existing Geoapify Route Matrix adapter.
+
+A starting point is optional for joining, planning and voting. Personal routing currently requires a signed-in conversation member. Browser-only guests retain voting access without providing an address. Device location needs HTTPS or loopback (`http://127.0.0.1:5173`); a plain HTTP LAN preview offers manual entry. Denial, timeout, unavailable location and an excessively coarse snapshot offer manual entry. Device accuracy above 250 m is labelled approximate; above 10 km is rejected rather than routed. These thresholds are application heuristics, not accuracy guarantees.
+
+ZIPs retain leading zeros and route from the geocoded ZIP center. Free-text origins always require the member to confirm a matching location before routing; Fuzl never silently chooses a city. A low-confidence/non-building address match remains approximate. Cards show **About 10 min driving**, the origin's approximation label, and route distance when supplied. No route is **Add your starting point**; a missing matrix cell or failed provider call stays unavailable, never a guessed time. Matrix times are one-way estimates without a live-traffic promise. [Geoapify matrix](https://apidocs.geoapify.com/docs/route-matrix/) · [geocoding](https://apidocs.geoapify.com/docs/geocoding/forward-geocoding/) · [browser location snapshots](https://developer.mozilla.org/en-US/docs/Web/API/Geolocation/getCurrentPosition).
+
+## Privacy and lifetime
+
+- The server verifies account membership, derives the member ID, and scopes reads/writes to that member. A caller cannot select another member ID. Group-visible travel contains only explicitly shared minutes and mode, not distance, accuracy, origin type or coordinates.
+- Origins go only to the backend and Geoapify for this action. They are excluded from chat messages, shared plans, Gemini inputs and routine diagnostics. Raw origin/address/coordinates are not saved in PostgreSQL. The private request receipt keeps a digest for deduplication, request status, mode, minutes, optional distance, approximation/accuracy and expiry metadata. Expired numbers are omitted from responses; receipt metadata is not physically deleted at expiry.
+- Default origins live only in component memory. **Remember this starting point in this tab** explicitly opts into `sessionStorage`, separate from **Share my estimated travel minutes with this chat**. Remembering clears on account change/sign-out using existing cleanup; **Forget remembered starting point** removes it deliberately. No permanent address/profile storage was added. Browsers may retain session storage during tab restoration.
+- Sharing starts off for each new calculation. Only explicitly shared numbers can affect group-visible travel labels. A person's own firm limit is compared with their own supported estimate. Unknown/private travel never proves everyone fits. Server confirmation continues to enforce known firm conflicts without disclosing the private limit, owner or minutes.
+- A form change hides old numbers in that view; it is a draft until **Estimate** or **Use my current location** is submitted. Submission invalidates the old server estimate before routing. **Change starting point** removes the old estimate explicitly. Sharing never triggers routing.
+
+## Requests and recovery
+
+Each calculation has an idempotent submission ID and previous-attempt ID. Repeated IDs return status; an unchanged origin/mode with a valid cached route reuses it. Concurrent pending work blocks another calculation. A changed or cancelled attempt cannot be overwritten by an older completion. Legacy ZIP-only submissions cannot overwrite a newer personal-route receipt. No provider request occurs on render, navigation, status reads or reload.
+
+Results expire after **15 minutes**, including previously shared minutes. The client refreshes status at expiry without routing. A provider call has a **15-second** timeout; a pending receipt expires after **45 seconds**. Status recovery is read-only. A definite failure becomes unavailable; retries require another deliberate action. At most **three new attempts per member/comparison/minute**, at most three venue targets and no automatic provider retry or paid fallback. Device coordinates take one matrix request; a ZIP takes geocoding + matrix; free text takes one geocode for choices, then one confirming geocode + matrix. If the choice changes, it stops.
+
+Configuration reuses existing `VENUE_SEARCH_ENABLED=true` and private backend `GEOAPIFY_API_KEY`. No new provider, credential, dependency or migration. Effective corrected venue coordinates are used; an unresolved address conflict, changed listing or missing effective coordinates cannot inherit the old route target.
+
+## Verification — December 18, 2026
+
+Typecheck, lint and builds passed, alongside **470 offline tests** (19 database-only skips) and **105 disposable PostgreSQL checks**. Synthetic fixtures and disposable PostgreSQL verified different origins yielding **10 vs 15 minutes** for the same venue; own-only responses and explicit sharing; group/member isolation; firm mode-aware limits; cache/nonce deduplication; stale completions; cancellation/expiry; provider failure; and preservation of existing confirmation/tallies. Offline adapter tests validate indexed matrix time/distance, missing cells, leading-zero ZIP contracts, private geocode choices, malformed responses and quota errors. Location tests cover one snapshot, permissions, unavailable/timeout, invalid/old/low-accuracy positions and safe policy-error handling.
+
+Chrome through `fuzl_playwright` and local Playwright WebKit exercised the rendered fixture at **1280×900** and **390×844**. Both checked two identities, votes, mode changes, route failure/retry, private ambiguity confirmation, a browser-emulated location snapshot, approximate location and injected denial/unavailable/timeout fallbacks, reduced motion and input focus. No horizontal overflow, console errors or unexpected failed requests were observed. Screenshots were visually inspected under ignored `artifacts/beta/personal-travel/`.
+
+WebKit's installed test runtime returned the emulated position timestamp in microseconds. Fuzl accepts that conversion only when it yields a plausibly recent snapshot; stale/invalid timestamps remain rejected. Standard browser timestamps are milliseconds. This compatibility case has a regression; it is not evidence of physical Safari GPS behavior.
+
+No live Geoapify/Gemini request, hosted account mutation, hosted travel acceptance or real phone keyboard test ran. Real Safari location permissions, OS approximate-location behavior and a physical phone's keyboard/scrolling remain pending. Curated Boston photos and admission evidence remain limited to their exact matches; this feature adds no photo coverage.
+
+## Local demo
+
+1. Run `npm run dev`; open `http://127.0.0.1:5173/?design=chat&venues=1&relevance=open`.
+2. Choose **Make a plan** (synthetic, no provider). Open **Where are you starting from?**. Try **Use my current location**, or manual ZIP `02108` → **Estimate** for 10 fixture minutes on the first option.
+3. Expand **Local demo · simulated chat**, switch to **Sam · signed-in venue fixture**, then **Plan**. Enter `02445` for 15 minutes on that same option. Alex's private minutes are not shown.
+4. Change Walking/Cycling and explicitly estimate again. Try a neighborhood to see private confirmation choices. Set **Simulated routing → Unavailable**, submit a changed origin, then restore **Available** and retry deliberately.
+5. Separately opt into sharing and switch actors to see only shared minutes. Vote/change votes and confirm through the existing organizer preview. Starting-point actions never replace the confirmed plan.
+
+## Later bounded hosted acceptance (not run)
+
+Use the existing two-account chat and its loaded venue comparison; do not generate another plan merely to test travel. Record the current confirmed revision first. Each signed-in member may deliberately submit one approximate starting area and mode (at most two ZIP geocodes + two matrices total); compare personal cards, verify the other person's private route is absent, then explicitly share/unshare minutes without new provider calls. Reload both accounts to verify cached values and matching votes, and verify the confirmed plan/revision remains unchanged. Stop on a provider failure and inspect the receipt; do not retry automatically. Real permission/device testing can be a separate explicit snapshot acceptance rather than an extra unbounded request.

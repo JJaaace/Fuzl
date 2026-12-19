@@ -1,13 +1,14 @@
-import { demoPlaces, evaluatePlaces, chatVenueResponseSchema, suggestVenueTime, venueActivityIntent, selectRelevantVenues, venueRelevanceFixture } from '@fuzl/planning';
+import { demoPlaces, evaluatePlaces, chatVenueResponseSchema, personalRouteInputSchema, ROUTE_TTL_MS, suggestVenueTime, venueActivityIntent, selectRelevantVenues, venueRelevanceFixture } from '@fuzl/planning';
 import type { VenueScenario } from '@fuzl/planning';
 import { newRecordId } from '@fuzl/planning';
 import { examples,emptySummary,answerRecordedPlan,assessIdeaOptions,manualPlaces,ideaChoices,supportingSummary } from '@fuzl/planning';
-import type { ChatAttachment,ChatMention,ChatThread,ChatTravelMode,ChatMessage,ChatRequest,ChatRequestInput,ChatPlan,PlanningSummary,SavedSession } from '@fuzl/planning';
+import type { ChatAttachment,ChatMention,ChatThread,ChatMessage,ChatRequest,ChatRequestInput,ChatPlan,PlanningSummary,SavedSession } from '@fuzl/planning';
 import type { ChatClient } from './client';
 import { ChatFailure } from './client';
 import { ballotDemo } from '../ballots/demo';
 import { planDemo } from '../plans/demo';
 export const demoThreadId='a1111111-1111-4111-8111-111111111111',groupId='b1111111-1111-4111-8111-111111111111',sessionId='c1111111-1111-4111-8111-111111111111';
+type FixtureRoute=Omit<ReturnType<typeof chatVenueResponseSchema.parse>['routes'][number],'memberId'>&{shared:boolean};
 const ids=['d1111111-1111-4111-8111-111111111111','d2222222-2222-4222-8222-222222222222','d3333333-3333-4333-8333-333333333333'];
 export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueScenario){
   const scenarioSummary=scenario?venueRelevanceFixture(scenario):null;
@@ -29,9 +30,11 @@ export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueSce
   const messages:ChatMessage[]=sources.map(source=>({id:newRecordId(),submissionId:newRecordId(),memberId:ids[Number(source.speakerId.slice(1))],author:examples[1].summary.participants[Number(source.speakerId.slice(1))].name!,kind:'person',sequence:++sequence,changeVersion:version,text:source.text.replace(/^\w+:\s*/,''),createdAt:new Date(Date.now()-(sources.length+1-sequence)*60000).toISOString(),deleted:false,requestId:null}));
   const pictures=new Map<string,{base64:string;messageId:string}>();
   const venueVotes = new Map<string, Map<string, string>>();
-  const venueMinutes = new Map<string, Map<string, { shared: boolean; mode?:ChatTravelMode; minutes: Record<string, number | null> }>>();
+  const venueMinutes = new Map<string, Map<string, FixtureRoute>>();
+  const routeStates=new Map<string,{id:string;key:string;state:'pending'|'choose-origin'|'ready'|'unavailable'|'cancelled'}>();
+  let routeCalls=0,routeMode:'success'|'error'|'slow'='success';
   const requests:ChatRequest[]=[],watchers=new Set<(version:number)=>void>(),listeners=new Set<()=>void>();
-  const members=ids.map((id,i)=>({id,name:['Alex','Sam','Jordan'][i],role:i===0?'organizer' as const:'member' as const,identity:i===0?'account' as const:'guest' as const,active:true,canAI:i===0,planningParticipantId:null}));
+  const members=ids.map((id,i)=>({id,name:['Alex','Sam','Jordan'][i],role:i===0?'organizer' as const:'member' as const,identity:i===0||venuesDemo&&i===1?'account' as const:'guest' as const,active:true,canAI:i===0,planningParticipantId:null}));
   function notify(){for(const callback of watchers)callback(version);for(const listener of listeners)listener();}
   const session=():SavedSession=>({id:sessionId,groupId,title,revision:sharedVersion+1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),payload:{title,summaryVersion:1,origin:'sample',summary:supportingSummary(shared),provenance:[]}});
   function authored():{plan:ChatPlan;sourceMessages:Record<string,string>}{
@@ -83,19 +86,57 @@ export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueSce
         const venues = request?.plan?.venues;
         if (request && venues?.kind === 'venues' && ['venues', 'vote', 'routes'].includes(parts[4] ?? '')) {
           const votes = venueVotes.get(request.id) ?? new Map<string, string>();
-          const routes = venueMinutes.get(request.id) ?? new Map<string, {shared:boolean;mode?:ChatTravelMode;minutes:Record<string,number|null>}>();
+          const routes = venueMinutes.get(request.id) ?? new Map<string,FixtureRoute>();
+          const routeKey=request.id+':'+ids[actor];
           if (parts[4] === 'vote') {
             votes.set(ids[actor], String(body.optionId)); venueVotes.set(request.id, votes); version++; notify();
           }
           if (parts[4] === 'routes') {
-            routes.set(ids[actor], {shared: body.shareMinutes === true, mode: body.mode==='walk'||body.mode==='bicycle'?body.mode:'drive', minutes: Object.fromEntries(
-              venues.options.map((option,index)=>[option.candidate.id,[12,16,9][index] + actor]),
-            )}); venueMinutes.set(request.id, routes); version++; notify();
+            const previous=routeStates.get(routeKey);
+            if(method==='DELETE'){
+              if(!previous||previous.id!==body.id)throw new ChatFailure('Stale fixture route',409);
+              routes.delete(ids[actor]);routeStates.set(routeKey,{...previous,state:'cancelled'});
+            }else if(parts[5]==='sharing'){
+              const own=routes.get(ids[actor]);if(!own||own.id!==body.id)throw new ChatFailure('Stale fixture route',409);
+              routes.set(ids[actor],{...own,shared:body.shared===true});
+            }else if(body.origin){
+              const input=personalRouteInputSchema.parse(body),key=JSON.stringify([input.origin,input.mode]);
+              const own=routes.get(ids[actor]);
+              if(!(previous?.key===key&&own&&Date.parse(own.expiresAt??'')>Date.now())){
+                if(previous?.id!==input.submissionId||previous.state==='choose-origin'&&input.resolutionId){
+                  routeCalls++;routes.delete(ids[actor]);venueMinutes.set(request.id,routes);
+                  routeStates.set(routeKey,{id:input.submissionId,key,state:'pending'});
+                  await new Promise(resolve=>setTimeout(resolve,routeMode==='slow'?400:delay));
+                  if(routeMode==='error'){
+                    routeStates.set(routeKey,{id:input.submissionId,key,state:'unavailable'});
+                    throw new ChatFailure('Synthetic routing is unavailable. No provider was called.',502,undefined,'places_http');
+                  }
+                  if(input.origin.kind==='area'||input.origin.kind==='address'){
+                    if(!input.resolutionId){routeStates.set(routeKey,{id:input.submissionId,key,state:'choose-origin'});return {kind:'choose-origin',id:input.submissionId,choices:[{id:'1'.repeat(64),label:'Synthetic Back Bay, Boston, MA'},{id:'2'.repeat(64),label:'Synthetic Downtown, Brookline, MA'}]} as T;}
+                  }
+                  const base=input.origin.kind==='zip'?(input.origin.text==='02108'?10:15):input.origin.kind==='location'?12:11;
+                  const factor=input.mode==='drive'?1:input.mode==='walk'?3:2;
+                  routes.set(ids[actor],{id:input.submissionId,shared:false,mode:input.mode,originKind:input.origin.kind,approximate:input.origin.kind==='location'?input.origin.accuracy>250:input.origin.kind!=='address',
+                    ...(input.origin.kind==='location'?{accuracy:input.origin.accuracy}:{}),checkedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+ROUTE_TTL_MS).toISOString(),
+                    minutes:Object.fromEntries(venues.options.map((option,index)=>[option.candidate.id,(base+index*4)*factor])),
+                    meters:Object.fromEntries(venues.options.map((option,index)=>[option.candidate.id,(base+index*4)*350])),
+                  });
+                  routeStates.set(routeKey,{id:input.submissionId,key,state:'ready'});
+                }
+              }
+            }else{
+              routes.set(ids[actor], {shared: body.shareMinutes === true, mode: body.mode==='walk'||body.mode==='bicycle'?body.mode:'drive', minutes: Object.fromEntries(
+                venues.options.map((option,index)=>[option.candidate.id,[12,16,9][index] + actor]),
+              )});
+            }
+            venueMinutes.set(request.id,routes);version++;notify();
           }
+          const state=routeStates.get(routeKey);
           return chatVenueResponseSchema.parse({
-            vote:votes.get(ids[actor])??null, canVote:request.state==='ready',
+            vote:votes.get(ids[actor])??null, canVote:request.state==='ready',canRoute:members[actor].identity==='account'&&['ready','applied'].includes(request.state),
+            routeState:state?{id:state.id,state:state.state}:null,
             counts:Object.fromEntries(venues.options.map(option=>[option.candidate.id,[...votes.values()].filter(value=>value===option.candidate.id).length])),
-            routes:[...routes].filter(([memberId,route])=>memberId===ids[actor]||route.shared).map(([memberId,route])=>({memberId,minutes:route.minutes,mode:route.mode})),
+            routes:[...routes].filter(([memberId,route])=>(memberId===ids[actor]||route.shared)&&(!route.expiresAt||Date.parse(route.expiresAt)>Date.now())).map(([memberId,route])=>memberId===ids[actor]?{memberId,...route}:{memberId,minutes:route.minutes,mode:route.mode}),
           }) as T;
         }
         if(parts[4]==='cancel'){if(request&&request.memberId===ids[actor])request.state='cancelled';version++;notify();return{ok:true} as T;}
@@ -180,5 +221,5 @@ export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueSce
     },
     async watch(_id,onVersion,onStatus,signal){const update=(v:number)=>{onStatus(members[actor].active?(offline?'reconnecting':'live'):'revoked');if(!offline)onVersion(v);};watchers.add(update);update(version);await new Promise<void>(resolve=>signal.addEventListener('abort',()=>{watchers.delete(update);resolve();},{once:true}));}
   });
-  return{client,session,ballots,plans,get voteToken(){return voteToken;},get planToken(){return planToken;},setMode:(value:typeof mode)=>{mode=value;},offline:()=>{offline=!offline;notify();return offline;},availabilityChange:async()=>{await client(1).call(`/threads/${demoThreadId}/messages`,'POST',{submissionId:newRecordId(),text:'I may only be free after 8 PM; the exact Friday is still unknown.'});},subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>{listeners.delete(listener);};}};
+  return{client,session,ballots,plans,get routeCalls(){return routeCalls;},setRouteMode:(value:typeof routeMode)=>{routeMode=value;},get voteToken(){return voteToken;},get planToken(){return planToken;},setMode:(value:typeof mode)=>{mode=value;},offline:()=>{offline=!offline;notify();return offline;},availabilityChange:async()=>{await client(1).call(`/threads/${demoThreadId}/messages`,'POST',{submissionId:newRecordId(),text:'I may only be free after 8 PM; the exact Friday is still unknown.'});},subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>{listeners.delete(listener);};}};
 }

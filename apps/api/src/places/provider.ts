@@ -1,12 +1,15 @@
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import { candidateSchema, unknownHours, unknownPrice, normalizePlaceName, parseUsArea, usState, zoneSchema } from '@fuzl/planning';
-import type { AreaChoice, ChatTravelMode, PlaceCandidate, PlaceQuery, PlaceDiscovery } from '@fuzl/planning';
+import type { AreaChoice, ChatTravelMode, PlaceCandidate, PlaceQuery, PlaceDiscovery, RouteOrigin } from '@fuzl/planning';
 import { ExtractionError } from '../extraction/errors.js';
 export interface VenueProvider { search(query: Pick<PlaceQuery, 'area' | 'radiusKm' | 'category' | 'resolutionId'>, signal: AbortSignal): Promise<PlaceDiscovery> }
 const categories = { any: 'leisure.park,entertainment.museum,catering.restaurant,catering.cafe,entertainment.bowling_alley', park: 'leisure.park', museum: 'entertainment.museum', restaurant: 'catering.restaurant', cafe: 'catering.cafe', bowling: 'entertainment.bowling_alley' };
 const upstream = () => new ExtractionError(502, 'places_invalid_response', 'The venue provider returned unsupported location or place data. No demo results were substituted.');
 const placeProperties = z.object({ place_id: z.string().min(1).max(300), name: z.string().min(1).max(160), formatted: z.string().max(300).nullish(), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), categories: z.array(z.string()).optional(), city: z.string().max(100).nullish(), town: z.string().max(100).nullish(), village: z.string().max(100).nullish(), municipality: z.string().max(100).nullish(), state: z.string().max(100).nullish(), state_code: z.string().max(100).nullish(), timezone: z.object({ name: z.string() }).nullish() });
 const geoResult = z.object({ formatted: z.string().min(1).max(300), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), country_code: z.literal('us'), result_type: z.enum(['unknown', 'amenity', 'building', 'street', 'suburb', 'district', 'postcode', 'city', 'county', 'state', 'country']), place_id: z.string().max(300).optional(), city: z.string().nullish(), town: z.string().nullish(), village: z.string().nullish(), municipality: z.string().nullish(), suburb: z.string().nullish(), district: z.string().nullish(), name: z.string().nullish(), state: z.string().nullish(), state_code: z.string().nullish(), postcode: z.string().nullish(), timezone: z.object({ name: z.string() }).nullish() });
+export type PersonalRoutes = {kind:'choose-origin';choices:{id:string;label:string}[]} |
+  {kind:'routes';values:{minutes:number|null;meters:number|null}[];approximate:boolean};
 export class GeoapifyProvider implements VenueProvider {
   constructor(private key: string, private request: typeof fetch = fetch, private now = Date.now) {}
   private async json(url: URL, signal: AbortSignal, body?: unknown): Promise<unknown> {
@@ -62,21 +65,52 @@ export class GeoapifyProvider implements VenueProvider {
     if (!/^\d{5}$/.test(zip) || targets.length < 1 || targets.length > 3) throw new ExtractionError(400, 'route_input', 'Enter a five-digit starting ZIP for up to three venues.');
     const origin = await this.resolve({ area: zip }, signal);
     if ('choices' in origin) throw new ExtractionError(422, 'route_area', 'The starting ZIP did not resolve to one area. Try another nearby ZIP.');
+    return (await this.routeMatrix(origin.area,targets,signal,mode)).map(value=>value.minutes);
+  }
+  async personalRoutes(origin:RouteOrigin,targets:{lat:number;lon:number}[],signal:AbortSignal,mode:ChatTravelMode,resolutionId?:string):Promise<PersonalRoutes>{
+    if(targets.length<1||targets.length>3)throw new ExtractionError(400,'route_input','Choose up to three current venues.');
+    if(origin.kind==='location'){
+      if(origin.accuracy>10000)throw new ExtractionError(422,'route_accuracy','Your location is too approximate for a useful route. Refresh it or enter a starting area.');
+      return {kind:'routes',values:await this.routeMatrix(origin,targets,signal,mode),approximate:origin.accuracy>250};
+    }
+    if(origin.kind==='zip'){
+      const resolved=await this.resolve({area:origin.text},signal);
+      if('choices' in resolved)throw new ExtractionError(422,'route_area','The ZIP did not resolve to one starting area. Enter a nearby ZIP or neighborhood.');
+      return {kind:'routes',values:await this.routeMatrix(resolved.area,targets,signal,mode),approximate:true};
+    }
+    const url=new URL('https://api.geoapify.com/v1/geocode/search');
+    url.searchParams.set('apiKey',this.key);url.searchParams.set('text',origin.text);
+    url.searchParams.set('format','json');url.searchParams.set('limit','5');url.searchParams.set('filter','countrycode:us');
+    const parsed=z.object({results:z.array(geoResult.extend({rank:z.object({confidence:z.number().min(0).max(1)}).optional()})).max(5)}).safeParse(await this.json(url,signal));
+    if(!parsed.success)throw upstream();
+    const choices=parsed.data.results.filter(row=>!['unknown','state','country','county'].includes(row.result_type)).map(row=>({
+      id:createHash('sha256').update(JSON.stringify([row.formatted,row.lat,row.lon])).digest('hex'),label:row.formatted,row,
+    }));
+    if(!choices.length)throw new ExtractionError(422,'route_origin_missing','No usable starting point was found. Add a city/state, ZIP or more address detail.');
+    // Always let the member confirm a free-text match. Never pick a city silently.
+    if(!resolutionId)return {kind:'choose-origin',choices:choices.map(({id,label})=>({id,label}))};
+    const selected=choices.find(choice=>choice.id===resolutionId);
+    if(!selected)throw new ExtractionError(409,'route_origin_changed','That location match changed. Enter the starting point again and confirm a current match.');
+    const approximate=origin.kind!=='address'||selected.row.result_type!=='building'||(selected.row.rank?.confidence??0)<.95;
+    return {kind:'routes',values:await this.routeMatrix(selected.row,targets,signal,mode),approximate};
+  }
+  private async routeMatrix(origin:{lat:number;lon:number},targets:{lat:number;lon:number}[],signal:AbortSignal,mode:ChatTravelMode){
     const url = new URL('https://api.geoapify.com/v1/routematrix');
     url.searchParams.set('apiKey', this.key);
     const result = z.object({ sources_to_targets: z.tuple([z.array(z.object({
-      source_index: z.literal(0), target_index: z.number().int().nonnegative(), time: z.number().finite().nonnegative().nullable(),
+      source_index: z.literal(0), target_index: z.number().int().nonnegative(), time: z.number().finite().nonnegative().nullable(),distance:z.number().finite().nonnegative().max(10000000).nullable().optional(),
     })).length(targets.length)]) }).safeParse(await this.json(url, signal, {
-      mode, sources: [{ location: [origin.area.lon, origin.area.lat] }],
+      mode, sources: [{ location: [origin.lon, origin.lat] }],
       targets: targets.map(target => ({ location: [target.lon, target.lat] })),
     }));
     if (!result.success) throw upstream();
     const cells = result.data.sources_to_targets[0];
-    const indexed = new Map(cells.map(cell => [cell.target_index, cell.time]));
+    const indexed = new Map(cells.map(cell => [cell.target_index, cell]));
     if (indexed.size !== targets.length || targets.some((_, index) => !indexed.has(index))) throw upstream();
     return targets.map((_, index) => {
-      const seconds = indexed.get(index);
-      return seconds == null || seconds > 86400 ? null : Math.ceil(seconds / 60);
+      const cell=indexed.get(index)!;
+      const minutes=cell.time===null||cell.time>86400?null:Math.ceil(cell.time/60);
+      return {minutes,meters:minutes===null?null:cell.distance??null};
     });
   }
   async search(query: Pick<PlaceQuery, 'area' | 'radiusKm' | 'category' | 'resolutionId'>, signal: AbortSignal): Promise<PlaceDiscovery> {

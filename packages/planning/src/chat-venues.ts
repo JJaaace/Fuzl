@@ -10,6 +10,22 @@ export const chatVenueIntentSchema = z.strictObject({ ...placeQuerySchema.shape,
 }).refine(v=>!v.start || !v.end || v.end > v.start);
 export const chatTravelModeSchema=z.enum(['drive','walk','bicycle']);
 export const chatRouteInputSchema = z.strictObject({ zip: z.string().regex(/^\d{5}$/), shareMinutes: z.boolean(),mode:chatTravelModeSchema.optional() });
+export const routeOriginSchema=z.discriminatedUnion('kind',[
+  z.strictObject({kind:z.literal('zip'),text:z.string().regex(/^\d{5}$/)}),
+  z.strictObject({kind:z.enum(['area','address']),text:z.string().trim().min(2).max(200).refine(text=>Array.from(text).every(char=>char.charCodeAt(0)>=32))}),
+  z.strictObject({kind:z.literal('location'),lat:z.number().finite().min(-90).max(90),lon:z.number().finite().min(-180).max(180),accuracy:z.number().finite().min(0).max(50000)}),
+]);
+export const personalRouteInputSchema=z.strictObject({
+  submissionId:recordId,previousId:recordId.nullable(),origin:routeOriginSchema,mode:chatTravelModeSchema,
+  resolutionId:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+});
+export const routeSharingSchema=z.strictObject({id:recordId,shared:z.boolean()});
+export const routeClearSchema=z.strictObject({id:recordId});
+export const routeStateSchema=z.strictObject({id:recordId,state:z.enum(['pending','choose-origin','ready','unavailable','cancelled','expired']),message:z.string().max(250).optional()});
+export type RouteOrigin=z.infer<typeof routeOriginSchema>;
+export type PersonalRouteInput=z.infer<typeof personalRouteInputSchema>;
+export const ROUTE_TTL_MS=15*60*1000;
+export const ROUTE_PENDING_MS=45000;
 export const chatVenueIdSchema = z.string().min(1).max(300);
 
 const commonsPage = sourceLinkSchema.refine(value => {
@@ -62,10 +78,21 @@ export const chatVenueResponseSchema = z.strictObject({
     memberId: recordId,
     mode: chatTravelModeSchema.optional(),
     minutes: z.record(chatVenueIdSchema, z.number().int().min(0).max(1440).nullable()),
+    id:recordId.optional(),shared:z.boolean().optional(),originKind:z.enum(['zip','area','address','location']).optional(),
+    approximate:z.boolean().optional(),accuracy:z.number().min(0).max(50000).optional(),
+    checkedAt:z.string().datetime().optional(),expiresAt:z.string().datetime().optional(),
+    meters:z.record(chatVenueIdSchema,z.number().finite().nonnegative().max(10000000).nullable()).optional(),
   })).max(20),
+  routeState:routeStateSchema.nullable().optional(),
+  canRoute:z.boolean().optional(),
   blocked: z.array(chatVenueIdSchema).max(3).default([]),
+  personalBlocked:z.array(chatVenueIdSchema).max(3).default([]),
   canVote: z.boolean(),
 });
+export const personalRouteResponseSchema=z.union([
+  chatVenueResponseSchema,
+  z.strictObject({kind:z.literal('choose-origin'),id:recordId,choices:z.array(z.strictObject({id:z.string().regex(/^[a-f0-9]{64}$/),label:z.string().max(300)})).min(1).max(5)}),
+]);
 
 export type ChatVenueSearch = z.infer<typeof chatVenueSearchSchema>;
 export type ChatVenueIntent = z.infer<typeof chatVenueIntentSchema>;

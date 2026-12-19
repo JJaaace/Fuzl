@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   assessPlaces, initialEvidence, localDateSchema, localInstant, localParts, normalizePlaceName, budgetCheck, budgetMeaning,
-  clockSchema, current, participantForFact, proposalFactUsable, sourceLinkSchema, venuePhotoSchema, zoneSchema,
+  clockSchema, current, participantForFact, sourceLinkSchema, venuePhotoSchema, zoneSchema, venueActivityIntent, venueActivityMatch, selectRelevantVenues,
 } from '@fuzl/planning';
 import type { ChatTravelMode, ChatVenueSearch, ChatVenueResults, PlaceArea, PlaceCandidate, PlanningSummary, PlaceDiscovery } from '@fuzl/planning';
 import { GeoapifyProvider } from '../places/provider.js';
@@ -35,6 +35,7 @@ const evidenceRegistry = z.array(z.strictObject({
   photo: venuePhotoSchema.optional(),
   price: datedSource.extend({ amount: z.number().finite().min(0).max(1000000), currency: z.string().regex(/^[A-Z]{3}$/), coverage:z.enum(['total','admission-only']).default('total') }).optional(),
   visitor: datedSource.extend({address:z.string().min(1).max(300)}).optional(),
+  historyMuseum: datedSource.optional(),
   hours: datedSource.extend({timeZone:zoneSchema,closedWeekdays:z.array(z.number().int().min(0).max(6)).max(7),start:clockSchema.optional(),end:clockSchema.optional()})
     .refine(value=>!value.start&&!value.end||!!value.start&&!!value.end&&value.start<value.end).optional(),
 })).max(100);
@@ -50,9 +51,9 @@ export function venueEvidence(candidate: PlaceCandidate, now: number, configured
       normalizePlaceName(row.address) === normalizePlaceName(candidate.address!) &&
       Math.abs(row.lat - candidate.lat!) < .0001 && Math.abs(row.lon - candidate.lon!) < .0001);
     if (matches.length !== 1) return null;
-    const { photo, price, visitor, hours } = matches[0];
+    const { photo, price, visitor, hours, historyMuseum } = matches[0];
     const recent = (source?: {checkedOn:string}) => !!source && now >= Date.parse(source.checkedOn) && now - Date.parse(source.checkedOn) < 7 * 86400000;
-    return { photo, price: recent(price)?price:undefined, visitor:recent(visitor)?visitor:undefined, hours:recent(hours)?hours:undefined };
+    return { photo, price: recent(price)?price:undefined, visitor:recent(visitor)?visitor:undefined, hours:recent(hours)?hours:undefined, historyMuseum:recent(historyMuseum)?historyMuseum:undefined };
   } catch { return null; }
 }
 export function knownVenueClosure(candidate:PlaceCandidate, query:ChatVenueSearch, now:number, registry?:string){
@@ -74,19 +75,7 @@ export function futureWindow(query: ChatVenueSearch, zone: string, now: number) 
 
 export type ChatRoutes = { memberId: string; shared: boolean; minutes: Record<string, number | null>; mode?:ChatTravelMode }[];
 const routeMode = {drive:/^(drive|driving|car)$/i,walk:/^(walk|walking|on foot)$/i,bicycle:/^(bike|biking|cycling|bicycle)$/i};
-const categorySignals = {
-  bowling:/\bbowl(?:ing)?\b/i,museum:/\b(?:museum|gallery)\b/i,cafe:/\b(?:cafe|café|coffee|dessert)\b/i,
-  restaurant:/\b(?:dinner|lunch|restaurant)\b/i,park:/\b(?:park|walk|picnic)\b/i,
-};
-type Activity=keyof typeof categorySignals;
-export function preferredVenueCategories(summary:PlanningSummary):Activity[] {
-  const descriptions=summary.facts.filter(fact=>proposalFactUsable(fact,summary)).flatMap(fact=>
-    (fact.kind==='activity'||fact.kind==='preference')&&fact.description?[fact.description]:[]);
-  const affirmative=descriptions.filter(text=>!/\b(?:no|avoid|skip|not|never)\b/i.test(text));
-  const named=(Object.keys(categorySignals) as Activity[]).filter(activity=>affirmative.some(text=>categorySignals[activity].test(text)));
-  const calm=affirmative.some(text=>/\b(?:quiet|calm|low-key)\b/i.test(text));
-  return [...new Set<Activity>([...named,...(calm?['museum','park','cafe'] as const:[])])];
-}
+export function preferredVenueCategories(summary:PlanningSummary) { return venueActivityIntent(summary).categories; }
 export function routeConflicts(optionId: string, summary: PlanningSummary, routes: ChatRoutes, active: { id: string; planningParticipantId: string | null }[]) {
   return summary.facts.some(fact => {
     if (!current(fact) || fact.kind !== 'travel' || fact.strength !== 'firm' || fact.maxMinutes === null ||
@@ -103,7 +92,7 @@ export function routeConflicts(optionId: string, summary: PlanningSummary, route
 
 // Only sources selected for this comparison reach its public card DTO. The
 // private budget thresholds and detailed fit vectors remain server-side.
-export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], query: ChatVenueSearch, context: SearchContext, summary: PlanningSummary, now: number, registry = process.env.FUZL_VENUE_EVIDENCE_JSON, timing?:ChatVenueResults['timing']): ChatVenueResults {
+export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], query: ChatVenueSearch, context: SearchContext, summary: PlanningSummary, now: number, registry = process.env.FUZL_VENUE_EVIDENCE_JSON, timing?:ChatVenueResults['timing'], publicSummary = summary): ChatVenueResults {
   const zone = query.timeZone ?? area.timeZone;
   if (!zone) throw new ExtractionError(422, 'venue_zone', 'The listing area has no reliable time zone. Choose a local time zone and search again.');
   futureWindow(query, zone, now);
@@ -132,44 +121,45 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
     } };
   });
   const checking = context.checkingSummary ?? summary;
+  const intent = venueActivityIntent(publicSummary);
+  const privateIntent = venueActivityIntent(checking,true);
+  const historyIds = new Set(listings.filter(candidate => evidence.get(candidate.id)?.historyMuseum).map(candidate => candidate.id));
   const result = assessPlaces(enriched, { ...area, timeZone: zone }, scopedQuery, checking, context.privateSpending, context.memories, context.visitHistory, context.participation, context.travel);
   const eligible = (result.ranked ?? []).filter(item => item.status !== 'does-not-fit' && !knownVenueClosure(item.candidate,scopedQuery,now,registry))
     .map(item => {
       const details = evidence.get(item.candidate.id);
       const price=details?.price;
       const candidate=price?{...item.candidate,price:{amount:price.amount,currency:price.currency,basis:'per-person' as const,coverage:price.coverage}}:item.candidate;
+      const status=item.status==='fits'&&item.checks.some(check=>check.kind==='travel'&&check.status!=='fits')?'needs-checking' as const:item.status;
       return {
-        ...item, candidate, checks: item.checks.filter(check => check.kind !== 'private-budget'), ranking: [], memory: undefined, discovery: undefined, travelBalance: undefined,
+        ...item, candidate, status, checks: item.checks.filter(check => check.kind !== 'private-budget'), ranking: [], memory: undefined, discovery: undefined, travelBalance: undefined,
         nextStep: 'Review the remaining checks and confirm venue availability.',
-        reason: item.status === 'fits' ? 'Meets the checked group constraints.' :
+        reason: status === 'fits' ? 'Meets the checked group constraints.' :
           price ? (price.coverage==='total'?'The venue publishes a per-person price.':'Adult admission is published. Check other costs before deciding.') :
           query.category === 'any' ? 'A listed venue within the search area.' : 'Matches the activity and search area.',
         ...(details?.photo ? { photo: details.photo } : {}),
         ...(details?.price ? { priceSource: details.price.url } : {}),
         ...(details?.visitor ? { visitor: details.visitor } : {}),
         ...(details?.hours?.start&&details.hours.end?{postedHours:{start:details.hours.start,end:details.hours.end,timeZone:details.hours.timeZone,url:details.hours.url}}:{}),
+        ...(details?.historyMuseum?{activitySource:details.historyMuseum.url}:{}),
       };
     }).filter(item=>!firmBudgetConflict(item.candidate,checking)&&!firmStartConflict(scopedQuery,checking)&&
-      !context.privateSpending.some(limit=>limit.state==='known'&&overMaximum(item.candidate,limit)));
-  if(!timing)return {kind:'venues',area,query:scopedQuery,timeZone:zone,options:eligible.slice(0,3),found:candidates.length};
-  const preferred=preferredVenueCategories(summary);
-  const score=(item:typeof eligible[number]) => {
-    const category=item.candidate.category;
-    return Number(item.status==='fits')*20+Number(!!item.priceSource)*3+Number(!!item.photo)+Number(category!=='any'&&preferred.includes(category))*2;
-  };
-  eligible.sort((a,b)=>score(b)-score(a));
-  const options:typeof eligible=[];
-  const useful=eligible.some(item=>item.priceSource||item.status==='fits');
-  for(const item of eligible){
-    if(options.length>=(useful?3:2))break;
-    if((!item.priceSource||query.category==='any')&&options.some(previous=>previous.candidate.category===item.candidate.category))continue;
-    options.push(item);
-  }
-  for(const item of eligible){
-    if(options.length===3)break;
-    if(!options.includes(item)&&item.priceSource&&(item.photo||item.status==='fits'))options.push(item);
-  }
-  return {kind:'venues',area,query:scopedQuery,timeZone:zone,options,found:candidates.length,timing,evidenceLimited:options.some(item=>!item.priceSource||!item.photo||item.status!=='fits')};
+      !context.privateSpending.some(limit=>limit.state==='known'&&overMaximum(item.candidate,limit))&&
+      venueActivityMatch(item.candidate,{...privateIntent,preferred:[],alternatives:false},historyIds.has(item.candidate.id))!=='excluded');
+  const options=selectRelevantVenues(eligible,intent,historyIds).map(item=>({...item,
+    reason: item.alternativeTo ? `Optional alternative to ${item.alternativeTo}; it is a different activity.` :
+      intent.label ? `Matches the requested ${intent.label}; remaining checks are below.` :
+      intent.calm ? 'An activity to consider for a low-key outing; quietness still needs checking.' : item.reason,
+  }));
+  const activityAvailable=listings.some(candidate=>venueActivityMatch(candidate,intent,historyIds.has(candidate.id))==='match');
+  const message=!options.some(item=>!item.alternativeTo) ? intent.required.length&&!intent.categories.length ?
+    'The firm activity requirements have no common supported category. Review the activity requirements in Plan before searching again.' :
+    !candidates.length ? 'No venues were listed. Try a wider radius in Refine.' : intent.label&&!activityAvailable ?
+    `No listed ${intent.label} matched this search. Try a wider radius in Refine; your requirements stay in place.` :
+    'No returned venue clears the current firm checks. Review the constraints or widen the radius in Refine without changing your limits.' : undefined;
+  const searchNote=intent.calm||intent.novelty?'Listing categories do not verify quietness, popularity or novelty. Check those details before deciding.':undefined;
+  return {kind:'venues',area,query:scopedQuery,timeZone:zone,options,found:candidates.length,...(timing?{timing}:{}),message,searchNote,
+    evidenceLimited:options.some(item=>!item.priceSource||!item.photo||item.status!=='fits')};
 }
 
 // A source-linked tentative cap can keep a known over-budget option out of

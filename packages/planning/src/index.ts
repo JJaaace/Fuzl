@@ -41,6 +41,8 @@ export * from './plan-questions.js';
 export { examples } from './examples.js';
 export * from './chat.js';
 export * from './planning-ideas.js';
+export * from './venue-relevance.js';
+export * from './venue-relevance-fixtures.js';
 
 export { newRecordId } from './record-id.js';
 export * from './proposed-plan.js';

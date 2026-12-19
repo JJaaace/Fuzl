@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chatVenueComparisonSchema, emptySummary, unknownHours, unknownPrice } from '@fuzl/planning';
+import { chatVenueComparisonSchema, emptySummary, unknownHours, unknownPrice, venueActivityIntent, venueRelevanceFixture } from '@fuzl/planning';
 import type { ChatVenueSearch, PlaceCandidate } from '@fuzl/planning';
 import { GeoapifyProvider } from '../places/provider.js';
-import { compareVenues, discoverChatVenues, firmStartConflict, routeConflicts, venueEvidence, knownVenueClosure } from './venues.js';
+import { compareVenues, discoverChatVenues, firmStartConflict, routeConflicts, venueEvidence, knownVenueClosure, preferredVenueCategories } from './venues.js';
 import type { ChatVenueProvider } from './venues.js';
 import { reviewedVenueSources } from './venue-sources.js';
 
@@ -15,6 +15,109 @@ const place: PlaceCandidate = { id:'branch-1', name:'Synthetic Bowling', address
   category:'bowling', price:unknownPrice, hours:unknownHours };
 const photo = {image:'https://upload.wikimedia.org/wikipedia/commons/0/03/Synthetic.jpg',
   source:'https://commons.wikimedia.org/wiki/File:Synthetic.jpg',credit:'Fixture photographer',license:'CC BY 4.0'};
+
+const relevancePlaces:PlaceCandidate[]=[
+  {...place,sourceUrl:'https://example.invalid/history',id:'history',name:'Synthetic city history museum',category:'museum'},
+  {...place,sourceUrl:'https://example.invalid/art',id:'art',name:'Synthetic art museum',category:'museum'},
+  {...place,sourceUrl:'https://example.invalid/natural',id:'natural',name:'Synthetic natural history museum',category:'museum'},
+  {...place,sourceUrl:'https://example.invalid/cafe',id:'cafe',name:'Synthetic coffee house',category:'cafe'},
+  {...place,sourceUrl:'https://example.invalid/park',id:'park',name:'Synthetic city park',category:'park'},
+];
+const compare=(summary=venueRelevanceFixture('open'),candidates=relevancePlaces)=>compareVenues(area,candidates,query,{version:'fixture',privateSpending:[]},summary,now,undefined,'conversation');
+
+test('open-ended preferences need no category or venue, select varied activities and never verify atmosphere, price or travel',()=>{
+  const summary=venueRelevanceFixture('open');
+  assert.deepEqual(preferredVenueCategories(summary),['museum','park','cafe']);
+  const result=compare(summary);
+  assert.equal(result.options.length,3);
+  assert.equal(new Set(result.options.map(option=>option.candidate.category)).size,3);
+  assert.ok(result.options.every(option=>option.status==='needs-checking'&&option.candidate.price.amount===null));
+  assert.ok(result.options.every(option=>option.checks.some(check=>check.kind==='travel'&&check.status==='needs-checking')));
+  assert.match(result.searchNote!,/do not verify quietness/);
+  assert.ok(result.options.every(option=>!/hidden gem|verified quiet|within.*budget/i.test(option.reason)));
+  assert.equal(chatVenueComparisonSchema.safeParse(result).success,true);
+  const cafe=relevancePlaces.find(candidate=>candidate.id==='cafe')!;
+  assert.equal(compare(summary,[cafe,{...cafe,id:'another-cafe',name:'Another synthetic café',sourceUrl:'https://example.invalid/another-cafe'}]).options.length,1,
+    'Open discovery does not fill three cards with the same activity when coverage is sparse');
+});
+
+test('history museums are actual activity matches; unrelated and unknown-theme listings cannot pad a specific request',()=>{
+  const summary=venueRelevanceFixture('specific');
+  assert.deepEqual(preferredVenueCategories(summary),['museum']);
+  const result=compare(summary);
+  assert.deepEqual(result.options.map(option=>option.candidate.id),['history']);
+  assert.equal(result.options[0].activityLabel,'History museum');
+  assert.match(result.options[0].reason,/requested history museum/);
+  assert.equal(result.options[0].status,'needs-checking');
+  const empty=compare(summary,relevancePlaces.filter(candidate=>candidate.id!=='history'));
+  assert.deepEqual(empty.options,[]);
+  assert.match(empty.message!,/No listed history museum.*wider radius/);
+});
+
+test('flexible activities label alternatives separately; a firm activity survives other people being open to ideas',()=>{
+  const flexible=venueRelevanceFixture('flexible');
+  assert.ok(preferredVenueCategories(flexible).length>1);
+  const result=compare(flexible);
+  assert.equal(result.options[0].candidate.id,'history');
+  assert.equal(result.options[0].alternativeTo,undefined);
+  assert.ok(result.options.slice(1).every(option=>option.alternativeTo==='history museum'));
+  const broad=structuredClone(flexible);
+  broad.facts.push({id:'broad-museum',kind:'activity',subject:{kind:'group'},sourceIds:[],status:'proposed',strength:'flexible',description:'Museum'});
+  const broadOptions=compare(broad).options;
+  assert.ok(broadOptions.some(option=>option.candidate.id==='art'));
+  assert.ok(broadOptions.filter(option=>option.candidate.id==='art').every(option=>!/requested history museum/.test(option.reason)),
+    'A broader museum preference cannot falsely label every museum as history');
+  flexible.facts[0].strength='firm';
+  assert.deepEqual(compare(flexible).options.map(option=>option.candidate.id),['history']);
+  const negative=venueRelevanceFixture('open');
+  negative.facts.push({id:'exclude',kind:'activity',subject:{kind:'group'},sourceIds:[],status:'proposed',strength:'firm',description:'No museums'});
+  assert.ok(!preferredVenueCategories(negative).includes('museum'));
+  assert.ok(compare(negative).options.every(option=>option.candidate.category!=='museum'));
+  const unsupported=venueRelevanceFixture('specific');
+  assert.equal(unsupported.facts[0].kind,'activity');
+  if(unsupported.facts[0].kind==='activity')unsupported.facts[0].description='Must be a library';
+  assert.deepEqual(preferredVenueCategories(unsupported),[]);
+  assert.equal(compare(unsupported).options.length,0);
+  assert.match(compare(unsupported).message!,/firm activity requirements.*supported category/);
+});
+
+test('historical/conflicting claims cannot narrow discovery, and private activity constraints never enter public query selection',()=>{
+  const summary=venueRelevanceFixture('specific');
+  summary.facts[0].status='conflicting';
+  assert.equal(venueActivityIntent(summary).label,null);
+  summary.facts[0].status='proposed';
+  summary.facts[0].extraction={scope:'historical',reviewed:false,reportedStatus:'proposed',uncertainty:'Old activity',supersedes:[]};
+  assert.equal(venueActivityIntent(summary).label,null);
+  const publicSummary=venueRelevanceFixture('open');
+  const privateSummary=venueRelevanceFixture('specific');
+  const result=compareVenues(area,relevancePlaces,query,{version:'fixture',privateSpending:[],checkingSummary:privateSummary},publicSummary,now,undefined,'conversation',publicSummary);
+  assert.deepEqual(result.options.map(option=>option.candidate.id),['history']);
+  assert.doesNotMatch(JSON.stringify(result),/requested history museum/);
+});
+
+test('a known price over a firm limit stays excluded despite activity relevance and unknown cost does not become zero',()=>{
+  const summary=venueRelevanceFixture('specific');
+  const expensive={...relevancePlaces[0],price:{amount:26,currency:'USD',basis:'per-person' as const,coverage:'total' as const}};
+  assert.equal(compare(summary,[expensive]).options.length,0);
+  assert.match(compare(summary,[expensive]).message!,/firm checks/);
+  assert.equal(compare(summary,[relevancePlaces[0]]).options[0].candidate.price.amount,null);
+});
+
+test('one bounded discovery call uses the planned categories, with no chat/private payload or automatic expansion',async()=>{
+  for(const scenario of ['open','specific'] as const){
+    let calls=0;
+    const provider=new GeoapifyProvider('synthetic-fixture-key',async input=>{
+      calls++;
+      const url=new URL(String(input));
+      assert.equal(url.searchParams.get('limit'),'20');
+      assert.equal(url.searchParams.get('categories'),scenario==='specific'?'entertainment.museum':'entertainment.museum,leisure.park,catering.cafe');
+      assert.deepEqual([...url.searchParams.keys()].sort(),['apiKey','bias','categories','filter','limit']);
+      return Response.json({features:[]});
+    });
+    await provider.searchResolved(area,query,new AbortController().signal,preferredVenueCategories(venueRelevanceFixture(scenario)));
+    assert.equal(calls,1);
+  }
+});
 
 test('only explicitly checked, licensed photos match the complete venue identity', () => {
   const registry = [{ id:place.id,name:place.name,address:place.address,lat:place.lat,lon:place.lon,photo,
@@ -35,13 +138,19 @@ test('vetted Boston sources provide branch-specific admission and photos, and ex
   const candidates:PlaceCandidate[]=reviewedVenueSources.map(source=>({...place,id:source.id,name:source.name,address:source.address,lat:source.lat,lon:source.lon,
     sourceUrl:'https://example.invalid/'+source.id,category:'museum'}));
   const date={...query,date:'2026-12-19',start:'12:30'};
+  const museums=emptySummary();
+  museums.facts.push({id:'museum-request',kind:'activity',subject:{kind:'group'},sourceIds:[],status:'proposed',strength:'firm',description:'Museum'});
   assert.equal(knownVenueClosure(candidates[2],date,at),true);
-  const compared=compareVenues(area,candidates,date,{version:'fixture',privateSpending:[]},emptySummary(),at,undefined,'default');
+  const compared=compareVenues(area,candidates,date,{version:'fixture',privateSpending:[]},museums,at,undefined,'default');
   assert.equal(compared.options.length,2);
   assert.ok(compared.options.every(option=>option.photo?.credit&&option.candidate.price.amount===18&&option.candidate.price.coverage==='admission-only'&&option.status==='needs-checking'));
   assert.ok(compared.options.every(option=>option.visitor&&option.visitor.address!==option.candidate.address));
-  const cheap=compareVenues(area,candidates,date,{version:'fixture',privateSpending:[{state:'known',amount:17,currency:'USD'}]},emptySummary(),at,undefined,'default');
+  const cheap=compareVenues(area,candidates,date,{version:'fixture',privateSpending:[{state:'known',amount:17,currency:'USD'}]},museums,at,undefined,'default');
   assert.equal(cheap.options.length,0);
+  if(museums.facts[0].kind==='activity')museums.facts[0].description='History museum';
+  const history=compareVenues(area,candidates,date,{version:'fixture',privateSpending:[]},museums,Date.parse('2026-12-18T16:00:00Z'),undefined,'conversation');
+  assert.equal(history.options.length,2);
+  assert.ok(history.options.every(option=>option.activitySource&&option.activityLabel==='History museum'));
 });
 
 test('comparison is bounded, deduplicates branches, and keeps private budgets and unknown prices out of fit claims', () => {

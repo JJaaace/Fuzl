@@ -158,7 +158,8 @@ export class ChatPlanner{
           summary:shared,suggestions:[],usedMessages:context.lines.length,followUp:chosen.message,venues:{kind:'choose-time',...chosen},
         })},evidence);
         stage = 'venue_discovery';
-        discovery=await provider?.searchResolved?.(resolved.area,chosen.query,signal,preferredVenueCategories(shared))??null;
+        const categories=preferredVenueCategories(shared);
+        discovery=categories.length?await provider?.searchResolved?.(resolved.area,chosen.query,signal,categories)??null:{area:resolved.area,candidates:[]};
         if(!discovery)throw new ExtractionError(503,'places_unconfigured','Venue search is unavailable.');
         query=chosen.query;
         timing=chosen.timing;
@@ -172,9 +173,9 @@ export class ChatPlanner{
         const latest=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
           {summary:privateSummary,sessionRevision:snapshot.sessionRevision});
         if(latest.version!==baseline.version)throw new ExtractionError(409,'chat_private_context_stale','Planning constraints changed during search. Try again with the current plan.');
-        const venues=compareVenues(discovery.area,discovery.candidates,query,owned,checking,this.now(),undefined,timing);
+        const venues=compareVenues(discovery.area,discovery.candidates,query,owned,checking,this.now(),undefined,timing,shared);
         const plan=chatPlanResultSchema.parse({summary:shared,suggestions:[],usedMessages:context.lines.length,venues,
-          followUp:venues.options.length?'Compare these venues before choosing.':'No listed venue meets the current checks. Review the constraints or refine your search.'});
+          followUp:venues.options.length?'Compare these venues before choosing.':venues.message??'No listed venue meets the current checks. Review the constraints or refine your search.'});
         signal.throwIfAborted();
         return await this.store.finish(actor,id,input.requestId,{plan},evidence);
       }

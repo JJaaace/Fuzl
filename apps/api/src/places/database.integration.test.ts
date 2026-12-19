@@ -23,7 +23,9 @@ test('Section 7A owned venue search with real private answers on disposable Post
   const invite = await guests.createInvite(owner, saved.id, { approved: true, title: 'Synthetic private spending', questions: [{ id: budgetQuestion, text: 'Private spending limit?', type: 'budget', required: false }], replace: false, days: 1, sessionRevision: 1 });
   await guests.submit(invite.token, { submissionId: randomUUID(), editToken: randomBytes(32).toString('base64url'), payload: { alias: 'PRIVATE respondent name', answers: [{ questionId: budgetQuestion, kind: 'budget', state: 'known', amount: 0.17, currency: 'USD', visibility: 'private' }] } });
   const store = new PlaceStore(db);
-  const server = createApp({ accounts: { verify: async token => token === 'synthetic-owner-bearer' ? owner : other, places: { store: () => store } } }).listen(0, '127.0.0.1');
+  // Keep fractional timestamp digits from colliding with the private-amount
+  // canary below. The exact amount/name assertions remain unchanged.
+  const server = createApp({ accounts: { verify: async token => token === 'synthetic-owner-bearer' ? owner : other, places: { store: () => store, now: () => Date.parse('2026-12-18T12:00:00Z') } } }).listen(0, '127.0.0.1');
   await new Promise<void>(r => server.once('listening', r)); t.after(() => new Promise<void>(r => server.close(() => r())));
   const endpoint = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}/api/private/sessions/${saved.id}/places/search`;
   const payload: PlaceSearch = { mode: 'demo', summary: saved.payload.summary, query: demoPlaceQuery, sessionRevision: 1, manual: [] };

@@ -11,7 +11,7 @@ export function authoredChatExtraction(input:AnalysisRequest):AnalysisResponse{
     const budget=/USD (\d+)/.exec(line);if(budget)add({...meta,id:`b${i}`,kind:'budget',amount:Number(budget[1]),currency:'USD'});
     if(/Friday|available|after 7|after 8/i.test(line))add({...meta,id:`t${i}`,kind:'schedule',status:'tentative',description:/after 8/.test(line)?'Maybe after 8':'Maybe Friday after 7; AM/PM unclear',exactDate:null,startTime:null,endTime:null});
     if(/20 minutes|20 min/.test(line))add({...meta,id:`r${i}`,kind:'travel',maxMinutes:20,comparison:/under|less than/i.test(line)?'under':'at-most',mode:'Driving'});
-    if(/bowling/i.test(line))add({...meta,id:`a${i}`,kind:'activity',strength:'flexible',description:'Bowling — proposed, not booked'});
+    if(/bowling/i.test(line))add({...meta,id:`a${i}`,kind:'activity',strength:'flexible',description:/\bcould\b/i.test(line)?'Could do bowling — proposed, not booked':'Bowling — proposed, not booked'});
   }
   summary.questions.push({id:'date-question',kind:'missing',text:'Which Friday, and does 7 mean evening?',relatedFactIds:summary.facts.filter(f=>f.kind==='schedule').map(f=>f.id),resolution:null});
   const labelFor=(fact:PlanningFact)=>{const subject=fact.subject;return subject.kind==='speaker'?summary.speakers.find(s=>s.id===subject.speakerId)?.label:null;};

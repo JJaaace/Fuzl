@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { chatRouteInputSchema, chatVenueResponseSchema, moneyText, newRecordId, shortlistPlace, venueWindow } from '@fuzl/planning';
 import type { ChatThread, ChatVenueResults } from '@fuzl/planning';
 import { useShortlist } from '../ballots/context';
@@ -80,7 +80,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
       if (pending.current === controller) { pending.current = null; setBusy(false); }
     }
   }
-  const pick = comparison.selected ? undefined : options.find(item => !status?.blocked.includes(item.candidate.id))?.candidate.id;
+  const pick = comparison.selected ? undefined : options.find(item => !item.alternativeTo && !status?.blocked.includes(item.candidate.id))?.candidate.id;
   const fixture=options.some(item=>item.candidate.source==='demo');
   const title = comparison.selected ? 'Shared plan' : 'Pick your next move.';
   return <section className="chat-venue-compare" aria-label={title} data-confirmed={Boolean(comparison.selected)}>
@@ -89,9 +89,14 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
     <p className="note">{comparison.area.label} · {comparison.selected ? 'Confirmed by the organizer. Nothing booked.' : comparison.timing==='default'?'Suggested time · check who can make it.':'Proposed timing. Votes help you choose.'}</p>
     {!comparison.selected&&onSearch&&options[0]&&<button type="button" className="quiet chat-time-chip" onClick={onSearch}>{whenLabel(options[0],comparison)} · Refine</button>}
     {comparison.evidenceLimited&&<p className="note">Some details still need checking. A venue listing alone can’t verify total cost, opening hours, or your trip.</p>}
+    {comparison.searchNote&&<p className="note">{comparison.searchNote}</p>}
+    {!!options.length&&comparison.message&&<p role="status">{comparison.message}</p>}
     {options.length === 0 ? <div className="chat-empty"><h3>{comparison.found ? 'No listed venue clears the current checks.' : 'No venues were listed in this area.'}</h3>
-      {onSearch && <button onClick={onSearch}>Change area, date or activity</button>}</div> :
-      <div className="chat-venue-grid">{options.map(item => {
+      {comparison.message&&<p>{comparison.message}</p>}
+      {onSearch && <button onClick={onSearch}>Refine the search</button>}</div> :
+      [options.filter(item=>!item.alternativeTo),options.filter(item=>!!item.alternativeTo)].map((group,index)=>!group.length?null:<Fragment key={index}>
+        {index===1&&<div className="chat-venue-alternatives"><h3>Optional alternatives</h3><p className="note">Different from the requested {group[0].alternativeTo}. Included because the group is open to other ideas.</p></div>}
+        <div className="chat-venue-grid" data-single={group.length===1}>{group.map(item => {
         const candidate = item.candidate, id = candidate.id;
         const ownRoute=status?.routes.find(route => route.memberId===thread.me.id);
         const own = ownRoute?.minutes[id];
@@ -101,7 +106,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
         return <article className="chat-venue-card" key={id} data-pick={id === pick}>
           <Photo key={item.photo?.image ?? id} item={item}/>
           <div className="chat-venue-copy">
-            <div className="chat-venue-tags"><span>{activity[candidate.category]}</span>{id === pick && <strong>Fuzl’s pick</strong>}</div>
+            <div className="chat-venue-tags"><span>{item.activityLabel??activity[candidate.category]}</span>{id === pick && <strong>Fuzl’s pick</strong>}</div>
             <h3>{candidate.name}</h3><p className="note">{item.visitor?.address ?? item.effectiveAddress ?? candidate.address}</p>
             <dl>
               <div><dt><Icon name="clock"/> When</dt><dd>{whenLabel(item, comparison)}</dd></div>
@@ -129,6 +134,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
               {item.visitor&&<p><a href={item.visitor.url} target="_blank" rel="noreferrer">Official visitor directions</a> · {item.visitor.address}. Listing address: {candidate.address}.</p>}
               {item.postedHours&&<p><a href={item.postedHours.url} target="_blank" rel="noreferrer">Published regular hours</a> · {localClock(item.postedHours.start)}–{localClock(item.postedHours.end)} {zoneName(item.postedHours.timeZone)}. Confirm the outing date.</p>}
               {item.priceSource && <p><a href={item.priceSource} target="_blank" rel="noreferrer">Price source</a></p>}
+              {item.activitySource&&<p><a href={item.activitySource} target="_blank" rel="noreferrer">Activity source</a></p>}
               <ul>{[...new Set(item.checks.filter(check => check.status !== 'fits' && check.kind !== 'travel').map(check => check.detail))].map(detail => <li key={detail}>{detail}</li>)}</ul>
               {thread.me.role === 'organizer' && add && !comparison.selected && <button disabled={conflict} onClick={() => add(() => ({
                 ...shortlistPlace(item, newRecordId()), time: whenLabel(item, comparison),
@@ -136,7 +142,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
             </details>
           </div>
         </article>;
-      })}</div>}
+      })}</div></Fragment>)}
     {!!options.length && !comparison.selected && status?.canVote && thread.me.identity === 'account' && <details className="chat-route-options">
       <summary>Estimate my travel</summary>
       <form onSubmit={event => {

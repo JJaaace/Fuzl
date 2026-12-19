@@ -1,3 +1,13 @@
+## Recommendation relevance (December 18, 2026)
+
+User-reported hosted progress: live venue options appeared and both accounts changed votes with matching updates without reload. Preserve that behavior and the existing confirmed outing. No new live planning or discovery request ran during this implementation.
+
+Specific activities now filter primary results instead of merely boosting their score. Firm requirements/exclusions survive other members being flexible. Explicitly flexible alternatives are separated and labeled. Open-ended discovery needs no category or named venue, favors varied existing activity types and returns fewer cards for sparse coverage. History-museum matches require a suitable listing name or dated exact-venue activity evidence; generic museum listings stay out of that primary comparison. Unknown costs, hours and travel stay unresolved. The existing one-lookup/one-Places-request bound, timing, source/privacy checks, voting and explicit confirmation remain in place. No migration or service added; broader photos and personalized travel remain deferred.
+
+Passed types, lint, builds, 457 offline tests (19 DB-only skips) and 105 disposable PostgreSQL tests. Chrome inspected open/specific/flexible/no-match at desktop and 390px, including no errors/overflow and keyboard Refine. Screenshots under ignored `artifacts/beta/relevance/`. Live relevance, real Safari and physical-device checks remain pending; curated Boston evidence is not nationwide coverage. [Changes, exact demo paths and limitations](RECOMMENDATION_RELEVANCE.md).
+
+---
+
 ## Conversations — Preference-first planning (December 17, 2026)
 
 **Implemented.** Make a plan starts when an area is set and asks for just the area when it is missing. Optional preferences are saved as an explicit chat note. The server uses current source-linked timing, proposes a local time when needed and asks before changing the day. Refine keeps additional controls optional. One area lookup, one Places call and up to one extraction per search. Comparisons retain the existing vote, organizer confirmation and prior shared plan behavior.

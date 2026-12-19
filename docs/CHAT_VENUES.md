@@ -6,7 +6,7 @@ The server uses the resolved area's local date as the extraction reference unles
 
 The search uses possible activity types from the chat. For example, a quiet outing can suggest parks, museums, and cafés without treating any venue as verified quiet. Geoapify receives the area, radius and category filters. It does not receive chat, budgets, or origin notes. Gemini receives at most one bounded source-linked extraction per generation when there are eligible messages. A normal search uses one area lookup and one Places request. Ambiguous areas stop after lookup and impossible timing stops before Places. Private session constraints are evaluated server-side.
 
-The cards compare up to three venues, favoring distinct activities and useful evidence. Sparse listings can produce fewer cards. Members can change their votes. The organizer reviews the evidence and explicitly confirms the chosen venue. Further planning requests keep the previous confirmed outing visible. Booking and publication to a separate guest plan remain explicit.
+The cards compare up to three venues. Specific requests prioritize the requested activity; explicit flexible alternatives appear separately. Open-ended searches favor different activity types and sparse listings produce fewer cards. Category alone does not verify atmosphere or a museum subtype. Members can change their votes. The organizer reviews the evidence and explicitly confirms the chosen venue. Further planning requests keep the previous confirmed outing visible. Booking and publication to a separate guest plan remain explicit. [Relevance rules, fixture demos and verification](RECOMMENDATION_RELEVANCE.md).
 
 ## Venue evidence and limits
 

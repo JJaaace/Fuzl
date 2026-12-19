@@ -34,6 +34,9 @@ export const venuePhotoSchema = z.strictObject({
 }, {path: ['source'], message: 'The file page must reference the displayed image.'});
 export type VenuePhoto = z.infer<typeof venuePhotoSchema>;
 const venueOption = assessedPlaceSchema.extend({
+  alternativeTo: z.string().min(1).max(80).optional(),
+  activityLabel: z.string().min(1).max(80).optional(),
+  activitySource: sourceLinkSchema.optional(),
   photo: venuePhotoSchema.optional(),
   priceSource: sourceLinkSchema.optional(),
   visitor: z.strictObject({address:z.string().max(300),url:sourceLinkSchema,checkedOn:localDateSchema}).optional(),
@@ -45,6 +48,8 @@ export const chatVenueComparisonSchema = z.discriminatedUnion('kind', [
     timeZone: zoneSchema, options: z.array(venueOption).max(3), found: z.number().int().nonnegative().max(20),
     timing: z.enum(['default', 'conversation', 'organizer']).optional(),
     evidenceLimited: z.boolean().optional(),
+    message: z.string().max(250).optional(),
+    searchNote: z.string().max(250).optional(),
     selected: chatVenueIdSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('choose-time'), message: z.string().max(250),

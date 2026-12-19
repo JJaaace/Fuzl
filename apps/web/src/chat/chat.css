@@ -404,6 +404,8 @@ main.chat-main {flex:1;min-width:0;margin:0;max-width:none;overflow:auto;min-hei
 .chat-venue-compare h2 { margin:0 0 4px; font-size:clamp(1.55rem,3vw,2.4rem); letter-spacing:-.04em; }
 .chat-venue-compare > p { margin:4px 0 14px; }
 .chat-venue-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:12px; }
+.chat-venue-grid[data-single=true] { max-width:440px; }
+.chat-venue-alternatives { margin:24px 0 12px; }
 .chat-venue-compare[data-confirmed=true] .chat-venue-grid { max-width:440px; }
 .chat-venue-card { display:flex; flex-direction:column; min-width:0; border:1px solid var(--border); border-radius:16px; background:var(--surface); overflow:hidden; }
 .chat-venue-card[data-pick=true] { border-color:var(--spark-amber); }

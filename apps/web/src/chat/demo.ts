@@ -1,4 +1,5 @@
-import { demoPlaces, evaluatePlaces, chatVenueResponseSchema, suggestVenueTime } from '@fuzl/planning';
+import { demoPlaces, evaluatePlaces, chatVenueResponseSchema, suggestVenueTime, venueActivityIntent, selectRelevantVenues, venueRelevanceFixture } from '@fuzl/planning';
+import type { VenueScenario } from '@fuzl/planning';
 import { newRecordId } from '@fuzl/planning';
 import { examples,emptySummary,answerRecordedPlan,assessIdeaOptions,manualPlaces,ideaChoices,supportingSummary } from '@fuzl/planning';
 import type { ChatAttachment,ChatMention,ChatThread,ChatTravelMode,ChatMessage,ChatRequest,ChatRequestInput,ChatPlan,PlanningSummary,SavedSession } from '@fuzl/planning';
@@ -8,12 +9,13 @@ import { ballotDemo } from '../ballots/demo';
 import { planDemo } from '../plans/demo';
 export const demoThreadId='a1111111-1111-4111-8111-111111111111',groupId='b1111111-1111-4111-8111-111111111111',sessionId='c1111111-1111-4111-8111-111111111111';
 const ids=['d1111111-1111-4111-8111-111111111111','d2222222-2222-4222-8222-222222222222','d3333333-3333-4333-8333-333333333333'];
-export function conversationDemo(delay=450, venuesDemo=false){
+export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueScenario){
+  const scenarioSummary=scenario?venueRelevanceFixture(scenario):null;
   const destination=venuesDemo?{label:'Boston, MA',timeZone:'America/New_York'}:{label:'Nashville, TN',timeZone:'America/Chicago'};
   let version=1,contentVersion=1,sharedVersion=0,title=venuesDemo?'Boston outing':'Friday night',sequence=0,shared=emptySummary(),offline=false,mode:'success'|'fast'|'slow'|'error'='success',voteToken:string|null=null,planToken:string|null=null;
   const ballots=ballotDemo(token=>{voteToken=token;notify();}),plans=planDemo(()=>ballots.owner('','GET'),token=>{planToken=token;notify();});
   const earlier=(venuesDemo?[
-    ['s0','Something quiet and low-key around Boston would be nice.'],
+    ['s0',scenarioSummary?scenarioSummary.sources[0].text:'Something quiet and low-key around Boston would be nice.'],
     ['s1','I’m open to ideas. Can we find a few real options?'],
   ]:[
     ['s2',`Anyone up for a night out in ${destination.label.split(',')[0]}?`],
@@ -34,6 +36,7 @@ export function conversationDemo(delay=450, venuesDemo=false){
   const session=():SavedSession=>({id:sessionId,groupId,title,revision:sharedVersion+1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),payload:{title,summaryVersion:1,origin:'sample',summary:supportingSummary(shared),provenance:[]}});
   function authored():{plan:ChatPlan;sourceMessages:Record<string,string>}{
     const summary=venuesDemo?emptySummary():structuredClone(examples[1].summary),sourceMessages:Record<string,string>={};
+    if(venuesDemo&&scenarioSummary)Object.assign(summary,structuredClone(scenarioSummary));
     summary.participants=members.map(m=>({id:m.id,name:m.name}));summary.speakers=members.map((m,i)=>({id:`s${i}`,label:m.name,participantId:m.id}));
     for(const source of summary.sources){const found=messages.find(m=>m.memberId===summary.speakers.find(s=>s.id===source.speakerId)?.participantId&&m.text===source.text.replace(/^\w+:\s*/,''));if(found)sourceMessages[source.id]=found.id;}
     // Keep the original import fixture untouched. Native chat uses its own source IDs and USD rule.
@@ -120,12 +123,22 @@ export function conversationDemo(delay=450, venuesDemo=false){
           }
           const search=input.venueSearch??(proposed&&'query' in proposed?proposed.query:null)!;
           const found = demoPlaces(search, new Date().toISOString());
+          if('candidates' in found&&scenario){
+            const museum=found.candidates.find(item=>item.category==='museum');
+            if(museum){museum.name='Demo Boston history museum';museum.price={amount:18,currency:'USD',basis:'per-person',coverage:'admission-only'};}
+            const base=found.candidates[0];
+            if(base)found.candidates.push({...base,id:'demo-cafe',sourceUrl:'https://example.invalid/fixture-cafe',name:'Demo riverside café',category:'cafe',price:{amount:null,currency:null,basis:'unknown',coverage:'unknown'}});
+            found.candidates=found.candidates.filter(item=>scenario!=='no-match'||item.category!=='museum');
+          }
+          const relevance=venueActivityIntent(fixture.plan.summary);
           result.plan = {...fixture.plan, proposal:undefined, suggestions:[], venues:'choices' in found ?
             {kind:'choose-area',choices:found.choices.map(({id,label})=>({id,label}))} :
             {kind:'venues',area:found.area,query:{...search,timeZone:found.area.timeZone},timeZone:found.area.timeZone??'America/New_York',
-              timing:proposed&&'timing' in proposed?proposed.timing:undefined,found:found.candidates.length,options:(evaluatePlaces(found.candidates,found.area,search,emptySummary()).ranked??[])
-                .filter(option=>option.status!=='does-not-fit').slice(0,3)
-                .map(option=>({...option,reason:'A listed venue within the search area.'}))},
+              timing:proposed&&'timing' in proposed?proposed.timing:undefined,found:found.candidates.length,
+              ...(scenario?{message:scenario==='no-match'?'No listed history museum matched this search. Try a wider radius in Refine; your requirements stay in place.':undefined,searchNote:'Fixture data only. Quietness and novelty are not verified.',evidenceLimited:true}:{}),
+              options:selectRelevantVenues((evaluatePlaces(found.candidates,found.area,search,fixture.plan.summary).ranked??[])
+                .filter(option=>option.status!=='does-not-fit'&&(!scenario||relevance.categories.includes(option.candidate.category as typeof relevance.categories[number]))),relevance)
+                .map(option=>({...option,reason:option.alternativeTo?`Optional alternative to ${option.alternativeTo}; it is a different activity.`:'A listed fixture activity; remaining checks are unresolved.'}))},
           };
         } else result.plan=fixture.plan;
         result.sourceMessages=fixture.sourceMessages;}

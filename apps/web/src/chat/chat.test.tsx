@@ -6,6 +6,7 @@ import { AccountProvider } from '../accounts/AccountProvider';
 import { conversationDemo,demoThreadId } from './demo';
 import ChatApp from './ChatApp';
 import ChatEntry from './ChatEntry';
+import type {VenueScenario} from '@fuzl/planning';
 import { writeChatCredential } from './client';
 GlobalRegistrator.register({url:'http://127.0.0.1:5173/?design=chat',settings:{enableJavaScriptEvaluation:false,disableJavaScriptFileLoading:true,enableCSSFileLoading:false,enableImageFileLoading:false}});Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});window.confirm=()=>true;
 const {act}=await import('react'),{createRoot}=await import('react-dom/client');after(()=>GlobalRegistrator.unregister());
@@ -14,7 +15,7 @@ async function wait(check:()=>boolean){for(let n=0;n<300&&!check();n++)await act
 const button=(name:string,root:ParentNode=document)=>{const found=[...root.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===name);assert.ok(found,name);return found;};
 async function click(node:Element){await act(async()=>{(node as HTMLElement).click();await settle();});}
 async function type(node:HTMLInputElement|HTMLTextAreaElement,text:string){await act(async()=>{Object.getOwnPropertyDescriptor(node.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value')!.set!.call(node,text);node.dispatchEvent(new Event('input',{bubbles:true}));await settle();});}
-async function mount(t:TestContext){let calls=0;t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('No real network in fixture UI');});const fixture=conversationDemo(0),client=fixture.client(0),host=document.createElement('div');document.body.append(host);const root=createRoot(host);t.after(async()=>{await act(async()=>root.unmount());host.remove();});await act(async()=>{root.render(<ChatApp client={client} initialId={demoThreadId} demo/>);await settle();});await wait(()=>!!document.querySelector('.chat-composer'));return{fixture,client,calls:()=>calls};}
+async function mount(t:TestContext,scenario?:VenueScenario){if(scenario){const before=location.href;history.replaceState(null,'','/?design=chat&venues=1');t.after(()=>history.replaceState(null,'',before));}let calls=0;t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('No real network in fixture UI');});const fixture=conversationDemo(0,!!scenario,scenario),client=fixture.client(0),host=document.createElement('div');document.body.append(host);const root=createRoot(host);t.after(async()=>{await act(async()=>root.unmount());host.remove();});await act(async()=>{root.render(<ChatApp client={client} initialId={demoThreadId} demo/>);await settle();});await wait(()=>!!document.querySelector('.chat-composer'));return{fixture,client,calls:()=>calls};}
 
 test('chat waits for account restore and uses its organizer identity despite a stored guest credential',async t=>{
   const previous=location.href;
@@ -209,4 +210,41 @@ test('a pending receipt keeps planning blocked until an explicit status check ob
   assert.equal(button('Make a plan').disabled,false);
   assert.equal(posts,1);
   assert.equal(reads,2);
+});
+
+
+test('open-ended venue fixture opens three distinct cards with honest unknowns, accepts changed votes, and keeps a confirmed plan through a new request',async t=>{
+  const {client}=await mount(t,'open');
+  await click(button('Make a plan'));
+  await wait(()=>document.querySelectorAll('.chat-venue-card').length===3);
+  assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/Fixture data only/);
+  assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/Your travel time is unknown/);
+  assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/total unknown|Price to check/);
+  const cards=document.querySelectorAll('.chat-venue-card');
+  await wait(()=>!!cards[0].querySelector('button.primary'));
+  await click(button('Vote for this',cards[0]));
+  await click(button('Vote for this',cards[1]));
+  assert.equal(button('Your vote',cards[1]).getAttribute('aria-pressed'),'true');
+  await click(button('Review choice',cards[1]));
+  await click(document.querySelector('.chat-approval input')!);
+  await click(button('Confirm shared plan'));
+  await wait(()=>!document.querySelector('.chat-approval'));
+  const confirmed=await client.call<{sharedVersion:number;requests:{id:string;state:string;plan:{venues:unknown}}[]}>(`/threads/${demoThreadId}`);
+  const applied=confirmed.requests.find(request=>request.state==='applied');
+  assert.ok(applied?.plan.venues);
+  await click(button('Chat',document.querySelector('.chat-tabs')!));
+  await click(button('Make a plan'));
+  await wait(()=>document.querySelectorAll('.chat-venue-compare').length>1);
+  const next=await client.call<typeof confirmed>(`/threads/${demoThreadId}`);
+  assert.equal(next.sharedVersion,confirmed.sharedVersion);
+  assert.deepEqual(next.requests.find(request=>request.id===applied.id),applied);
+});
+
+test('a no-match venue fixture keeps the requested activity visible without unrelated padding',async t=>{
+  await mount(t,'no-match');
+  await click(button('Make a plan'));
+  await wait(()=>!!document.querySelector('.chat-venue-compare .chat-empty'));
+  assert.equal(document.querySelectorAll('.chat-venue-card').length,0);
+  assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/No listed history museum.*wider radius/);
+  assert.ok(button('Refine the search'));
 });

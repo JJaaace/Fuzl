@@ -95,7 +95,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
       {comparison.message&&<p>{comparison.message}</p>}
       {onSearch && <button onClick={onSearch}>Refine the search</button>}</div> :
       [options.filter(item=>!item.alternativeTo),options.filter(item=>!!item.alternativeTo)].map((group,index)=>!group.length?null:<Fragment key={index}>
-        {index===1&&<div className="chat-venue-alternatives"><h3>Optional alternatives</h3><p className="note">Different from the requested {group[0].alternativeTo}. Included because the group is open to other ideas.</p></div>}
+        {index===1&&!comparison.selected&&<div className="chat-venue-alternatives"><h3>Optional alternatives</h3><p className="note">Different from the requested {group[0].alternativeTo}. Included because the group is open to other ideas.</p></div>}
         <div className="chat-venue-grid" data-single={group.length===1}>{group.map(item => {
         const candidate = item.candidate, id = candidate.id;
         const ownRoute=status?.routes.find(route => route.memberId===thread.me.id);
@@ -114,7 +114,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
                 ? candidate.price.coverage==='admission-only'?`${moneyText(candidate.price.amount,candidate.price.currency)} adult admission · total unknown`:`Est. ${moneyText(candidate.price.amount, candidate.price.currency)} each` : 'Price to check'}</dd></div>
               <div><dt><Icon name="car"/> Travel</dt><dd>{own == null ? 'Your travel time is unknown' : `About ${own} min ${modeLabel[ownRoute?.mode??'drive']}`}</dd></div>
             </dl>
-            <p>{item.reason}</p>
+            <p>{comparison.selected&&item.alternativeTo?'Selected by the organizer. Check the remaining details before going.':item.reason}</p>
             <p className="note">{conflict ? 'A firm travel check blocks this option' : item.status === 'fits' ? 'Meets the recorded checks' : 'Still needs checking'}</p>
             {canVote && <button className={id === pick ? 'primary' : ''} aria-pressed={status.vote === id} disabled={busy || conflict} onClick={() => void change('/vote', {optionId: id})}>
               {status.vote === id ? 'Your vote' : 'Vote for this'}

@@ -248,3 +248,17 @@ test('a no-match venue fixture keeps the requested activity visible without unre
   assert.match(document.querySelector('.chat-venue-compare')!.textContent!,/No listed history museum.*wider radius/);
   assert.ok(button('Refine the search'));
 });
+
+test('confirming a flexible alternative presents the chosen shared plan without an optional-alternatives heading',async t=>{
+  await mount(t,'flexible');
+  await click(button('Make a plan'));
+  await wait(()=>!!document.querySelector('.chat-venue-alternatives'));
+  const cards=document.querySelectorAll('.chat-venue-card');
+  await click(button('Review choice',cards[1]));
+  await click(document.querySelector('.chat-approval input')!);
+  await click(button('Confirm shared plan'));
+  await wait(()=>!!document.querySelector('.chat-venue-compare[data-confirmed=true]'));
+  assert.match(document.querySelector('.chat-venue-compare h2')!.textContent!,/Shared plan/);
+  assert.equal(document.querySelectorAll('.chat-venue-alternatives').length,0);
+  assert.doesNotMatch(document.querySelector('.chat-venue-compare')!.textContent!,/Optional alternative/);
+});

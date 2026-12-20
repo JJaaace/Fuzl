@@ -13,6 +13,11 @@ export interface ServerFailure {
   exceptionType?: string;
   frames?: string[];
   validation?: ValidationDiagnostic;
+  providerOutcome?: {
+    finishReason: string; blockReason: string | null; candidates: number; parts: number; textParts: number;
+    inputTokens: number | null; candidateTokens: number | null; thoughtTokens: number | null;
+    maxOutputTokens: number;
+  };
 }
 
 const providerCodes = new Set(['INVALID_ARGUMENT', 'FAILED_PRECONDITION', 'UNAUTHENTICATED', 'PERMISSION_DENIED', 'NOT_FOUND', 'RESOURCE_EXHAUSTED', 'INTERNAL', 'UNAVAILABLE', 'DEADLINE_EXCEEDED', 'OUT_OF_RANGE', 'CANCELLED', 'UNIMPLEMENTED']);

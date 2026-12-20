@@ -357,6 +357,7 @@ model ChatThread {
   invites ChatInvite[]
   messages ChatMessage[]
   requests ChatRequest[]
+  planRemovals ChatPlanRemoval[]
   @@unique([groupId, creationId])
   @@index([groupId])
   @@schema("fuzl")
@@ -478,4 +479,17 @@ model ChatProfile {
   picture Bytes?
   @@schema("fuzl")
   @@map("fuzl_chat_profiles")
+}
+
+// Durable revision barrier: old receipts remain history, never an active plan.
+model ChatPlanRemoval {
+  id String @id @db.Uuid
+  threadId String @db.Uuid
+  thread ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  requestId String @db.Uuid
+  sharedVersion Int
+  createdAt DateTime @default(now())
+  @@index([threadId, sharedVersion])
+  @@schema("fuzl")
+  @@map("fuzl_chat_plan_removals")
 }

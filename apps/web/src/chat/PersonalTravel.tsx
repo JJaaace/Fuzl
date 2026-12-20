@@ -58,7 +58,7 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
   }
   async function calculate(value:RouteOrigin,resolutionId?:string,restoreFocus=false){
     if(pending.current)return;
-    if(!allowedNow.current){setMessage(status?.timingIssue??'This comparison cannot calculate travel right now. Review its current status; your plan is unchanged.');return;}
+    if(!allowedNow.current){setMessage(status?.routeUnavailableReason??'Refresh the comparison status before calculating travel. Your plan is unchanged.');return;}
     restoreFocus=restoreFocus||!!panel.current?.contains(document.activeElement);
     const controller=new AbortController();pending.current=controller;setBusy(true);setPhase('routing');setReference(undefined);setMessage('Starting point received. Calculating your travel…');onDirty();
     const input=resolutionId&&attempt.current?{...attempt.current,resolutionId}:{submissionId:newRecordId(),previousId:status?.routeState?.id??null,origin:value,mode};
@@ -104,13 +104,15 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
     finally{setBusy(false);}
   }
   const edit=()=>{setChoices([]);onDirty();};
-  const feedback=(terminal==='pending'||terminal==='expired')&&!busy?resultMessage(status!):message||(terminal?resultMessage(status!):!allowed?'Travel is unavailable for this comparison right now. Your plan is unchanged.':'');
+  const feedback=(terminal==='pending'||terminal==='expired')&&!busy?resultMessage(status!):message||(terminal?resultMessage(status!):!allowed?status?.routeUnavailableReason??'Checking whether travel is available for these options. Your plan is unchanged.':'');
   return <div className="chat-travel-setup" data-ready={!!own&&!dirty} data-travel-phase={phase}>
     <div className="chat-travel-topline"><button type="button" className="primary chat-location-action" aria-describedby={disclosureId} disabled={busy||!allowed||uncertain||terminal==='pending'} onClick={()=>void locate()}>{phase==='locating'?'Finding your location…':phase==='routing'?'Calculating travel…':origin?.kind==='location'?'Refresh current location':'Use my current location'}</button>
       <button type="button" className="quiet" disabled={busy} onClick={manualEntry}>Enter starting point manually</button></div>
     <p className="chat-route-disclosure" id={disclosureId}>Your start goes to Geoapify for routing, never to Gemini or other members.</p>
     <div className="chat-travel-feedback" aria-live="polite" aria-atomic="true"><p role="status">{feedback}</p>{reference&&<small>Error reference: {reference}</small>}</div>
+    {status?.routeNotice&&<p className="note">{status.routeNotice}</p>}
     <div className="chat-travel-recovery">
+      {!allowed&&<button disabled={busy} onClick={()=>{setBusy(true);setPhase('checking');void readStatus().catch(()=>setMessage('Could not refresh comparison status. Reconnect and try again; no route was requested.')).finally(()=>{setBusy(false);setPhase('idle');});}}>Refresh travel status</button>}
       {(uncertain||terminal==='pending'||terminal==='choose-origin'&&!choices.length)&&<button disabled={busy} onClick={()=>{setBusy(true);setPhase('checking');setMessage('Checking your existing travel request; no new route is being calculated…');void readStatus().then(next=>{if(next)setMessage(resultMessage(next));}).catch(()=>setMessage('Status unavailable. Check again before calculating; your plan is unchanged.')).finally(()=>{setBusy(false);setPhase('idle');});}}>Check travel request status</button>}
       {origin&&(terminal==='unavailable'||terminal==='expired')&&<button disabled={busy||uncertain||!allowed} onClick={()=>void calculate(origin)}>Retry travel estimate</button>}
       {(origin||status?.routeState)&&<button className="quiet" disabled={busy} onClick={()=>void clear()}>Change starting point</button>}

@@ -24,7 +24,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
   const travelPanel=useRef<HTMLDetailsElement>(null),routeRevision=useRef(0);
   const [routeDirty,setRouteDirty]=useState(false);
   const [travelPhase,setTravelPhase]=useState<TravelPhase>('idle');
-  function openTravel(){if(travelPanel.current){travelPanel.current.open=true;travelPanel.current.scrollIntoView({block:'nearest'});travelPanel.current.querySelector<HTMLElement>(':scope > summary')?.focus();}}
+  function openTravel(){if(travelPanel.current){travelPanel.current.open=true;travelPanel.current.closest('.chat-travel-setup')?.scrollIntoView({block:'center'});travelPanel.current.querySelector<HTMLElement>(':scope > summary')?.focus();}}
   const options = comparison.selected ? comparison.options.filter(item => item.candidate.id === comparison.selected) : comparison.options;
   const voters = thread.members.filter(member => member.active);
   useEffect(() => {
@@ -74,7 +74,6 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
     {!!options.length&&comparison.message&&<p role="status">{comparison.message}</p>}
     {status?.timingIssue&&<p role="alert" className="error">This comparison’s time needs review. {status.timingIssue} Voting and confirmation are paused; the confirmed plan is unchanged.</p>}
     {status?.availability&&<AvailabilityConflict items={status.availability} thread={thread} onPeople={onPeople} onChat={onChat}/>}
-    {travel}
     {options.length === 0 ? <div className="chat-empty"><h3>{comparison.found ? 'No listed venue clears the current checks.' : 'No venues were listed in this area.'}</h3>
       {comparison.message&&<p>{comparison.message}</p>}
       {onSearch && <button className="primary" onClick={onSearch}>Refine the search</button>}</div> :
@@ -136,6 +135,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
           </div>
         </article>;
       })}</div></Fragment>)}
+    {travel}
     {!comparison.selected&&!!options.length&&<p className="chat-vote-guidance">{status?.vote?thread.me.role==='organizer'?'Ready to choose? Review your choice before confirming.':'Vote saved. Waiting for the organizer to review and confirm.':'Choose one option. You can change your vote.'} <small>Votes are not RSVPs. Nothing booked.</small></p>}
     {!!commonChecks.length&&<details className="chat-common-checks"><summary>{commonChecks.length} things to confirm <span aria-hidden="true">+</span></summary><ul>{commonChecks.map(check=><li key={check}>{check}</li>)}</ul></details>}
     {comparison.searchNote&&<p className="note chat-search-note">{comparison.searchNote==='Listing categories do not verify quietness, popularity or novelty. Check those details before deciding.'?'Quietness, popularity and novelty unverified.':comparison.searchNote}</p>}

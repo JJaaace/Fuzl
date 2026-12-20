@@ -1,5 +1,8 @@
 # Gemini configuration — Sections 3 and 4
 
+**December 20 reliability update:** Gemini uses a separate bounded 16,000 output-token ceiling with explicit minimal thinking after a production MAX_TOKENS response at the old 6,000 cap. Schema/source validation remains strict; there is no automatic retry or fallback. Safe finish/count/usage evidence is server-only. Historical request configurations/results below retain their original values. [Exact diagnostic, change and pending live acceptance](PLAN_RELIABILITY.md).
+
+
 Checked November 6, 2026. The prior OpenAI implementation was committed and pushed as `1b8754f` before this optional provider was added. The Gemini option was subsequently committed/pushed as `0f15422`; Section 3 diagnostics/fixes were checkpointed locally as `9e9383a` and have not been pushed. Section 4 now reuses this configuration; see [SCREENSHOTS.md](SCREENSHOTS.md). No billing or deployment changes were made.
 
 ## Model and Free Tier checks

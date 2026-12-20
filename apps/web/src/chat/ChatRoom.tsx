@@ -181,6 +181,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
     await sync();
   }
   function showReceipt(result:ChatRequest){
+    if(result.state==='ready'&&result.plan?.venues?.kind==='venues'&&result.plan.venues.options.length)setRevealRequestId(result.id);
     setError('');
     setReference('');
     setDismissed(false);
@@ -320,6 +321,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
   }
   async function readSource(messageId:string){try{const value=chatMessageSchema.parse(await client.call(`/threads/${id}/messages/${messageId}`,'GET',undefined,life.current.signal));if(!life.current.signal.aborted)setSource(value);}catch(e){handleError(e);}}
   const goPlan=()=>{setTab('plan');requestAnimationFrame(()=>document.querySelector<HTMLElement>('.chat-plan-pane h2')?.focus());};
+  const [revealRequestId,setRevealRequestId]=useState<string>();
   const latest=thread?.requests.find(r=>r.kind==='plan'&&r.state!=='failed'&&r.state!=='cancelled')??null;
   const latestPlanAttempt=thread?.requests.find(request=>request.kind==='plan');
   const planIssue=turn?.input.kind==='plan'&&requestIssue?requestIssue:latestPlanAttempt?.state==='failed'?{text:latestPlanAttempt.message,reference:latestPlanAttempt.failure?.reference}:undefined;
@@ -476,7 +478,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         <button className="quiet" onClick={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}>View request in Chat</button>
         {planIssue.reference&&<details><summary>Error reference</summary><code>{planIssue.reference}</code></details>}
       </div>}
-      <ChatPlanPanel onPeople={()=>setTab('people')} hasIssue={!!planIssue} active={active&&tab==='plan'} onSearch={thread.me.canAI&&venueFlow&&!aiBusy&&!disabledReason?()=>makePlan():undefined}
+      <ChatPlanPanel revealRequestId={revealRequestId} onPeople={()=>setTab('people')} hasIssue={!!planIssue} active={active&&tab==='plan'} onSearch={thread.me.canAI&&venueFlow&&!aiBusy&&!disabledReason?()=>makePlan():undefined}
         onRefine={thread.me.canAI&&venueFlow&&!aiBusy?(value,time)=>{
           const initial=value??venueIntent;
           openRefine(initial&&time?{...initial,...time,end:null}:initial);

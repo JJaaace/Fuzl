@@ -1,7 +1,7 @@
 import { Router, json } from 'express';
 import type { Request,Response } from 'express';
 import { z } from 'zod';
-import { ROUTE_TTL_MS, personalRouteInputSchema, routeSharingSchema, routeClearSchema, encodedImage,chatRouteInputSchema,chatVenueIdSchema,chatCreateSchema,chatRenameSchema,chatInviteInput,chatJoinSchema,chatSendSchema,chatRequestInput,chatApplySchema,chatMappingSchema,guestTokenSchema,recordId } from '@fuzl/planning';
+import { ROUTE_TTL_MS, personalRouteInputSchema, routeSharingSchema, routeClearSchema, encodedImage,chatRouteInputSchema,chatVenueIdSchema,chatCreateSchema,chatRenameSchema,chatInviteInput,chatJoinSchema,chatSendSchema,chatRequestInput,chatApplySchema,chatMappingSchema,chatRemovePlanSchema,guestTokenSchema,recordId } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import { verifyOrganizer } from '../accounts/auth.js';
 import type { VerifyOrganizer } from '../accounts/auth.js';
@@ -150,6 +150,7 @@ export function chatRouter(options:ChatOptions={}){
   router.get('/threads/:id/requests/:requestId',async(req,res)=>res.json(await store().receipt(await actor(req),id(req),parse(recordId,req.params.requestId))));
   router.post('/threads/:id/requests/:requestId/cancel',async(req,res)=>{await planning().cancel(await actor(req),id(req),parse(recordId,req.params.requestId));res.json({ok:true});});
   router.post('/threads/:id/requests/:requestId/apply',async(req,res)=>res.json(await store().apply(await actor(req),id(req),parse(recordId,req.params.requestId),parse(chatApplySchema,req.body))));
+  router.post('/threads/:id/plan/remove',async(req,res)=>res.json(await store().removePlan(await actor(req),id(req),parse(chatRemovePlanSchema,req.body))));
   router.get('/threads/:id/version',async(req,res)=>res.json({version:await store().version(await actor(req),id(req))}));
   router.get('/threads/:id/events',async(req,res)=>{
     const a=await actor(req),threadId=id(req);let version=await store().version(a,threadId),closed=false,checking=false;

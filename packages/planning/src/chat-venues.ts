@@ -114,6 +114,8 @@ export const chatVenueResponseSchema = z.strictObject({
   })).max(20),
   routeState:routeStateSchema.nullable().optional(),
   canRoute:z.boolean().optional(),
+  routeUnavailableReason:z.string().max(600).optional(),
+  routeNotice:z.string().max(600).optional(),
   blocked: z.array(chatVenueIdSchema).max(3).default([]),
   personalBlocked:z.array(chatVenueIdSchema).max(3).default([]),
   canVote: z.boolean(),

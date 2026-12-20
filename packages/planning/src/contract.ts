@@ -13,6 +13,9 @@ export const aiConfigurationSchema = z.discriminatedUnion('provider', [
 ]);
 export type AIConfiguration = z.infer<typeof aiConfigurationSchema>;
 export const MAX_OUTPUT_TOKENS = 6000;
+// Native conversations can contain 40 source-linked messages and 60 facts.
+// Keep one bounded request; never accept or automatically retry a cut-off JSON object.
+export const GEMINI_MAX_OUTPUT_TOKENS = 16000;
 export const PROVIDER_TIMEOUT_MS = 45000;
 
 const id = z.string().min(1).max(80);

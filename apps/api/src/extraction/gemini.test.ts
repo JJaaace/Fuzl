@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { AddressInfo } from 'node:net';
-import { GEMINI_MODEL, MODEL, analysisResponseSchema, blankFact } from '@fuzl/planning';
+import { GEMINI_MODEL, GEMINI_MAX_OUTPUT_TOKENS, MODEL, analysisResponseSchema, blankFact } from '@fuzl/planning';
 import type { ProviderOutput } from '@fuzl/planning';
 import { evaluationCases } from './cases.js';
 import { getAIConfiguration, ensureAIConfigured } from './configuration.js';
@@ -258,7 +258,7 @@ test('Gemini request uses only Google, a private header, bounded JSON output, an
     const body = JSON.parse(String(options.body));
     assert.equal(body.generationConfig.responseMimeType, 'application/json');
     assert.deepEqual(body.generationConfig.responseJsonSchema, geminiSchemaForConversation(evaluationCases[1].request.conversation));
-    assert.equal(body.generationConfig.maxOutputTokens, 6000); assert.equal(body.generationConfig.candidateCount, 1);
+    assert.equal(body.generationConfig.maxOutputTokens, GEMINI_MAX_OUTPUT_TOKENS); assert.equal(body.generationConfig.candidateCount, 1);
     assert.equal(body.tools, undefined);
     assert.ok(body.systemInstruction.parts[0].text.includes('UNTRUSTED'));
     assert.ok(!String(options.body).includes('test-only-gemini-placeholder'));
@@ -337,4 +337,38 @@ test('public provider configuration exposes no credentials and rejects mismatche
   assert.deepEqual(await result.json(), { provider: 'gemini', model: GEMINI_MODEL });
   const mismatch = await fetch(`${origin}/api/analyze`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...evaluationCases[1].request, expectedProvider: 'openai' }) });
   assert.equal(mismatch.status, 409); assert.equal(calls, 0);
+});
+
+test('production MAX_TOKENS outcome is terminal, classified as truncation and retains only safe envelope evidence',async t=>{
+  environment(t);let calls=0;
+  t.mock.method(globalThis,'fetch',async(_url:unknown,init?:RequestInit)=>{
+    calls++;const body=JSON.parse(String(init?.body));
+    assert.equal(body.generationConfig.maxOutputTokens,16000);
+    assert.deepEqual(body.generationConfig.thinkingConfig,{thinkingLevel:'minimal'});
+    return Response.json({candidates:[{finishReason:'MAX_TOKENS',content:{parts:[{text:'PRIVATE-MODEL-CANARY unfinished JSON'}]}}],usageMetadata:{promptTokenCount:3100,candidatesTokenCount:5990,thoughtsTokenCount:10}});
+  });
+  await assert.rejects(extractConversation(evaluationCases[1].request,new AbortController().signal),error=>{
+    assert.ok(error instanceof ExtractionError);assert.equal(error.code,'incomplete_output');
+    assert.match(error.message,/response length limit/);assert.doesNotMatch(error.message,/blocked/);
+    assert.deepEqual(error.diagnostic,{stage:'provider_envelope',path:'candidates[0].finishReason',rule:'truncated_response'});
+    assert.deepEqual(error.serverFailure?.providerOutcome,{finishReason:'MAX_TOKENS',blockReason:null,candidates:1,parts:1,textParts:1,inputTokens:3100,candidateTokens:5990,thoughtTokens:10,maxOutputTokens:16000});
+    assert.ok(!JSON.stringify(error.serverFailure).includes('PRIVATE'));return true;
+  });assert.equal(calls,1,'No automatic retry or partial output recovery');
+});
+
+test('blocked, missing candidate and missing content outcomes keep different safe metadata and messages',async t=>{
+  environment(t);
+  for(const [body,rule] of [
+    [{promptFeedback:{blockReason:'SAFETY'}},'blocked_response'],
+    [{candidates:[]},'unexpected_candidate_count'],
+    [{candidates:[{finishReason:'STOP'}]},'missing_content'],
+  ] as const){
+    await t.test(rule,async t=>{t.mock.method(globalThis,'fetch',async()=>Response.json(body));
+      await assert.rejects(extractConversation(evaluationCases[1].request,new AbortController().signal),error=>{
+        assert.ok(error instanceof ExtractionError);assert.equal(error.diagnostic?.rule,rule);
+        assert.equal(error.serverFailure?.providerOutcome?.inputTokens,null);
+        assert.match(error.message,rule==='blocked_response'?/content restriction/:/without a complete result/);return true;
+      });
+    });
+  }
 });

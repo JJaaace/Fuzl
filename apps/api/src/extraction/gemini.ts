@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GEMINI_MODEL, MAX_OUTPUT_TOKENS, PROVIDER_TIMEOUT_MS } from '@fuzl/planning';
+import { GEMINI_MODEL, GEMINI_MAX_OUTPUT_TOKENS, PROVIDER_TIMEOUT_MS } from '@fuzl/planning';
 import type { AnalysisRequest, AnalysisResponse } from '@fuzl/planning';
 import { extractionInstructions } from './prompt.js';
 import { ExtractionError, invalidOutput, schemaFailure, validationDiagnostic } from './errors.js';
@@ -36,11 +36,12 @@ export async function generateGeminiJson<T>(input: { system: string; parts: unkn
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(PROVIDER_TIMEOUT_MS)]);
   let operation: Operation = 'request_build';
   let upstreamStatus: number | undefined;
+  let providerOutcome: ServerFailure['providerOutcome'];
   try {
     const body = JSON.stringify({
       systemInstruction: { parts: [{ text: input.system }] },
       contents: [{ role: 'user', parts: input.parts }],
-      generationConfig: { responseMimeType: 'application/json', responseJsonSchema: input.schema, maxOutputTokens: MAX_OUTPUT_TOKENS, candidateCount: 1 },
+      generationConfig: { responseMimeType: 'application/json', responseJsonSchema: input.schema, maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS, candidateCount: 1, thinkingConfig: { thinkingLevel: 'minimal' } },
     });
     if (Buffer.byteLength(body) > 20_000_000) throw new ExtractionError(413, 'provider_request_size', 'The combined request exceeds Gemini’s 20 MB inline limit after encoding. Remove or resize screenshots; no provider request was sent.');
     // Fixed host, key in a header (never URL/prompt), no redirects/tools/retries.
@@ -68,6 +69,18 @@ export async function generateGeminiJson<T>(input: { system: string; parts: unkn
     if (!parsed.success) schemaFailure('provider_envelope', parsed.error);
     const envelope = parsed.data;
     const candidate = envelope.candidates?.[0];
+    // Enum-only technical evidence, never provider text, quotes, keys or URLs.
+    const reasons = new Set(['STOP','MAX_TOKENS','SAFETY','RECITATION','OTHER','BLOCKLIST','PROHIBITED_CONTENT','SPII','MALFORMED_FUNCTION_CALL','UNEXPECTED_TOOL_CALL','FINISH_REASON_UNSPECIFIED']);
+    const blocks = new Set(['SAFETY','OTHER','BLOCKLIST','PROHIBITED_CONTENT','IMAGE_SAFETY','BLOCK_REASON_UNSPECIFIED']);
+    providerOutcome = {
+      finishReason: candidate ? reasons.has(candidate.finishReason) ? candidate.finishReason : 'OTHER' : 'MISSING',
+      blockReason: envelope.promptFeedback?.blockReason ? blocks.has(envelope.promptFeedback.blockReason) ? envelope.promptFeedback.blockReason : 'OTHER' : null,
+      candidates: envelope.candidates?.length ?? 0, parts: candidate?.content?.parts.length ?? 0,
+      textParts: candidate?.content?.parts.filter(part => !part.thought && typeof part.text === 'string').length ?? 0,
+      inputTokens: envelope.usageMetadata?.promptTokenCount ?? null,
+      candidateTokens: envelope.usageMetadata?.candidatesTokenCount ?? null,
+      thoughtTokens: envelope.usageMetadata?.thoughtsTokenCount ?? null, maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
+    };
     const incomplete = envelope.promptFeedback?.blockReason
       ? validationDiagnostic('provider_envelope', ['promptFeedback', 'blockReason'], 'blocked_response')
       : envelope.candidates?.length !== 1
@@ -75,7 +88,14 @@ export async function generateGeminiJson<T>(input: { system: string; parts: unkn
         : candidate?.finishReason !== 'STOP'
           ? validationDiagnostic('provider_envelope', ['candidates', 0, 'finishReason'], candidate?.finishReason === 'MAX_TOKENS' ? 'truncated_response' : 'incomplete_response')
           : !candidate.content ? validationDiagnostic('provider_envelope', ['candidates', 0, 'content'], 'missing_content') : null;
-    if (incomplete) throw new ExtractionError(502, 'incomplete_output', 'Gemini returned a blocked or incomplete extraction. Your previous summary was kept.', incomplete);
+    if (incomplete) {
+      const message = incomplete.rule === 'truncated_response'
+        ? 'Gemini reached the response length limit before finishing. No partial facts were accepted. Your existing plan is unchanged.'
+        : incomplete.rule === 'blocked_response' || candidate?.finishReason === 'SAFETY'
+          ? 'Gemini did not return a usable result because of a provider content restriction. Your existing plan is unchanged.'
+          : 'Gemini stopped without a complete result. No partial facts were accepted. Your existing plan is unchanged.';
+      throw new ExtractionError(502, 'incomplete_output', message, incomplete);
+    }
     if (!candidate?.content) invalidOutput('provider_envelope', ['candidates', 0, 'content'], 'missing_content');
     const parts = candidate.content.parts.filter((part) => !part.thought);
     if (parts.length === 0 || parts.some((part) => typeof part.text !== 'string')) invalidOutput('provider_envelope', ['candidates', 0, 'content', 'parts'], 'missing_text');
@@ -97,6 +117,7 @@ export async function generateGeminiJson<T>(input: { system: string; parts: unkn
         category: error.diagnostic?.stage === 'provider_envelope' || error.diagnostic?.stage === 'provider_json' ? 'response_parsing' : 'validation',
         operation, ...(error.diagnostic ? { validation: error.diagnostic } : {}),
         ...(upstreamStatus !== undefined ? { upstreamStatus } : {}),
+        ...(providerOutcome ? { providerOutcome } : {}),
       };
       throw error;
     }

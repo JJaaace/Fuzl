@@ -3,18 +3,20 @@ import PlanCard,{Ideas} from './PlanCard';
 import Logo from '../ui/Logo';
 import PlanExperience,{PlanSkeleton} from './PlanExperience';
 import Icon from '../ui/Icon';
+import RemovePlanDialog from './RemovePlanDialog';
 import type { ChatVenueIntent } from '@fuzl/planning';
 import ChatVenueCards from './ChatVenueCards';
 import AvailabilityConflict from './AvailabilityConflict';
 import { useEffect,useImperativeHandle,useRef,useState } from 'react';
-import { savedSummarySchema,chatRequestResultSchema } from '@fuzl/planning';
+import { newRecordId,savedSummarySchema,chatRequestResultSchema } from '@fuzl/planning';
 import type { ChatThread,ChatRequest,PlanningSummary,SavedSession } from '@fuzl/planning';
 import SummaryReview from '../planning/SummaryReview';
 import OrganizerBallot from '../ballots/OrganizerBallot';
 import { useShortlistDraft } from '../ballots/context';
 import type { ChatClient } from './client';
-export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=false,onChat,timing,loaded,loadError,onOpenSession,active,onSearch,onRefine,onArea,canResolve,hasIssue,onPeople}:{onPeople?:()=>void;hasIssue?:boolean;active?:boolean;onSearch?:()=>void;onRefine?:(query?:ChatVenueIntent, time?:{date:string;start:string})=>void;onArea?:(id:string)=>void;canResolve?:boolean;loaded:SavedSession|null;loadError:string;onOpenSession?:(saved:SavedSession)=>void;timing?:React.RefObject<(()=>void)|null>;onChat:()=>void;thread:ChatThread;client:ChatClient;proposal:ChatRequest|null;onRefresh:()=>Promise<void>;demo?:boolean}){
+export default function ChatPlanPanel({revealRequestId,thread,client,proposal,onRefresh,demo=false,onChat,timing,loaded,loadError,onOpenSession,active,onSearch,onRefine,onArea,canResolve,hasIssue,onPeople}:{revealRequestId?:string;onPeople?:()=>void;hasIssue?:boolean;active?:boolean;onSearch?:()=>void;onRefine?:(query?:ChatVenueIntent, time?:{date:string;start:string})=>void;onArea?:(id:string)=>void;canResolve?:boolean;loaded:SavedSession|null;loadError:string;onOpenSession?:(saved:SavedSession)=>void;timing?:React.RefObject<(()=>void)|null>;onChat:()=>void;thread:ChatThread;client:ChatClient;proposal:ChatRequest|null;onRefresh:()=>Promise<void>;demo?:boolean}){
   const [working,setWorking]=useState<{requestId:string;summary:PlanningSummary;venueId?:string}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[approved,setApproved]=useState(false);
+  const [removal,setRemoval]=useState<{id:string;requestId:string;sharedVersion:number;contentVersion:number}|null>(null);
   const [timeId,setTimeId]=useState<string|null>(null);
   const approvalHeading=useRef<HTMLHeadingElement|null>(null);
   const edits=useRef(0),life=useRef<AbortController|null>(null),shortlist=useShortlistDraft()!;
@@ -22,12 +24,12 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
   useEffect(()=>{const controller=new AbortController();life.current=controller;return()=>controller.abort();},[client,thread.sessionId,thread.sharedVersion,thread.me.role]);
   useEffect(()=>{if(!working)return;const guard=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[working]);
   const owner=thread.me.role==='organizer';
-  const appliedRequest=thread.requests.find(r=>r.state==='applied'&&r.sharedVersion===thread.sharedVersion-1);
+  const appliedRequest=!thread.currentPlanRemoved?thread.requests.find(r=>r.state==='applied'&&r.sharedVersion===thread.sharedVersion-1):undefined;
   const applied=appliedRequest?.plan;
   const retained=thread.confirmedVenue?.comparison;
   const selected=retained?.kind==='venues'?retained:applied?.venues?.kind==='venues'&&applied.venues.selected?applied.venues:null;
   const selectedRequestId=thread.confirmedVenue?.requestId??appliedRequest?.id;
-  const hasShared=thread.sharedVersion>0&&!!(applied||thread.sharedSummary.facts.length);
+  const hasShared=!thread.currentPlanRemoved&&thread.sharedVersion>0&&!!(applied||thread.sharedSummary.facts.length);
   const choices=current?.plan??applied;
   const comparison=current?.plan?.venues;
   const alternative=comparison?.kind==='choose-time'?comparison.alternative:undefined;
@@ -48,10 +50,16 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
   const chosen=current?.plan?.venues?.kind==='venues'&&working?.venueId
     ?current.plan.venues.options.find(option=>option.candidate.id===working.venueId):null;
   const timeFact=working?.summary.facts.find(fact=>fact.id===timeId);
-  return <PlanExperience active={active??true} optionsKey={!hasIssue&&comparison?.kind==='venues'&&comparison.options.length&&!comparison.selected?`${thread.id}:${current!.id}`:undefined}><div className="chat-plan-editor" data-venues={current?.plan?.venues?.kind==='venues'||!!selected} onInputCapture={()=>{edits.current++;}}>
+  return <PlanExperience fresh={revealRequestId===current?.id} active={active??true} optionsKey={!hasIssue&&comparison?.kind==='venues'&&comparison.options.length&&!comparison.selected?`${thread.id}:${current!.id}`:undefined}><div className="chat-plan-editor" data-venues={current?.plan?.venues?.kind==='venues'||!!selected} onInputCapture={()=>{edits.current++;}}>
     {selected&&selectedRequestId?<details className="chat-current-plan"><summary><span className="plan-ticket-stub"><Icon name="check"/><span>Locked</span></span><div><span>Current plan</span><strong>{selected.options.find(option=>option.candidate.id===selected.selected)?.candidate.name}</strong><small>Confirmed · Nothing booked</small></div><span className="plan-ticket-view">View plan →</span></summary>
+      {owner&&<button className="quiet" disabled={busy||!!working} onClick={()=>{setMessage('');setRemoval({id:newRecordId(),requestId:selectedRequestId,sharedVersion:thread.sharedVersion,contentVersion:thread.contentVersion});}}>Remove current plan</button>}
       <ChatVenueCards key={selectedRequestId} comparison={selected} thread={thread} client={client} requestId={selectedRequestId} active={active}/></details>:
       hasShared&&<PlanCard thread={thread} summary={thread.sharedSummary} plan={applied} applied/>}
+    {owner&&hasShared&&!selected&&appliedRequest&&<button className="quiet" disabled={busy||!!working} onClick={()=>setRemoval({id:newRecordId(),requestId:appliedRequest.id,sharedVersion:thread.sharedVersion,contentVersion:thread.contentVersion})}>Remove current plan</button>}
+    {removal&&<RemovePlanDialog busy={busy} error={message} onCancel={()=>{if(!busy)setRemoval(null);}} onConfirm={()=>{
+      if(busy)return;setBusy(true);setMessage('');void client.call(`/threads/${thread.id}/plan/remove`,'POST',{...removal,confirmed:true},life.current?.signal).then(async()=>{setWorking(null);setRemoval(null);setMessage('Current plan removed. Chat, planning facts and plan history were kept.');await onRefresh();}).catch(error=>setMessage(error instanceof Error?error.message:'Could not remove the plan. Refresh before trying again.')).finally(()=>setBusy(false));
+    }}/>}
+    {thread.currentPlanRemoved&&<p role="status" className="note">No current plan. Previous choices remain in history; your group’s planning facts are kept.</p>}
     {!hasShared&&!current&&!working&&!hasIssue&&proposal?.state!=='pending'&&<div className="chat-empty"><Logo size={48}/>
       <h2 tabIndex={-1}>Your plan starts in the chat.</h2>
       <p>Discuss a few ideas, then ask Fuzl to bring them together.</p>

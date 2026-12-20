@@ -8,9 +8,9 @@ export function visibleChatPlan(thread: ChatThread, latest: ChatRequest | null) 
     plan: { venues: thread.confirmedVenue.comparison, summary: thread.sharedSummary, suggestions: [], followUp: '', usedMessages: 0 },
     summary: thread.sharedSummary, applied: true,
   };
-  const applied = thread.requests.find(request => request.state === 'applied' &&
+  const applied = thread.currentPlanRemoved ? undefined : thread.requests.find(request => request.state === 'applied' &&
     request.sharedVersion === thread.sharedVersion - 1)?.plan;
-  if (thread.sharedVersion && (applied || thread.sharedSummary.facts.length)) {
+  if (!thread.currentPlanRemoved && thread.sharedVersion && (applied || thread.sharedSummary.facts.length)) {
     return { plan: applied, summary: thread.sharedSummary, applied: true };
   }
   if (latest?.state === 'ready' && latest.plan) {

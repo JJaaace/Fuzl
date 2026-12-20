@@ -8,6 +8,7 @@ import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest
 import { Prisma } from '../generated/prisma/client.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { ExtractionError } from '../extraction/errors.js';
+import type {ServerFailure} from '../extraction/provider-diagnostics.js';
 import { mergeNativeSummary, removeNativeSources } from './summary.js';
 export const digest=(text:string)=>createHash('sha256').update(text).digest('hex');
 const json=(value:unknown)=>JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
@@ -20,7 +21,7 @@ interface VenueReceipt {
 }
 function liveRoutes(result:VenueReceipt,now:number){return (result.routes??[]).filter(route=>now<
   (route.expiresAt?Date.parse(route.expiresAt):(result.routeAttempts?.[route.memberId]??0)+ROUTE_TTL_MS));}
-interface RequestFailureReceipt {failure:ChatRequestFailure;extraction?:AnalysisResponse;retriedFrom?:string}
+interface RequestFailureReceipt {failure:ChatRequestFailure;providerOutcome?:ServerFailure['providerOutcome'];extraction?:AnalysisResponse;retriedFrom?:string}
 const denied=()=>new ExtractionError(403,'chat_access_revoked','Conversation access is unavailable, expired or revoked. Your unsent text was kept. Ask the organizer for access.');
 const stale=()=>new ExtractionError(409,'chat_stale','The conversation or plan changed. Refresh and review the current version; nothing was replaced.');
 const attachmentFields={id:true,width:true,height:true} as const;
@@ -84,6 +85,8 @@ export class ChatStore {
       if(applied)requests.splice(11,1,applied);
     }
     const confirmed = await this.confirmedVenue(tx, id, requests);
+    const removal=await tx.chatPlanRemoval.findFirst({where:{threadId:id},orderBy:{sharedVersion:'desc'}});
+    const currentPlanRemoved=!!removal&&!requests.some(r=>r.state==='applied'&&r.sharedVersion>=removal.sharedVersion);
     const profiles=await this.profiles(tx,t);
     const roster=t.members.map(member=>{
       const profile=profiles.find(profile=>profile.authSubject===member.authSubject);
@@ -91,7 +94,7 @@ export class ChatStore {
         planningParticipantId:me.role==='organizer'?member.planningParticipantId:null};
     });
     const named={...t,members:t.members.map((member,index)=>({...member,displayName:roster[index].name}))};
-    return chatThreadSchema.parse({id:t.id,groupId:t.groupId,groupName:t.group.name,sessionId:t.sessionId,title:t.title,destination:t.destination?chatDestinationSchema.parse(t.destination):null,version:t.version,contentVersion:t.contentVersion,sharedVersion:t.sharedVersion,sharedSummary:normalizeNativeMeaning(savedSummarySchema.parse(t.sharedSummary),named.members),...(confirmed?{confirmedVenue:confirmed}:{}),me:roster.find(m=>m.id===me.id),members:roster,requests:requests.map(r=>this.requestDTO(r,named,r.memberId===me.id))});
+    return chatThreadSchema.parse({id:t.id,groupId:t.groupId,groupName:t.group.name,sessionId:t.sessionId,title:t.title,destination:t.destination?chatDestinationSchema.parse(t.destination):null,version:t.version,contentVersion:t.contentVersion,sharedVersion:t.sharedVersion,sharedSummary:normalizeNativeMeaning(savedSummarySchema.parse(t.sharedSummary),named.members),currentPlanRemoved,...(confirmed?{confirmedVenue:confirmed}:{}),me:roster.find(m=>m.id===me.id),members:roster,requests:requests.map(r=>this.requestDTO(r,named,r.memberId===me.id))});
   });}
   memberDTO(m:MemberRow){return {id:m.id,name:m.displayName,role:m.role,identity:m.authSubject?'account':'guest',canAI:m.canAI,active:this.active(m),planningParticipantId:m.planningParticipantId};}
   messageDTO(m:MessageRow & {attachments?:{id:string;width:number;height:number}[]}){return chatMessageSchema.parse({id:m.id,submissionId:m.submissionId,memberId:m.memberId,author:m.author,kind:m.kind,sequence:m.sequence,changeVersion:m.changeVersion,text:m.deletedAt?null:m.body,createdAt:m.createdAt.toISOString(),deleted:!!m.deletedAt,requestId:m.requestId,...(!m.deletedAt&&m.mentions?{mentions:m.mentions}:{}),...(!m.deletedAt&&m.attachments?.length?{attachments:m.attachments}:{})});}
@@ -307,15 +310,16 @@ export class ChatStore {
     });
   }
   private async confirmedVenue(tx: Prisma.TransactionClient, threadId: string, recent: RequestRow[] = []) {
+    const removal=await tx.chatPlanRemoval.findFirst({where:{threadId},orderBy:{sharedVersion:'desc'}});
     const selected = (row: RequestRow) => {
       const comparison = (row.result as unknown as VenueReceipt | null)?.plan?.venues;
-      return row.state === 'applied' && comparison?.kind === 'venues' && comparison.selected
+      return row.state === 'applied' && (!removal||row.sharedVersion>=removal.sharedVersion) && comparison?.kind === 'venues' && comparison.selected
         ? { requestId: row.id, comparison } : undefined;
     };
     const known = recent.map(selected).find(value => value !== undefined);
     if (known) return known;
     const stored = await tx.chatRequest.findFirst({ where: {
-      threadId, kind: 'plan', state: 'applied', result: { path: ['plan', 'venues', 'selected'], not: Prisma.AnyNull },
+      threadId, kind: 'plan', state: 'applied', ...(removal?{sharedVersion:{gte:removal.sharedVersion}}:{}), result: { path: ['plan', 'venues', 'selected'], not: Prisma.AnyNull },
     }, orderBy: { sharedVersion: 'desc' } });
     return stored ? selected(stored) : undefined;
   }
@@ -343,10 +347,16 @@ export class ChatStore {
     if (job.contextHash !== context.version) throw stale();
   }
   private async routableVenues(tx:Prisma.TransactionClient,thread:ThreadRow,job:RequestRow,venues:ChatVenueResults){
-    if(job.state!=='applied')return this.currentVenues(tx,thread,job,venues);
-    const latest=await this.confirmedVenue(tx,thread.id);
-    if(latest?.requestId!==job.id)throw stale();
-    futureWindow(venues.query,venues.timeZone,this.now());
+    // A route is a personal estimate to fixed venue coordinates, not approval of
+    // the outing time or proof of group fit. Chat edits must not strand origin setup.
+    if (!venueRouteTargets(venues).length) throw new ExtractionError(409,'route_venue_location','These options need a resolved venue location before travel can be calculated.');
+    const confirmed=await this.confirmedVenue(tx,thread.id);
+    if(job.state==='applied'&&confirmed?.requestId===job.id)return;
+    const removal=await tx.chatPlanRemoval.findFirst({where:{threadId:thread.id},orderBy:{sharedVersion:'desc'}});
+    if(job.state!=='ready'||removal&&job.sharedVersion<removal.sharedVersion)throw stale();
+    const latest=await tx.chatRequest.findFirst({where:{threadId:thread.id,kind:'plan',state:'ready',
+      result:{path:['plan','venues','kind'],equals:'venues'}},orderBy:{createdAt:'desc'},select:{id:true}});
+    if(latest?.id!==job.id)throw stale();
   }
   async venueVotes(actor: ChatActor, threadId: string, requestId: string) {
     return this.locked(threadId, actor, async (tx, thread, me) => {
@@ -371,12 +381,16 @@ export class ChatStore {
       const counts = Object.fromEntries(venues.options.map(option => [
         option.candidate.id, votes.filter(vote => vote.optionId === option.candidate.id).length,
       ]));
-      let canRoute=false;
-      if(me.authSubject){try{await this.routableVenues(tx,thread,job,venues);canRoute=true;}catch(error){if(!(error instanceof ExtractionError)||!['chat_stale','venue_time'].includes(error.code))throw error;}}
+      let canRoute=false,routeUnavailableReason:string|undefined=me.authSubject?undefined:'Sign in to calculate your own travel. Location is never shared with the group.';
+      if(me.authSubject){try{await this.routableVenues(tx,thread,job,venues);canRoute=true;}catch(error){
+        if(!(error instanceof ExtractionError)||!['chat_stale','venue_time','route_venue_location'].includes(error.code))throw error;
+        routeUnavailableReason=error.code==='route_venue_location'?error.message:'These options have been replaced or removed. Open the latest options before estimating travel.';
+      }}
       return chatVenueResponseSchema.parse({
         vote: votes.find(vote => vote.memberId === me.id)?.optionId ?? null, counts, canVote: current,
         ...(timingIssue ? { timingIssue } : {}),...(availability?{availability}:{}),
-        canRoute,routeState:own?{id:own.id,state:expired?'expired':own.state}:null,
+        canRoute,...(routeUnavailableReason?{routeUnavailableReason}:{}),
+        ...(canRoute&&!current?{routeNotice:'Travel estimates are to these listed venues, without live traffic. They do not confirm the outing time or group fit.'}:{}),routeState:own?{id:own.id,state:expired?'expired':own.state}:null,
         blocked: venues.options.filter(option=>routeConflicts(option.candidate.id, result.plan.summary,
           visible.filter(route=>route.memberId!==me.id), thread.members.filter(member => active.has(member.id)))).map(option=>option.candidate.id),
         personalBlocked:venues.options.filter(option=>routeConflicts(option.candidate.id,result.plan.summary,
@@ -486,6 +500,20 @@ export class ChatStore {
       await tx.chatThread.update({where:{id:threadId},data:{version:{increment:1}}});
     });
     return this.venueVotes(actor,threadId,requestId);
+  }
+  async removePlan(actor:ChatActor,id:string,input:{id:string;requestId:string;sharedVersion:number;contentVersion:number;confirmed:true}){
+    return this.locked(id,actor,async(tx,t,me)=>{
+      this.owner(t,me);
+      const old=await tx.chatPlanRemoval.findUnique({where:{id:input.id}});
+      if(old){if(old.threadId!==id||old.requestId!==input.requestId||old.sharedVersion!==input.sharedVersion+1)throw stale();return {ok:true};}
+      if(t.sharedVersion!==input.sharedVersion||t.contentVersion!==input.contentVersion)throw stale();
+      const current=await this.confirmedVenue(tx,id);
+      const applied=current?undefined:await tx.chatRequest.findFirst({where:{threadId:id,state:'applied',sharedVersion:t.sharedVersion-1},select:{id:true}});
+      if((current?.requestId??applied?.id)!==input.requestId)throw stale();
+      await tx.chatPlanRemoval.create({data:{id:input.id,threadId:id,requestId:input.requestId,sharedVersion:t.sharedVersion+1}});
+      await tx.chatThread.update({where:{id},data:{sharedVersion:{increment:1},contentVersion:{increment:1},version:{increment:1}}});
+      return {ok:true};
+    });
   }
   async apply(actor:ChatActor,id:string,jobId:string,input:ChatApply){return this.locked(id,actor,async(tx,t,me)=>{
     this.owner(t,me);const job=await tx.chatRequest.findFirst({where:{id:jobId,threadId:id,kind:'plan'}});if(job?.state==='applied'&&(job.result as {acceptedHash?:string})?.acceptedHash===digest(JSON.stringify(input)))return{sessionId:t.sessionId,revision:job.sessionRevision+1};if(!job||job.state!=='ready'||job.contentVersion!==t.contentVersion||job.sharedVersion!==t.sharedVersion||input.contentVersion!==t.contentVersion||input.sharedVersion!==t.sharedVersion)throw stale();

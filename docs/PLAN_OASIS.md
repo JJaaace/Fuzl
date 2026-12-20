@@ -2,7 +2,11 @@
 
 December 19, 2026. Visual/motion release prepared above `e1a5b36`. Jace authorized commit, push and production deployment after verification; the resulting commit/deployment evidence is recorded in the release handoff. The PDF mockups guide the artwork, not the planning data. No backend, migration, provider, authentication or dependency change.
 
-## Experience
+## Current behavior — December 20
+
+The [planning reliability release](PLAN_RELIABILITY.md) supersedes automatic binocular playback described below. Fresh successful nonempty results reveal in place only when Plan is visible, without an overlay or interaction delay. Replay intro remains explicit. Travel setup follows the cards, reachable through My start; current-plan removal uses a protected revision ledger. The earlier visual-only scope/check counts below are historical evidence, not the current combined release.
+
+## Original experience
 
 The Plan tab uses original inline SVG scenery: warm sky, layered ridges, a waterfall, pool, palm and corner vines. The same scene appears inside the binocular lenses. The current confirmed venue is an expandable cream ticket; **View plan** still opens its saved snapshot. It is not overwritten when new options arrive.
 

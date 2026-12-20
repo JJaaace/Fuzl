@@ -72,3 +72,20 @@ test('large shared availability review remains contract-valid without dropping s
  for(const [i,p] of s.participants.entries())for(let d=20;d<23;d++){const id=`${i}-${d}`,date=`2026-12-${d}`;s.sources.push({id:'source-'+id,speakerId:'speaker-'+p.id,text:`Available ${date} from 12:30 to 13:30.`});s.facts.push({id:'fact-'+id,kind:'schedule',subject:{kind:'participant',participantId:p.id},sourceIds:['source-'+id],status:'tentative',strength:'firm',description:null,exactDate:date,startTime:'12:30',endTime:'13:30'});}
  const choice=suggestVenueTime(intent,s,'America/New_York',now);assert.ok('message' in choice);assert.equal(choice.availability?.length,60);assert.ok(choice.message.length<=250);chatPlanResultSchema.parse({summary:s,suggestions:[],usedMessages:12,followUp:choice.message,venues:{kind:'choose-time',...choice}});
 });
+
+test('separate own date/time messages and a budget reminder retain original numeric evidence and preserve explicit Refine December20',()=>{
+ const {s,map,messages}=fixture();
+ // Keep three identities; the reminder must not replace the numeric statement.
+ s.sources.push({id:'cs-reminder',speakerId:'csp-guest',text:'guest: Keep our prior spending limits.'});
+ s.facts.find(f=>f.kind==='budget')!.sourceIds.push('cs-reminder');
+ const reconciled=reconcileNativeSchedules(s,map,messages,'2026-12-20');
+ const cap=reconciled.facts.find(f=>f.kind==='budget');assert.ok(cap?.kind==='budget');
+ assert.equal(cap.amount,25);assert.equal(cap.currency,'USD');assert.ok(cap.sourceIds.includes('cs-2'));
+ assert.ok(reconciled.sources.find(source=>source.id==='cs-2')!.text.includes('USD 25'));
+ const forced=suggestVenueTime({...intent,date:'2026-12-20',start:'12:30',end:'13:30'},reconciled,'America/New_York',Date.parse('2026-12-20T12:00:00Z'));
+ assert.ok('message' in forced);assert.match(forced.message,/2026-12-20 conflicts/,'Organizer deliberately choosing Dec20 is not a reset; other firm dates still apply');
+ const withoutOtherDate=structuredClone(reconciled);withoutOtherDate.facts=withoutOtherDate.facts.filter(f=>f.kind!=='schedule');
+ const selected=suggestVenueTime({...intent,date:'2026-12-20',start:'13:00',end:'14:00'},withoutOtherDate,'America/New_York',Date.parse('2026-12-20T12:00:00Z'));
+ assert.ok('query' in selected);assert.equal(selected.query.date,'2026-12-20');assert.equal(selected.query.start,'13:00','Explicit 1 PM is not moved');
+ assert.ok(summaryReferencesValid(reconciled));
+});

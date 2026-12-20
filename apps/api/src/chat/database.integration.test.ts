@@ -60,8 +60,8 @@ test('native conversations: actual PostgreSQL ownership, idempotency, ordering, 
   // Deleting a native source removes derived facts/quotes, not published plans.
   await store.deleteMessage(actor,id,first.id);const afterDelete=await store.thread(actor,id);assert.ok(afterDelete.requests.every(r=>r.plan===null&&r.answer===null));const tombstone=(await store.page(actor,id,{changesAfter:0})).messages.find(m=>m.id===first.id);assert.equal(tombstone?.text,null);assert.equal(tombstone?.deleted,true);assert.ok(!(JSON.stringify((await owners.getSession(a,session.id)).payload.summary)).includes('Bowling Friday?'));
   const expireToken=key(),expiring=await store.invite(actor,id,{id:crypto.randomUUID(),token:expireToken,days:1,allowAI:false});assert.ok(expiring.expiresAt);const expireCredential=key();await store.join(expireToken,null,{joinId:crypto.randomUUID(),credential:expireCredential,displayName:'Expiry fixture',acknowledgeHistory:true});now+=2*86400000;await assert.rejects(store.thread({credential:expireCredential},id));await assert.rejects(store.invitePreview(expireToken));
-  const rls=await db.$queryRaw<{relrowsecurity:boolean}[]>`SELECT relrowsecurity FROM pg_class WHERE relname LIKE 'fuzl_chat_%' AND relkind='r'`;assert.equal(rls.length,7);assert.ok(rls.every(r=>r.relrowsecurity));
-  for(const role of ['anon','authenticated'])for(const table of ['fuzl_chat_threads','fuzl_chat_members','fuzl_chat_invites','fuzl_chat_messages','fuzl_chat_requests','fuzl_chat_attachments','fuzl_chat_profiles'])await assert.rejects(db.$transaction(async tx=>{await tx.$executeRawUnsafe(`SET LOCAL ROLE ${role}`);return tx.$queryRawUnsafe(`SELECT 1 FROM fuzl.${table} LIMIT 1`);}));
+  const rls=await db.$queryRaw<{relrowsecurity:boolean}[]>`SELECT relrowsecurity FROM pg_class WHERE relname LIKE 'fuzl_chat_%' AND relkind='r'`;assert.equal(rls.length,8);assert.ok(rls.every(r=>r.relrowsecurity));
+  for(const role of ['anon','authenticated'])for(const table of ['fuzl_chat_threads','fuzl_chat_members','fuzl_chat_invites','fuzl_chat_messages','fuzl_chat_requests','fuzl_chat_attachments','fuzl_chat_profiles','fuzl_chat_plan_removals'])await assert.rejects(db.$transaction(async tx=>{await tx.$executeRawUnsafe(`SET LOCAL ROLE ${role}`);return tx.$queryRawUnsafe(`SELECT 1 FROM fuzl.${table} LIMIT 1`);}));
 });
 
 test('native thread → reviewed plan → shortlist → vote → published plan → RSVP; later budget and availability stay explicit',{skip:!enabled},async t=>{
@@ -486,7 +486,7 @@ test('native venue comparison uses real store boundaries for votes, private rout
     const followUp=result.summary.sources.find(source=>source.text.endsWith('Keep my previous spending limit."'))!;
     assert.ok(followUp);
     const {facts,...summary}=result.summary;
-    const original=facts.find(fact=>fact.kind==='budget');
+    const original=facts.find(fact=>fact.kind==='budget'&&fact.amount!==null&&fact.amount!==20);
     assert.ok(original);
     const {extraction,...budget}=original;
     const checked=validateExtraction({...summary,questions:[],facts:[{
@@ -507,6 +507,16 @@ test('native venue comparison uses real store boundaries for votes, private rout
   const afterRejection=await store.thread(friend,id);
   assert.equal(afterRejection.sharedVersion,beforeRejection.sharedVersion);
   assert.deepEqual(afterRejection.confirmedVenue,beforeRejection.confirmedVenue);
+  const outcome={finishReason:'MAX_TOKENS',blockReason:null,candidates:1,parts:1,textParts:1,inputTokens:3000,candidateTokens:5990,thoughtTokens:10,maxOutputTokens:16000};
+  const truncated=new ChatPlanner(store,async()=>{throw new ExtractionError(502,'incomplete_output','Gemini reached the response length limit. No partial facts were accepted.',undefined,{category:'response_parsing',operation:'response_envelope',upstreamStatus:200,providerOutcome:outcome});},chatOptions.checkAI,chatOptions.now,undefined,chatOptions.venues);
+  const cutOff={...failedRequest,requestId:crypto.randomUUID()};
+  await assert.rejects(truncated.run(owner,id,cutOff,abort),{code:'incomplete_output'});
+  const terminal=await store.receipt(owner,id,cutOff.requestId);
+  assert.equal(terminal.state,'failed');assert.equal(terminal.plan,null);
+  assert.ok(!('providerOutcome' in terminal),'Detailed provider outcome is server-only');
+  assert.deepEqual((await db.chatRequest.findUniqueOrThrow({where:{id:cutOff.requestId}})).result&&((await db.chatRequest.findUniqueOrThrow({where:{id:cutOff.requestId}})).result as {providerOutcome:unknown}).providerOutcome,outcome);
+  assert.equal((await db.chatThread.findUniqueOrThrow({where:{id}})).activeRequestId,null);
+  assert.deepEqual((await store.thread(friend,id)).confirmedVenue,beforeRejection.confirmedVenue);
   let unavailableCalls=0;
   const unavailable=new ChatPlanner(store,async()=>{
     unavailableCalls++;
@@ -529,9 +539,33 @@ test('native venue comparison uses real store boundaries for votes, private rout
   const afterUnavailable=await store.thread(friend,id);
   assert.deepEqual(afterUnavailable.confirmedVenue,beforeRejection.confirmedVenue);
   assert.equal(afterUnavailable.sharedVersion,beforeRejection.sharedVersion);
+  // Retained venue locations remain routable after ordinary chat changes,
+  // while stale votes/approval keep their existing strict guards.
+  const oldStatus=await store.venueVotes(owner,id,receipt.id);
+  assert.equal(oldStatus.canVote,false);assert.equal(oldStatus.canRoute,true);
+  assert.match(oldStatus.routeNotice!,/do not confirm/);
   await store.deleteMessage(owner,id,message.id);
   assert.equal((await store.thread(owner,id)).confirmedVenue?.comparison.kind,'venues');
   assert.ok(!JSON.stringify(await store.thread(owner,id)).includes('My firm limit'));
+  const final=await store.thread(owner,id);
+  const remove={id:crypto.randomUUID(),requestId:receipt.id,sharedVersion:final.sharedVersion,contentVersion:final.contentVersion,confirmed:true as const};
+  await assert.rejects(store.removePlan(friend,id,remove),{code:'chat_organizer_required'});
+  await assert.rejects(store.removePlan(stranger,id,remove));
+  await assert.rejects(store.removePlan(owner,id,{...remove,contentVersion:remove.contentVersion-1}),{code:'chat_stale'});
+  const beforeFacts=final.sharedSummary;
+  const beforeMessages=await db.chatMessage.count({where:{threadId:id}});
+  await store.removePlan(owner,id,remove);await store.removePlan(owner,id,remove);
+  for(const actor of [owner,friend]){
+    const cleared=await store.thread(actor,id);
+    assert.equal(cleared.currentPlanRemoved,true);assert.equal(cleared.confirmedVenue,undefined);
+    assert.equal(cleared.sharedVersion,final.sharedVersion+1);assert.deepEqual(cleared.sharedSummary,beforeFacts);
+  }
+  assert.equal(await db.chatMessage.count({where:{threadId:id}}),beforeMessages);
+  assert.equal((await db.chatRequest.findUniqueOrThrow({where:{id:receipt.id}})).state,'applied');
+  await assert.rejects(store.apply(owner,id,receipt.id,{...payload,venueId:second}),{code:'chat_stale'});
+  assert.equal((await store.thread(owner,id)).confirmedVenue,undefined,'Replaying a historical approval cannot restore a removed plan');
+  assert.equal((await store.venueVotes(owner,id,receipt.id)).canRoute,false);
+  await assert.rejects(store.venueVotes(owner,id,withPhoto.id),{code:'chat_access_revoked'});
   await store.revoke(owner,id,invite.id);
   await assert.rejects(store.venueVotes(friend,id,receipt.id));
 });

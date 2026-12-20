@@ -224,6 +224,7 @@ export class ChatPlanner{
       await this.store.fail(actor,id,input.requestId,controller.signal.aborted,{
         failure:{code:failure.code,status:failure.status,reference:failure.reference,stage,retryable,
           ...(upstream&&upstream>=400&&upstream<=599?{upstreamStatus:upstream}:{})},
+        ...(failure.serverFailure?.providerOutcome?{providerOutcome:failure.serverFailure.providerOutcome}:{}),
         ...(input.retryOf?{retriedFrom:input.retryOf}:{}),
         ...(retryable&&stage==='idea_selection'&&reusableExtraction?{extraction:reusableExtraction}:{}),
       },retryable?'Fuzl couldn’t get a response just now. Your chat and plan are safe.':failure.message).catch(()=>{});

@@ -82,3 +82,14 @@ test('refreshing the client for the same member does not strand an existing loca
  await act(async()=>root.render(<Harness client={api()}/>));await click(button('Use my current location'));await act(async()=>root.render(<Harness client={api()}/>));
  await act(async()=>{callback!(position());await tick();});assert.equal(posts,1);assert.equal(document.querySelector('.chat-travel-setup')!.getAttribute('data-travel-phase'),'idle');assert.match(document.querySelector('.chat-travel-feedback')!.textContent!,/now on the venue cards/);
 });
+
+test('server eligibility explanation and refresh remain visible without opening manual details or requesting routes',async t=>{
+ const root=await setup(t,()=>assert.fail('Ineligible comparison must not request geolocation'));
+ let reads=0;const denied={...initial(),canRoute:false,routeUnavailableReason:'These options have been replaced or removed. Open the latest options before estimating travel.'};
+ const api=client(async<T,>(_path:string,method='GET')=>{assert.equal(method,'GET');reads++;return initial() as T;});
+ await act(async()=>root.render(<Harness client={api} status={denied}/>));
+ assert.equal(button('Use my current location').disabled,true);
+ assert.match(document.querySelector('.chat-travel-feedback')!.textContent!,/replaced or removed/);
+ assert.equal(button('Refresh travel status').closest('details'),null);
+ await click(button('Refresh travel status'));assert.equal(reads,1);assert.equal(button('Use my current location').disabled,false);
+});

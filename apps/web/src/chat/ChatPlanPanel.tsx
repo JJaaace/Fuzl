@@ -3,6 +3,7 @@ import PlanCard,{Ideas} from './PlanCard';
 import Logo from '../ui/Logo';
 import type { ChatVenueIntent } from '@fuzl/planning';
 import ChatVenueCards from './ChatVenueCards';
+import AvailabilityConflict from './AvailabilityConflict';
 import { useEffect,useImperativeHandle,useRef,useState } from 'react';
 import { savedSummarySchema,chatRequestResultSchema } from '@fuzl/planning';
 import type { ChatThread,ChatRequest,PlanningSummary,SavedSession } from '@fuzl/planning';
@@ -10,7 +11,7 @@ import SummaryReview from '../planning/SummaryReview';
 import OrganizerBallot from '../ballots/OrganizerBallot';
 import { useShortlistDraft } from '../ballots/context';
 import type { ChatClient } from './client';
-export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=false,onChat,timing,loaded,loadError,onOpenSession,active,onSearch,onRefine,onArea,canResolve,hasIssue}:{hasIssue?:boolean;active?:boolean;onSearch?:()=>void;onRefine?:(query?:ChatVenueIntent, time?:{date:string;start:string})=>void;onArea?:(id:string)=>void;canResolve?:boolean;loaded:SavedSession|null;loadError:string;onOpenSession?:(saved:SavedSession)=>void;timing?:React.RefObject<(()=>void)|null>;onChat:()=>void;thread:ChatThread;client:ChatClient;proposal:ChatRequest|null;onRefresh:()=>Promise<void>;demo?:boolean}){
+export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=false,onChat,timing,loaded,loadError,onOpenSession,active,onSearch,onRefine,onArea,canResolve,hasIssue,onPeople}:{onPeople?:()=>void;hasIssue?:boolean;active?:boolean;onSearch?:()=>void;onRefine?:(query?:ChatVenueIntent, time?:{date:string;start:string})=>void;onArea?:(id:string)=>void;canResolve?:boolean;loaded:SavedSession|null;loadError:string;onOpenSession?:(saved:SavedSession)=>void;timing?:React.RefObject<(()=>void)|null>;onChat:()=>void;thread:ChatThread;client:ChatClient;proposal:ChatRequest|null;onRefresh:()=>Promise<void>;demo?:boolean}){
   const [working,setWorking]=useState<{requestId:string;summary:PlanningSummary;venueId?:string}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[approved,setApproved]=useState(false);
   const [timeId,setTimeId]=useState<string|null>(null);
   const approvalHeading=useRef<HTMLHeadingElement|null>(null);
@@ -61,10 +62,10 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
       {canResolve?current.plan.venues.choices.map(choice=><button className="quiet" key={choice.id} onClick={()=>onArea?.(choice.id)}>{choice.label}</button>):
         onSearch&&<button onClick={()=>onRefine?.()}>Enter a city and state or ZIP</button>}</section>}
     {current?.plan?.venues?.kind==='choose-time'&&<section className="chat-venue-compare"><h2>Choose a time</h2>
-      <p>{current.plan.venues.message}</p>{alternative&&onRefine&&<button onClick={()=>onRefine(undefined,alternative)}>Review {alternative.date} at {alternative.start}</button>}{onRefine&&<button onClick={()=>onRefine()} className="primary">Refine date and time</button>}
+      <p>{current.plan.venues.message}</p>{current.plan.venues.availability&&<AvailabilityConflict items={current.plan.venues.availability} thread={thread} onPeople={onPeople} onChat={onChat}/>}{alternative&&onRefine&&<button onClick={()=>onRefine(undefined,alternative)}>Review {alternative.date} at {alternative.start}</button>}{onRefine&&<button onClick={()=>onRefine()} className={current.plan.venues.availability?.length?'quiet':'primary'}>Refine date and time</button>}
     </section>}
     {current&&comparison?.kind==='venues'&&<ChatVenueCards key={current.id} comparison={comparison}
-      thread={thread} client={client} requestId={current.id} active={active} newOptions={!!selected} onSearch={onRefine?()=>onRefine(comparison.query):undefined} onChoose={owner?id=>review(false,id):undefined}/>}
+      thread={thread} client={client} requestId={current.id} active={active} newOptions={!!selected} onPeople={onPeople} onChat={onChat} onSearch={onRefine?()=>onRefine(comparison.query):undefined} onChoose={owner?id=>review(false,id):undefined}/>}
     {current?.plan&&!current.plan.venues&&<PlanCard thread={thread} summary={working?.requestId===current.id?working.summary:current.plan.summary} plan={current.plan}>
       {owner?(working?.requestId!==current.id&&<button className="primary" onClick={()=>review()}>{current.plan.proposal?'Review suggestion':'Review facts'}</button>):<p>Waiting for organizer review</p>}
     </PlanCard>}

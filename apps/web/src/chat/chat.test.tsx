@@ -301,7 +301,7 @@ test('personal routes use separate origins, remain private, reuse valid results,
   await click(button('Chat'));await click(button('Plan'));
   assert.equal(fixture.routeCalls,callsBeforeNavigation,'Navigation and reads never invoke routing');
   fixture.setRouteMode('error');await type(zip,'02445');await click(button('Estimate from this starting point'));
-  await wait(()=>document.querySelector('.chat-route-options')!.textContent!.includes('Synthetic routing is unavailable'));
+  await wait(()=>document.querySelector('.chat-travel-feedback')!.textContent!.includes('Synthetic routing is unavailable'));
   assert.doesNotMatch(document.querySelector('.chat-venue-card')!.textContent!,/About 30 min walking/);
   assert.equal(fixture.routeCalls,4);
   fixture.setRouteMode('success');await click(button('Retry travel estimate'));
@@ -317,8 +317,9 @@ test('location permission is requested only on click; denial opens manual entry 
   Object.defineProperty(window.navigator,'geolocation',{configurable:true,value:{getCurrentPosition(success:PositionCallback,error:PositionErrorCallback){calls++;if(denied)error({code:1} as GeolocationPositionError);else success({coords:{latitude:42.412345,longitude:-71.112345,accuracy:1500},timestamp:Date.now()} as GeolocationPosition);}}});
   t.after(()=>{if(before)Object.defineProperty(window.navigator,'geolocation',before);else Reflect.deleteProperty(window.navigator,'geolocation');if(secure)Object.defineProperty(window,'isSecureContext',secure);else Reflect.deleteProperty(window,'isSecureContext');});
   await click(button('Make a plan'));await wait(()=>document.querySelectorAll('.chat-venue-card').length===3);
-  assert.equal(calls,0);await click(document.querySelector('.chat-route-options > summary')!);
-  await click(button('Use my current location'));await wait(()=>document.querySelector('.chat-route-options')!.textContent!.includes('permission was denied'));
+  assert.equal(calls,0);assert.equal(document.querySelector<HTMLDetailsElement>('.chat-route-options')!.open,false);
+  await click(button('Use my current location'));await wait(()=>document.querySelector('.chat-travel-feedback')!.textContent!.includes('permission was denied'));
+  assert.equal(document.querySelector('.chat-travel-feedback')!.closest('details'),null);
   assert.equal(fixture.routeCalls,0);assert.ok(document.querySelector<HTMLDetailsElement>('.chat-route-options details')!.open);
   denied=false;await click(button('Use my current location'));
   await wait(()=>document.querySelector('.chat-venue-card')!.textContent!.includes('About 12 min driving'));
@@ -397,4 +398,28 @@ test('a failed planning attempt remains actionable in Plan without hiding the pr
   await click(button('View request in Chat'));
   assert.equal(document.querySelector<HTMLElement>('.chat-conversation')!.hidden,false);
   assert.equal(document.querySelector<HTMLElement>('.chat-plan-pane')!.hidden,true);
+});
+
+
+test('source-inconsistent receipt keeps options visible but blocks voting and review with the specific timing reason',async t=>{
+  const {client}=await mount(t,'open');const original=client.call;
+  t.mock.method(client,'call',async(...args:Parameters<typeof original>)=>{
+    const result=await original(...args);
+    return args[0].endsWith('/venues')?Object.assign({},result,{canVote:false,canRoute:false,timingIssue:'The proposed 2026-12-19 outing conflicts with another participant’s recorded firm availability.'}):result;
+  });
+  await click(button('Make a plan'));await wait(()=>!!document.querySelector('.chat-venue-compare [role=alert]'));
+  assert.equal(document.querySelectorAll('.chat-venue-card').length,3);
+  assert.match(document.querySelector('.chat-venue-compare [role=alert]')!.textContent!,/2026-12-19.*firm availability.*confirmed plan is unchanged/);
+  for(const card of document.querySelectorAll('.chat-venue-card')){assert.ok(button('Vote for this',card).disabled);assert.ok(button('Review choice',card).disabled);}
+  assert.ok(document.querySelector('.chat-venue-compare[data-comparison-id]'));
+});
+
+test('availability conflict names each stable member, distinguishes guest/account and links directly to People and Chat',async t=>{
+ await mount(t,'open',false,'availability');await click(button('Make a plan'));await wait(()=>!!document.querySelector('.chat-availability-conflict'));
+ const view=document.querySelector('.chat-availability-conflict')!;
+ assert.match(view.textContent!,/Alex.*Organizer.*Signed-in account.*Sam.*Signed-in account.*Jordan.*Browser guest/);
+ assert.match(view.textContent!,/12:30 PM–1:30 PM/);assert.match(view.textContent!,/nobody is removed or merged automatically/);
+ await click(button('Review people',view));await wait(()=>!!document.querySelector('.chat-people:not([hidden])'));
+ assert.match(document.querySelector('.chat-people')!.textContent!,/Browser guest/);
+ await click(button('Plan',document.querySelector('.chat-tabs')!));await click(button('Update my availability in Chat',document.querySelector('.chat-availability-conflict')!));await wait(()=>document.querySelector<HTMLElement>('.chat-conversation')!.hidden===false);
 });

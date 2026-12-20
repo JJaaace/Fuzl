@@ -10,7 +10,7 @@ import { planDemo } from '../plans/demo';
 export const demoThreadId='a1111111-1111-4111-8111-111111111111',groupId='b1111111-1111-4111-8111-111111111111',sessionId='c1111111-1111-4111-8111-111111111111';
 type FixtureRoute=Omit<ReturnType<typeof chatVenueResponseSchema.parse>['routes'][number],'memberId'>&{shared:boolean};
 const ids=['d1111111-1111-4111-8111-111111111111','d2222222-2222-4222-8222-222222222222','d3333333-3333-4333-8333-333333333333'];
-export const comparisonViews=['one','two','long','conflict','windows'] as const;
+export const comparisonViews=['one','two','long','conflict','windows','availability'] as const;
 export type ComparisonView=typeof comparisonViews[number];
 export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueScenario,photoDemo=false,presentation?:ComparisonView){
   const scenarioSummary=scenario?venueRelevanceFixture(scenario):null;
@@ -43,6 +43,15 @@ export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueSce
     const summary=venuesDemo?emptySummary():structuredClone(examples[1].summary),sourceMessages:Record<string,string>={};
     if(venuesDemo&&scenarioSummary)Object.assign(summary,structuredClone(scenarioSummary));
     summary.participants=members.map(m=>({id:m.id,name:m.name}));summary.speakers=members.map((m,i)=>({id:`s${i}`,label:m.name,participantId:m.id}));
+    if(presentation==='availability'){
+      const date=new Date(Date.now()+86400000).toISOString().slice(0,10),later=new Date(Date.now()+8*86400000).toISOString().slice(0,10);
+      summary.facts=summary.facts.filter(f=>f.kind!=='schedule');
+      members.forEach((member,index)=>{
+        const chosen=index===2?date:later,id='cs-availability-'+index;
+        summary.sources.push({id,speakerId:'s'+index,text:`${member.name}: Available ${chosen} from 12:30 to 13:30.`});
+        summary.facts.push({id:'cf-availability-'+index,kind:'schedule',subject:{kind:'participant',participantId:member.id},sourceIds:[id],status:'tentative',strength:'firm',description:null,exactDate:chosen,startTime:'12:30',endTime:'13:30'});
+      });
+    }
     for(const source of summary.sources){const found=messages.find(m=>m.memberId===summary.speakers.find(s=>s.id===source.speakerId)?.participantId&&m.text===source.text.replace(/^\w+:\s*/,''));if(found)sourceMessages[source.id]=found.id;}
     // Keep the original import fixture untouched. Native chat uses its own source IDs and USD rule.
     const nativeId=(id:string)=>'cs-'+id;

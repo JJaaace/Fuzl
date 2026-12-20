@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { currentStartingPoint, LOCATION_OPTIONS } from './travel-origin';
+import { currentStartingPoint, LOCATION_OPTIONS, LOCATION_WAIT_MS } from './travel-origin';
 
 const position=(accuracy=20,at=Date.now())=>({coords:{latitude:42.412345,longitude:-71.112345,accuracy},timestamp:at}) as GeolocationPosition;
 test('current location is one deliberate snapshot preserving reported accuracy, with no movement tracking',async()=>{
@@ -28,4 +28,15 @@ test('WebKit microsecond snapshot timestamps normalize only when plausibly recen
   const value=await currentStartingPoint({getCurrentPosition(success){success(position(35,Date.now()*1000));}});
   assert.equal(value.kind,'location');
   await assert.rejects(currentStartingPoint({getCurrentPosition(success){success(position(35,(Date.now()-600000)*1000));}}),/out of date/);
+});
+
+
+test('a silent browser callback times out independently; late positions and cancellation cannot revive it',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let callback:PositionCallback|undefined;
+  const value=currentStartingPoint({getCurrentPosition(success){callback=success;}});
+  const rejected=assert.rejects(value,/browser did not return a usable location/);
+  t.mock.timers.tick(LOCATION_WAIT_MS);await rejected;callback!(position());
+  const controller=new AbortController(),cancelled=currentStartingPoint({getCurrentPosition(success){callback=success;}},controller.signal);
+  const aborted=assert.rejects(cancelled,{name:'AbortError'});controller.abort();await aborted;callback!(position());
 });

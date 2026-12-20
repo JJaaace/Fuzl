@@ -32,8 +32,7 @@ export function shortAddress(item:VenueOption){
   return parts.slice(0,2).join(', ');
 }
 export function fitReason(item:VenueOption){
-  if(/^(Matches the activity and search area\.?|Still needs checking\.?|A listed fixture activity; remaining checks are unresolved\.)$/i.test(item.reason))
-    return `${item.activityLabel??activityLabels[item.candidate.category]} listing${item.candidate.city?' in '+item.candidate.city:''}.`;
+  if(/^(Matches the activity and search area\.?|Matches the requested .+; remaining checks are below\.|Still needs checking\.?|A listed fixture activity; remaining checks are unresolved\.)$/i.test(item.reason))return '';
   return item.reason;
 }
 // Present the existing checks; never reinterpret unknowns as a verified fit.

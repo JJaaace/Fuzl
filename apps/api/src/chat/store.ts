@@ -3,7 +3,7 @@ import { firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure,
 import type { ChatRoutes } from './venues.js';
 import { loadPlaceContext } from '../places/store.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { ROUTE_TTL_MS, ROUTE_PENDING_MS, assessPlaces, chatVenueResponseSchema, nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatFailureSchema, chatDestinationSchema } from '@fuzl/planning';
+import { ROUTE_TTL_MS, ROUTE_PENDING_MS, assessPlaces, chatVenueResponseSchema, nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatFailureSchema, chatDestinationSchema, suggestVenueTime } from '@fuzl/planning';
 import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput, ChatRequestFailure, AnalysisResponse, ChatVenueResults, ChatTravelMode, PersonalRouteInput } from '@fuzl/planning';
 import { Prisma } from '../generated/prisma/client.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
@@ -30,6 +30,7 @@ export type ThreadRow=Prisma.ChatThreadGetPayload<{include:typeof include}>;
 type MemberRow=ThreadRow['members'][number];
 export type MessageRow=Prisma.ChatMessageGetPayload<object>;
 type RequestRow=Prisma.ChatRequestGetPayload<object>;
+const receiptTiming=(job:RequestRow,venues:ChatVenueResults)=>suggestVenueTime(venues.query,(job.result as unknown as VenueReceipt).plan.summary,venues.timeZone,job.createdAt.getTime(),venues.query.date);
 export interface ChatSnapshot {thread:ThreadRow;me:MemberRow;sessionRevision:number;messages:MessageRow[];job:RequestRow;existing:boolean}
 export class ChatStore {
   constructor(readonly db:PrismaClient,readonly now:()=>number=Date.now){}
@@ -327,6 +328,10 @@ export class ChatStore {
   }
   private async currentVenues(tx: Prisma.TransactionClient, thread: ThreadRow, job: RequestRow, venues: ChatVenueResults) {
     if (job.state !== 'ready' || job.contentVersion !== thread.contentVersion || job.sharedVersion !== thread.sharedVersion) throw stale();
+    // Recheck old, unconfirmed receipts too. Matching revisions alone do not prove
+    // a previously selected time agrees with the receipt's source-linked facts.
+    const timing = receiptTiming(job, venues);
+    if ('message' in timing) throw new ExtractionError(409, 'venue_time', timing.message);
     futureWindow(venues.query, venues.timeZone, this.now());
     const latest = await tx.chatRequest.findFirst({ where: { threadId: thread.id, kind: 'plan', state: { in: ['ready', 'pending', 'applied'] } }, orderBy: { createdAt: 'desc' }, select: { id: true } });
     if (latest?.id !== job.id) throw stale();
@@ -352,13 +357,15 @@ export class ChatStore {
       const visible=routes.filter(route=>route.shared||route.memberId===me.id);
       const own=result.personalRoutes?.[me.id];
       const expired=own&&((own.state==='pending'&&this.now()-own.time>=ROUTE_PENDING_MS)||(own.state==='ready'&&!routes.some(route=>route.memberId===me.id)));
-      let current = false;
+      let current = false, timingIssue: string | undefined;
+      let availability:Extract<ReturnType<typeof suggestVenueTime>,{message:string}>['availability'];
       if (job.state === 'ready') {
         try {
           await this.currentVenues(tx, thread, job, venues);
           current = true;
         } catch (error) {
           if (!(error instanceof ExtractionError) || !['chat_stale', 'venue_time'].includes(error.code)) throw error;
+          if (error.code === 'venue_time') {timingIssue = error.message;const timing=receiptTiming(job,venues);if('message' in timing)availability=timing.availability;}
         }
       }
       const counts = Object.fromEntries(venues.options.map(option => [
@@ -368,6 +375,7 @@ export class ChatStore {
       if(me.authSubject){try{await this.routableVenues(tx,thread,job,venues);canRoute=true;}catch(error){if(!(error instanceof ExtractionError)||!['chat_stale','venue_time'].includes(error.code))throw error;}}
       return chatVenueResponseSchema.parse({
         vote: votes.find(vote => vote.memberId === me.id)?.optionId ?? null, counts, canVote: current,
+        ...(timingIssue ? { timingIssue } : {}),...(availability?{availability}:{}),
         canRoute,routeState:own?{id:own.id,state:expired?'expired':own.state}:null,
         blocked: venues.options.filter(option=>routeConflicts(option.candidate.id, result.plan.summary,
           visible.filter(route=>route.memberId!==me.id), thread.members.filter(member => active.has(member.id)))).map(option=>option.candidate.id),

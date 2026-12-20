@@ -46,14 +46,17 @@ export function venueActivityIntent(summary: PlanningSummary, includePrivate = f
   });
   const calm = texts.some(text => /\b(?:quiet|calm|low-key|not too loud)\b/i.test(text));
   const novelty = texts.some(text => /\b(?:hidden gems?|unique|different|new)\b/i.test(text));
-  const named = [...new Set(preferred.flatMap(request => request.categories))];
+  // A broad acknowledgement must not dilute a supported narrower preference.
+  // Firm requirements remain independent and are always checked first.
+  const focused=preferred.filter(request=>!(!request.history&&request.categories.length===1&&request.categories[0]==='museum'&&preferred.some(other=>other.history&&other.categories.includes('museum'))));
+  const named = [...new Set(focused.flatMap(request => request.categories))];
   const pool = required.length ? all.filter(category => required.every(request => request.categories.includes(category)))
     : named.length && !alternatives ? named
       : [...new Set([...named, ...(calm ? ['museum', 'park', 'cafe'] as const : all)])];
   const categories = pool.filter(category => !avoided.includes(category));
-  const label = named.length === 1 ? named[0] === 'museum' && preferred.every(request => request.history) ? 'history museum' : named[0]
+  const label = named.length === 1 ? named[0] === 'museum' && focused.every(request => request.history) ? 'history museum' : named[0]
     : named.length ? 'requested activity' : null;
-  return { required, preferred, avoided, alternatives, categories, calm, novelty, label };
+  return { required, preferred:focused, avoided, alternatives, categories, calm, novelty, label };
 }
 
 export function venueActivityMatch(candidate: PlaceCandidate, intent: VenueActivityIntent, historyEvidence = false) {
@@ -62,7 +65,7 @@ export function venueActivityMatch(candidate: PlaceCandidate, intent: VenueActiv
   const matches = (request: Request) => request.categories.includes(candidate.category as Activity) && (!request.history || candidate.category !== 'museum' || history);
   if (intent.avoided.includes(candidate.category as Activity) || !intent.required.every(matches)) return 'excluded';
   if (!intent.preferred.length || intent.preferred.some(matches)) return 'match';
-  return intent.alternatives && !intent.required.length ? 'alternative' : 'excluded';
+  return intent.alternatives ? 'alternative' : 'excluded';
 }
 
 export function selectRelevantVenues<T extends AssessedPlace & { priceSource?: string }>(items: T[], intent: VenueActivityIntent, historyIds: ReadonlySet<string> = new Set()) {

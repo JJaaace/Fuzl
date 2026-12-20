@@ -1,5 +1,9 @@
 # Plan comparison — Task 4
 
+[Coordinated release and bounded acceptance](COORDINATED_RELEASE.md) reconciles subsequent date/relevance/layout and personal-travel fixes.
+
+For the December 19 timing/relevance follow-up and local verification, see [Availability corrections](AVAILABILITY_CORRECTIONS.md). Optional travel setup now follows the cards and opens directly from their starting-point actions.
+
 The native Conversations **Plan** tab uses the existing recommendations, personal travel, photo evidence, vote and organizer-approval contracts. This pass changes presentation and recovery feedback; it adds no provider, migration, dependency or hosted write.
 
 ## What changed

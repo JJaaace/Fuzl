@@ -2,22 +2,29 @@ import { routeOriginSchema, chatTravelModeSchema } from '@fuzl/planning';
 import type { RouteOrigin, ChatTravelMode } from '@fuzl/planning';
 
 export const LOCATION_OPTIONS:PositionOptions={enableHighAccuracy:true,timeout:10000,maximumAge:0};
-export function currentStartingPoint(geo:Pick<Geolocation,'getCurrentPosition'>|undefined=navigator.geolocation):Promise<RouteOrigin>{
+// Also settle if a browser never invokes either callback after permission.
+export const LOCATION_WAIT_MS=15000;
+export function currentStartingPoint(geo:Pick<Geolocation,'getCurrentPosition'>|undefined=navigator.geolocation,signal?:AbortSignal):Promise<RouteOrigin>{
   return new Promise((resolve,reject)=>{
-    if(!geo){reject(new Error('Location is unavailable here. Enter a starting point manually.'));return;}
+    let settled=false;
+    const finish=(error:Error|null,value?:RouteOrigin)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);if(error)reject(error);else resolve(value!);};
+    const abort=()=>finish(new DOMException('Location request cancelled.','AbortError'));
+    const timer=setTimeout(()=>finish(new Error('Your browser did not return a usable location. Enter a starting point manually or refresh your location.')),LOCATION_WAIT_MS);
+    signal?.addEventListener('abort',abort,{once:true});
+    if(signal?.aborted){abort();return;}
+    if(!geo){finish(new Error('Location is unavailable here. Enter a starting point manually.'));return;}
     try{geo.getCurrentPosition(position=>{
-      const now=Date.now();
-      // Some WebKit runtimes expose the snapshot time in microseconds. Only
-      // normalize when that conversion yields a plausibly recent snapshot.
-      const rawTime=position.timestamp;
+      if(settled)return;
+      const now=Date.now(),rawTime=position.timestamp;
+      // Normalize only a plausibly recent WebKit microsecond timestamp.
       const at=rawTime>now+60000&&rawTime/1000>=now-300000&&rawTime/1000<=now+60000?rawTime/1000:rawTime;
       const parsed=routeOriginSchema.safeParse({kind:'location',lat:position.coords.latitude,lon:position.coords.longitude,accuracy:position.coords.accuracy});
-      if(!parsed.success||!Number.isFinite(at)||now-at>300000||at>now+60000){reject(new Error('The location snapshot is unavailable or out of date. Refresh it or enter a starting point manually.'));return;}
-      if(position.coords.accuracy>10000){reject(new Error('Your device location is too approximate for a useful route. Refresh it or enter a ZIP, neighborhood or address.'));return;}
-      resolve(parsed.data);
-    },error=>reject(new Error(error.code===1?'Location permission was denied. Enter a starting point manually or change your browser permission.'
+      if(!parsed.success||!Number.isFinite(at)||now-at>300000||at>now+60000){finish(new Error('The location snapshot is unavailable or out of date. Refresh it or enter a starting point manually.'));return;}
+      if(position.coords.accuracy>10000){finish(new Error('Your device location is too approximate for a useful route. Refresh it or enter a ZIP, neighborhood or address.'));return;}
+      finish(null,parsed.data);
+    },error=>finish(new Error(error.code===1?'Location permission was denied. Enter a starting point manually or change your browser permission.'
       :error.code===3?'Finding your location timed out. Try again or enter a starting point manually.'
-      :'Your location is unavailable. Enter a starting point manually.')),LOCATION_OPTIONS);}catch{reject(new Error('Location is unavailable here. Enter a starting point manually.'));}
+      :'Your location is unavailable. Enter a starting point manually.')),LOCATION_OPTIONS);}catch{finish(new Error('Location is unavailable here. Enter a starting point manually.'));}
   });
 }
 export function readStartingPoint(memberId:string):{origin:RouteOrigin;mode:ChatTravelMode}|null{

@@ -507,11 +507,8 @@ main.chat-main {flex:1;min-width:0;margin:0;max-width:none;overflow:auto;min-hei
 .chat-vote-guidance {margin:16px 0 4px;font-size:.86rem;}
 .chat-vote-guidance small {display:block;margin-top:3px;color:var(--muted);font-size:.77rem;}
 .chat-travel-setup {position:relative;margin:10px 0 18px;padding:0;border-block:1px solid var(--border-soft);}
-.chat-travel-setup > .chat-location-action {position:absolute;right:0;top:8px;min-height:44px;font-size:.8rem;padding:8px 14px;}
 
-.chat-route-options > summary {min-height:44px;padding-right:190px;font-size:.84rem;}
-.chat-travel-setup[data-ready=true]:not(:has(> details[open])) > .chat-location-action {display:none;}
-.chat-travel-setup[data-ready=true] > details:not([open]) > summary {padding-right:0;}
+.chat-route-options > summary {min-height:44px;padding-right:0;font-size:.84rem;}
 .chat-route-options[open] > .note:first-of-type {margin-top:12px;}
 .chat-route-options[open] > .note {font-size:.8rem;}
 .chat-current-plan {margin:0 0 20px;border:1px solid var(--border);border-radius:14px;padding:0 14px;}
@@ -529,7 +526,6 @@ main.chat-main {flex:1;min-width:0;margin:0;max-width:none;overflow:auto;min-hei
   .chat-comparison-heading .badge {display:inline-block;margin-top:6px;}
   .chat-venue-grid {grid-template-columns:minmax(0,1fr);}
   .chat-comparison-time {font-size:.88rem;}
-  .chat-travel-setup > .chat-location-action {position:static;margin-top:10px;min-height:44px;}
   .chat-route-options > summary {padding-right:0;}
   .chat-venue-copy {padding:14px;}
   .chat-current-plan > summary {min-height:92px;}
@@ -550,3 +546,46 @@ main.chat-main {flex:1;min-width:0;margin:0;max-width:none;overflow:auto;min-hei
 .chat-common-checks strong {display:block;font-weight:600;}
 
 .chat-venue-compare > .note a {display:inline-flex;align-items:center;min-height:44px;}
+
+/* Put the comparison itself near the top; retain concise, specific caveats. */
+.chat-current-plan {margin-bottom:10px;}
+.chat-current-plan > summary {min-height:64px;}
+.chat-comparison-intro {display:flex;flex-wrap:wrap;align-items:center;gap:4px 20px;padding-bottom:8px;border-bottom:1px solid var(--border-soft);margin-bottom:6px;}
+.chat-comparison-heading {flex:1 1 200px;margin:0;}
+.chat-comparison-heading h2 {font-size:1.8rem;line-height:1.15;}
+.chat-comparison-heading p {font-size:.76rem;}
+.chat-comparison-time {flex:1 1 360px;font-size:.84rem;padding:0;margin:0;border:0;min-height:44px;}
+.chat-comparison-time small {font-size:.71rem;}
+.chat-venue-compare > .chat-current-notice {font-size:.75rem;margin:4px 0;}
+.chat-venue-compare > .chat-search-note {font-size:.74rem;margin:4px 0;line-height:1.4;}
+.chat-travel-setup {margin:6px 0 8px;}
+.chat-route-options {padding:4px 0;}
+.chat-route-disclosure {font-size:.7rem;margin-bottom:6px;}
+.chat-common-checks {padding:2px 0;font-size:.74rem;}
+.chat-common-checks strong {display:inline;margin-right:6px;}
+@media(max-width:600px){
+ .chat-current-plan > summary {min-height:76px;}
+ .chat-comparison-heading h2 {font-size:1.6rem;}
+ .chat-comparison-intro {gap:6px;}
+ .chat-comparison-time {flex-basis:100%;}
+}
+
+/* Keep location/request feedback and recovery outside the collapsed editor. */
+.chat-travel-topline {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0 6px;}
+.chat-travel-topline button,.chat-travel-recovery button {min-height:44px;white-space:normal;}
+.chat-travel-topline .chat-location-action {font-size:.84rem;}
+.chat-travel-feedback {font-size:.82rem;line-height:1.5;overflow-wrap:anywhere;}
+.chat-travel-feedback p {margin:4px 0;}
+.chat-travel-feedback small {display:block;color:var(--muted);}
+.chat-travel-recovery {display:flex;flex-wrap:wrap;gap:8px;}
+.chat-travel-recovery:empty {display:none;}
+@media(max-width:600px){.chat-travel-topline {align-items:stretch;}.chat-travel-topline button {flex:1 1 160px;}}
+.chat-travel-setup[data-travel-phase=locating] .chat-location-action:disabled,
+.chat-travel-setup[data-travel-phase=routing] .chat-location-action:disabled {opacity:1;color:var(--text);background:var(--surface);border-color:var(--border);}
+.chat-availability-conflict {border-left:2px solid var(--accent);padding:8px 14px;margin:12px 0;font-size:.88rem;}
+.chat-availability-conflict h3 {margin:0 0 8px;font-size:1rem;}
+.chat-availability-conflict > ul {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));list-style:none;padding:0;gap:12px;}
+.chat-availability-conflict ul ul {padding-left:16px;margin:6px 0;}
+.chat-availability-conflict small {display:block;color:var(--muted);font-size:.76rem;}
+.chat-availability-conflict > div {display:flex;flex-wrap:wrap;gap:8px;}
+.chat-availability-conflict button {min-height:44px;}

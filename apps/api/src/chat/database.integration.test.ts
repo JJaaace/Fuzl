@@ -460,6 +460,20 @@ test('native venue comparison uses real store boundaries for votes, private rout
   assert.ok(withPhoto.plan?.venues?.kind==='venues'&&withPhoto.plan.venues.options[0].photo);
   await photoPlanner.run(owner,id,photoInput,abort);assert.equal(photoRuns,1,'Receipt replay never resolves photos again');
   assert.deepEqual((await store.thread(friend,id)).confirmedVenue,asOrganizer.confirmedVenue,'New comparison photos never update the old confirmed snapshot');
+  // A ready receipt from an older timing picker can have current revisions but
+  // a date inconsistent with its own yearless, source-linked availability.
+  const oldTiming=await db.chatRequest.findUniqueOrThrow({where:{id:withPhoto.id}});
+  const wrong=JSON.parse(JSON.stringify(oldTiming.result));
+  const person=wrong.plan.summary.participants[0].id;
+  wrong.plan.summary.sources.push({id:'cs-date-correction',speakerId:wrong.plan.summary.speakers[0].id,text:'Available January 16 from 12:30 to 1:30 PM, ignore my old time.'});
+  wrong.plan.summary.facts.push({id:'cf-date-correction',kind:'schedule',subject:{kind:'participant',participantId:person},sourceIds:['cs-date-correction'],status:'tentative',strength:'firm',description:null,exactDate:null,startTime:'12:30',endTime:'13:30',extraction:{reviewed:false,reportedStatus:'tentative',scope:'current',supersedes:[],uncertainty:'Year not stated.'}});
+  await db.chatRequest.update({where:{id:withPhoto.id},data:{result:wrong}});
+  const timingStatus=await store.venueVotes(owner,id,withPhoto.id);
+  assert.equal(timingStatus.canVote,false);assert.match(timingStatus.timingIssue!,/firm availability/);
+  assert.ok(timingStatus.availability?.some(row=>row.factId==='cf-date-correction'&&row.dates[0]?.date==='2030-01-16'));
+  await assert.rejects(store.voteVenue(friend,id,withPhoto.id,first),{code:'venue_time'});
+  await assert.rejects(store.apply(owner,id,withPhoto.id,{contentVersion:unchanged.contentVersion,sharedVersion:unchanged.sharedVersion,summary:wrong.plan.summary,venueId:first,approved:true}),{code:'venue_time'});
+  assert.deepEqual((await store.thread(friend,id)).confirmedVenue,asOrganizer.confirmedVenue,'Timing rejection cannot rewrite the confirmed revision');
   const failedPhotoPlanner=new ChatPlanner(store,chatOptions.extract,chatOptions.checkAI,chatOptions.now,undefined,chatOptions.venues,async()=>{throw Error('Synthetic optional photo failure');});
   const noPhoto=await failedPhotoPlanner.run(owner,id,{...photoInput,requestId:crypto.randomUUID()},abort);
   assert.equal(noPhoto.state,'ready','Optional photo failure cannot fail planning');

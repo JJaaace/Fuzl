@@ -79,17 +79,25 @@ const venueOption = assessedPlaceSchema.extend({
   visitor: z.strictObject({address:z.string().max(300),url:sourceLinkSchema,checkedOn:localDateSchema}).optional(),
   postedHours:z.strictObject({start:clockSchema,end:clockSchema,timeZone:zoneSchema,url:sourceLinkSchema}).optional(),
 }).refine(option=>{const venue=option.photo?.match?.venue,c=option.candidate;return !venue||venue.id===c.id&&venue.name===c.name&&venue.address===c.address&&venue.lat===c.lat&&venue.lon===c.lon;},{path:['photo','match'],message:'The photo must match this venue snapshot.'});
+export const availabilityReviewSchema=z.array(z.strictObject({
+  factId:z.string().min(1).max(80),participantId:z.string().min(1).max(80).nullable(),
+  dates:z.array(z.strictObject({date:localDateSchema,assumedYear:z.boolean()})).max(4),moreDates:z.boolean(),
+  start:clockSchema.nullable(),end:clockSchema.nullable(),
+  status:z.enum(['proposed','tentative','confirmed','conflicting']),strength:z.enum(['firm','flexible','unknown']),reviewed:z.boolean(),
+})).max(60);
+export type AvailabilityReview=z.infer<typeof availabilityReviewSchema>;
 export const chatVenueComparisonSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('choose-area'), choices: z.array(z.strictObject({ id: z.string().min(1).max(300), label: z.string().max(300) })).min(1).max(5) }),
   z.strictObject({ kind: z.literal('venues'), area: areaSchema, query: chatVenueSearchSchema,
     timeZone: zoneSchema, options: z.array(venueOption).max(3), found: z.number().int().nonnegative().max(20),
-    timing: z.enum(['default', 'conversation', 'organizer']).optional(),
+    timing: z.enum(['default', 'conversation', 'organizer']).optional(),timingNote:z.string().max(200).optional(),
     evidenceLimited: z.boolean().optional(),
     message: z.string().max(250).optional(),
     searchNote: z.string().max(250).optional(),
     selected: chatVenueIdSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('choose-time'), message: z.string().max(250),
+    availability:availabilityReviewSchema.optional(),
     alternative: z.strictObject({date:localDateSchema,start:clockSchema}).optional() }),
 ]);
 export const chatVenueResponseSchema = z.strictObject({
@@ -109,6 +117,8 @@ export const chatVenueResponseSchema = z.strictObject({
   blocked: z.array(chatVenueIdSchema).max(3).default([]),
   personalBlocked:z.array(chatVenueIdSchema).max(3).default([]),
   canVote: z.boolean(),
+  timingIssue: z.string().max(1200).optional(),
+  availability:availabilityReviewSchema.optional(),
 });
 export const personalRouteResponseSchema=z.union([
   chatVenueResponseSchema,

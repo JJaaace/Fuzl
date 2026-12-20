@@ -14,6 +14,7 @@ import { ExtractionError } from '../extraction/errors.js';
 import { ChatStore, digest } from './store.js';
 import type { ChatSnapshot } from './store.js';
 import { mergeNativeSummary } from './summary.js';
+import {reconcileNativeSchedules} from './schedule-corrections.js';
 export type ChatExtractor=(input:AnalysisRequest,signal:AbortSignal)=>Promise<AnalysisResponse>;
 export function nativeContext(snapshot:ChatSnapshot){
   const lines:{messageId:string;memberId:string;label:string;text:string}[]=[];let length=0;
@@ -141,20 +142,21 @@ export class ChatPlanner{
         select:{result:true},
       }):null;
       const cached=analysisResponseSchema.safeParse((previous?.result as {extraction?:unknown}|null)?.extraction);
+      const referenceDate=input.referenceDate??(zone?localParts(time,zone).date:null);
       let response:AnalysisResponse|null=null;
       if(context.lines.length){
         this.total++;this.attempts.push({at:time,member:snapshot.me.id});
-        response=cached.success?cached.data:analysisResponseSchema.parse(await this.extract({conversation:context.conversation,expectedProvider:'gemini',referenceDate:input.referenceDate??(zone?localParts(time,zone).date:null)},signal));
+        response=cached.success?cached.data:analysisResponseSchema.parse(await this.extract({conversation:context.conversation,expectedProvider:'gemini',referenceDate},signal));
       }
       stage='validation';
       const bound=response?bindNativeSummary(response.summary,snapshot,context):{summary:emptySummary(),sourceMap:{}};
-      const shared=mergeNativeSummary(previouslyShared,bound.summary);
       const evidence={...snapshot.thread.sharedSources as Record<string,string>, ...bound.sourceMap};
+      const shared=reconcileNativeSchedules(mergeNativeSummary(previouslyShared,bound.summary),evidence,snapshot.messages,referenceDate??localParts(time,'UTC').date);
       let discovery=venueDiscovery && 'area' in venueDiscovery?venueDiscovery:null;
       let query=input.venueSearch&&discovery?{...input.venueSearch,timeZone:input.venueSearch.timeZone??discovery.area.timeZone}:null;
-      let timing: 'conversation'|'default'|'organizer'|undefined;
+      let timing: 'conversation'|'default'|'organizer'|undefined,timingNote:string|undefined;
       if (intent && zone && resolved && 'area' in resolved) {
-        const chosen = suggestVenueTime(intent,shared,zone,this.now());
+        const chosen = suggestVenueTime(intent,shared,zone,this.now(),referenceDate??undefined);
         if ('message' in chosen) return await this.store.finish(actor,id,input.requestId,{plan:chatPlanResultSchema.parse({
           summary:shared,suggestions:[],usedMessages:context.lines.length,followUp:chosen.message,venues:{kind:'choose-time',...chosen},
         })},evidence);
@@ -163,15 +165,15 @@ export class ChatPlanner{
         discovery=categories.length?await provider?.searchResolved?.(resolved.area,chosen.query,signal,categories)??null:{area:resolved.area,candidates:[]};
         if(!discovery)throw new ExtractionError(503,'places_unconfigured','Venue search is unavailable.');
         query=chosen.query;
-        timing=chosen.timing;
+        timing=chosen.timing;timingNote=chosen.timingNote;
       }
       if (query && discovery) {
         stage='fit_check';
         if(response?.proposal)throw new ExtractionError(502,'invalid_proposal','The extraction response included an unexpected suggestion.');
-        const checking=mergeNativeSummary(privateSummary,bound.summary);
+        const checking=reconcileNativeSchedules(mergeNativeSummary(privateSummary,bound.summary),evidence,snapshot.messages,referenceDate??localParts(time,'UTC').date);
         const owned=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
           {summary:checking,sessionRevision:snapshot.sessionRevision,query});
-        const compared=compareVenues(discovery.area,discovery.candidates,query,owned,checking,this.now(),undefined,timing,shared);
+        const compared={...compareVenues(discovery.area,discovery.candidates,query,owned,checking,this.now(),undefined,timing,shared),...(timingNote?{timingNote}:{})};
         const venues=await this.photos(compared,provider?.photoIdentity?.bind(provider),signal).catch(()=>compared);
         const latest=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
           {summary:privateSummary,sessionRevision:snapshot.sessionRevision});

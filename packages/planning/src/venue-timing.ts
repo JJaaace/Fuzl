@@ -1,16 +1,35 @@
-import type { ChatVenueIntent, ChatVenueResults, ChatVenueSearch } from './chat-venues.js';
-import type { PlanningSummary } from './model.js';
+import type { AvailabilityReview, ChatVenueIntent, ChatVenueResults, ChatVenueSearch } from './chat-venues.js';
+import type { PlanningSummary, PlanningFact } from './model.js';
 import { localInstant, localParts } from './place-location.js';
+import { participantForFact } from './guests.js';
 import { proposalFactUsable } from './plan-proposals.js';
 
-type TimeChoice = { query: ChatVenueSearch; timing: NonNullable<ChatVenueResults['timing']> } |
-  { message: string; alternative?: { date: string; start: string } };
+type TimeChoice = { query: ChatVenueSearch; timing: NonNullable<ChatVenueResults['timing']>; timingNote?:string } |
+  { message: string; availability?:AvailabilityReview; alternative?: { date: string; start: string } };
 
 const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 const clock = (value: number) => [Math.floor(value / 60), value % 60].map(n => String(n).padStart(2, '0')).join(':');
 const tomorrow = (date: string) => new Date(Date.parse(date + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10);
 
-export function suggestVenueTime(intent: ChatVenueIntent, summary: PlanningSummary, zone: string, now: number): TimeChoice {
+const months=['january','february','march','april','may','june','july','august','september','october','november','december'];
+/** A named month/day can propose the reference year; it never changes the source fact's unknown date. */
+export function venueDateHints(fact:PlanningFact,summary:PlanningSummary,referenceDate:string){
+  if(fact.kind!=='schedule')return [];
+  if(fact.exactDate)return [{date:fact.exactDate,assumedYear:false}];
+  if(!fact.sourceIds.length||fact.sourceIds.some(id=>!id.startsWith('cs-')))return [];
+  const quotes=fact.sourceIds.map(id=>summary.sources.find(source=>source.id===id)?.text??'').join(' ');
+  const dates=new Set<string>();
+  for(const match of quotes.matchAll(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\b/gi)){
+    // An explicitly stated year rejected by validation must not be repaired here.
+    if(match[3])continue;
+    const month=months.findIndex(name=>name.startsWith(match[1].slice(0,3).toLowerCase()))+1;
+    const date=`${referenceDate.slice(0,4)}-${String(month).padStart(2,'0')}-${match[2].padStart(2,'0')}`;
+    if(Number.isFinite(Date.parse(date))&&new Date(date+'T12:00:00Z').toISOString().slice(0,10)===date)dates.add(date);
+  }
+  return [...dates].map(date=>({date,assumedYear:true}));
+}
+
+export function suggestVenueTime(intent: ChatVenueIntent, summary: PlanningSummary, zone: string, now: number, referenceDate=localParts(now,zone).date): TimeChoice {
   const today = localParts(now, zone);
   const timingFacts = summary.facts.filter(fact => fact.kind === 'schedule').filter(fact => fact.extraction?.scope !== 'historical');
   const claims = timingFacts.filter(fact => proposalFactUsable(fact, summary));
@@ -21,21 +40,38 @@ export function suggestVenueTime(intent: ChatVenueIntent, summary: PlanningSumma
     const senders = new Set(fact.sourceIds.map(id => summary.sources.find(source => source.id === id && source.id.startsWith('cs-'))?.speakerId));
     const [sender] = senders;
     if (senders.size !== 1 || !sender?.startsWith('csp-') || !summary.speakers.some(speaker => speaker.id === sender && speaker.participantId !== null)) return [];
-    return [{ date: fact.exactDate, start: fact.startTime, end: fact.endTime }];
+    return [{ factId:fact.id,date: fact.exactDate, start: fact.startTime, end: fact.endTime }];
   });
-  const dates = [...new Set([...claims.flatMap(fact => fact.exactDate ? [fact.exactDate] : []), ...proposedWindows.map(window => window.date)])];
+  const hints=(fact:PlanningFact)=>venueDateHints(fact,summary,referenceDate);
+  const availability:AvailabilityReview=timingFacts.filter(f=>claims.includes(f)||f.status==='conflicting'||proposedWindows.some(window=>window.factId===f.id)).map(fact=>{
+    const dates=hints(fact);
+    return {factId:fact.id,participantId:participantForFact(fact,summary)??null,dates:dates.slice(0,4),moreDates:dates.length>4,
+      start:fact.startTime,end:fact.endTime,status:fact.status,strength:fact.strength,reviewed:fact.extraction?.reviewed??fact.status==='confirmed'};
+  });
+  const differing=(rows=availability)=>{
+    const people=[...new Set(rows.map(row=>row.participantId))];
+    return people.slice(0,people.length>3?2:3).map(id=>{
+      const name=id?summary.participants.find(p=>p.id===id)?.name??'Participant':'Group proposal';
+      const label=name.slice(0,10)+(id&&summary.participants.filter(p=>p.name===name).length>1?` (person ${summary.participants.findIndex(p=>p.id===id)+1})`:'');
+      return label+': '+[...new Set(rows.filter(row=>row.participantId===id).flatMap(row=>row.dates.map(d=>d.date)))].slice(0,2).join('/');
+    }).join('; ')+(people.length>3?'; more people below':'');
+  };
+  const dates = [...new Set([...claims.flatMap(fact=>hints(fact).map(hint=>hint.date)), ...proposedWindows.map(window => window.date)])];
   if (!intent.date && (dates.length > 1 || timingFacts.some(fact => fact.status === 'conflicting'))) {
-    return { message: 'The chat has conflicting dates or times. Review the intended window before searching.' };
+    return { message: `Availability differs. ${differing()}. Review People; each person can update their own dates in Chat.`,availability };
   }
   if (!intent.date && !dates.length && claims.some(fact => fact.description && /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:next|this)\s+week(?:end)?\b/i.test(fact.description))) {
     return { message: 'The chat mentions a day without an exact date. Choose the intended date in Refine.' };
   }
   const date = intent.date ?? dates[0] ?? today.date;
-  const matching = claims.filter(fact => !fact.exactDate || fact.exactDate === date);
+  const firmPeople=new Map<string,typeof claims>();
+  for(const fact of claims){const person=participantForFact(fact,summary);if(person&&fact.strength==='firm'&&hints(fact).length){const values=firmPeople.get(person)??[];values.push(fact);firmPeople.set(person,values);}}
+  if([...firmPeople.values()].some(facts=>!facts.some(fact=>hints(fact).some(hint=>hint.date===date))))return {message:`${date} conflicts with firm availability. ${differing()}. Review People; keep others’ dates unchanged.`,availability};
+  const matching = claims.filter(fact => !hints(fact).length || hints(fact).some(hint=>hint.date===date));
   const starts = matching.flatMap(fact => fact.startTime ? [fact.startTime] : []).sort();
   const ends = matching.flatMap(fact => fact.endTime ? [fact.endTime] : []).sort();
   const punctual = [...new Set(matching.flatMap(fact => fact.startTime && !fact.endTime && !/\b(?:after|from|earliest)\b/i.test(fact.description ?? '') ? [fact.startTime] : []))];
-  if (!intent.start && punctual.length > 1) return { message: 'The chat gives different start times. Choose one in Refine.' };
+  if (!intent.start && punctual.length > 1) return { message: 'Start times differ. Review each person’s availability below; update your own time in Chat or review People.',availability };
   const proposals = new Map(proposedWindows.filter(window => window.date === date).map(window => [window.start + window.end, window]));
   if (!intent.start && proposals.size > 1) return { message: 'The chat proposes different time windows. Choose one in Refine.' };
   const proposal = intent.start ? undefined : proposals.values().next().value;
@@ -45,7 +81,7 @@ export function suggestVenueTime(intent: ChatVenueIntent, summary: PlanningSumma
   const earliest = starts.at(-1);
   const latest = ends[0];
   if (earliest && latest && earliest >= latest) {
-    return { message: 'The recorded availability windows don’t overlap. Review availability before searching.' };
+    return { message: 'The recorded availability windows don’t overlap. Review each person’s times below; update your own availability in Chat or review People.',availability };
   }
   // A generated time leaves an hour to prepare and rounds up to the next half-hour.
   // Explicit clock times are never rounded or pushed later.
@@ -70,9 +106,10 @@ export function suggestVenueTime(intent: ChatVenueIntent, summary: PlanningSumma
     return { message: 'No suggested start fits before the recorded end time. Choose a start in Refine.' };
   }
   if ((earliest && start < earliest) || (latest && (start >= latest || !!end && end > latest))) {
-    return { message: 'The proposed window falls outside the recorded availability. Review the time and availability before searching.' };
+    return { message: 'The proposed window falls outside the recorded availability. Review each person’s dates and times below; Refine cannot override a firm limit.',availability };
   }
   if (end && end <= start) return { message: 'The end time must be after the start. Review the window in Refine.' };
   return { query: { ...intent, date, start, end, timeZone: zone },
-    timing: intent.start ? 'organizer' : !generated || earliest || latest ? 'conversation' : 'default' };
+    timing: intent.start ? 'organizer' : !generated || earliest || latest ? 'conversation' : 'default',
+    ...(!intent.date&&claims.some(fact=>hints(fact).some(hint=>hint.date===date&&hint.assumedYear))?{timingNote:`Year ${date.slice(0,4)} proposed from the conversation reference date; availability is not confirmed.`}:{}) };
 }

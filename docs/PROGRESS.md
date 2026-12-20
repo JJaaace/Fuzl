@@ -1,3 +1,33 @@
+## Coordinated planning and personal-travel release — December 19, 2026
+
+Reconciled the local date/relevance/layout and travel-feedback changes, preserving both regression sets. Added participant-specific availability review with names, account/guest roles, dates/windows and direct People/Chat actions. Fixed a combined response-contract issue by retaining the 250-character timing-message limit and moving schedule details into a bounded validated review list; 20-person/60-fact coverage prevents long-name regressions. No automatic identity merge/removal, constraint discard or change to confirmed Old State House revision 1.
+
+The required release checks run sequentially on the combined tree: 506 offline passes (19 DB-only skips), 105 disposable PostgreSQL passes, typecheck, lint and build. Chrome MCP/WebKit desktop/390px comparison, travel and named-conflict fixture checks passed with visually inspected screenshots and no observed errors/overflow. Initial verification caught the response-limit issue and a nullable label in the new stress-test fixture; both were corrected before the final run. Existing bundle advisory remains. [Combined scope, evidence distinctions and one later acceptance](COORDINATED_RELEASE.md).
+
+The date error was reproduced and corrected locally; the historical geolocation callback remains unknown; no route was submitted in the inspected attempt, so live routing success remains unverified. No new live planning/routing request or hosted roster/plan mutation runs during this release. Production push/deployment verification and commit are recorded in the release handoff after completion. No migration or new service. Earlier “local/uncommitted” entries below are historical checkpoints, not the coordinated release's final status.
+
+---
+
+## Personal-location feedback investigation — December 19, 2026
+
+Read-only Boston inspection found no personal route attempt/result for any member on the latest comparison or seven preceding receipts; latest venues have three eligible routing targets. Bounded production POST logs contained ten messages/planning requests and no routing POST. A permission grant alone does not establish whether Safari returned a usable position; the historical callback outcome is unknown. This diagnosis is separate from the availability-date defect and made no new routing request.
+
+Local feedback/recovery now stays outside the collapsed editor beside the location button: finding location, calculating, success/unavailable, safe references, read-only status recovery and deliberate retry/manual entry. Card rows mirror active progress. A 15-second silent-callback safeguard and member/comparison lifecycle checks prevent abandoned callbacks; same-member token refresh no longer strands a GPS wait. Privacy, temporary origins, explicit sharing/remembering and server authorization remain unchanged.
+
+503 offline passes (19 DB-only skips), types/lint/build; 15 focused regressions and visually inspected Chrome/WebKit desktop/390px fixtures passed. Prior 105 disposable DB passes are reused evidence, not rerun for this frontend change. No live provider call, hosted write or deployment; Old State House revision 1 preserved. Changes local alongside the separate date correction. [Detailed diagnosis and verification](PERSONAL_TRAVEL.md#location-feedback-investigation--december-19-2026-local-follow-up). Real Safari/device and hosted personal-route acceptance remain pending.
+
+---
+
+## Boston availability correction diagnosis — December 19, 2026
+
+Latest ready receipt `1cbe1296-845f-4126-922e-5432622ea1cc` includes both accounts’ December 26 updates but stores December 19, 12:30–1:30 PM Eastern. This is a fresh incorrect server result, not a missing input update: yearless source dates remain null after validation, and the old picker borrowed a different guest’s older exact date for the new clocks. Success receipts do not retain raw model output, so provider-null versus validator removal is unknown. Museum of Illusions entered as a primary match because broad “museum” preferences diluted the supported history-museum preference.
+
+Local fixes propose a visibly qualified reference year without changing unknown source facts, reconcile explicit own-time corrections by participant/sender, retain other members’ firm dates, reject source-inconsistent unconfirmed receipt votes/confirmation, and keep non-history museums excluded or explicitly alternative. Plan spacing and repeated generic copy are reduced; optional travel setup moves below options, reachable directly from cards. A fresh read confirms Old State House remains applied at shared revision 1. The third active guest’s December 19 constraint still needs deliberate availability/roster review; the corrected replay reports that conflict instead of silently choosing December 26.
+
+493 offline passes (19 DB-only skips), 105 disposable PostgreSQL passes, types/lint/build; Chrome MCP and WebKit desktop/390px fixture interactions and visually inspected screenshots passed. No new provider request or hosted write. Real Safari/device and corrected live acceptance remain pending. Changes local/uncommitted on main over deployed `a46839f`; no migration. [Exact stored result, diagnosis, scope and evidence](AVAILABILITY_CORRECTIONS.md).
+
+---
+
 ## Plan comparison polish — Task 4 (December 18, 2026)
 
 Implemented one shared proposed time with Change, compact Current plan above New options, bounded responsive cards, one Details action per card, specific cost/uncertainty labels and visible firm conflicts. Shared unresolved checks appear once. Vote selection/live counts, organizer review, source attribution, private travel and existing confirmed snapshots are retained. Current-location/manual setup keeps its routing disclosure visible, collapses after success and restores focus. Fixed stale own-route text in expanded details after origin/mode edits. Consolidated existing failed-request recovery so Plan no longer also shows an empty-start invitation; prior usable options remain.

@@ -476,7 +476,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         <button className="quiet" onClick={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}>View request in Chat</button>
         {planIssue.reference&&<details><summary>Error reference</summary><code>{planIssue.reference}</code></details>}
       </div>}
-      <ChatPlanPanel hasIssue={!!planIssue} active={active&&tab==='plan'} onSearch={thread.me.canAI&&venueFlow&&!aiBusy&&!disabledReason?()=>makePlan():undefined}
+      <ChatPlanPanel onPeople={()=>setTab('people')} hasIssue={!!planIssue} active={active&&tab==='plan'} onSearch={thread.me.canAI&&venueFlow&&!aiBusy&&!disabledReason?()=>makePlan():undefined}
         onRefine={thread.me.canAI&&venueFlow&&!aiBusy?(value,time)=>{
           const initial=value??venueIntent;
           openRefine(initial&&time?{...initial,...time,end:null}:initial);
@@ -491,7 +491,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         <div className="chat-members">{thread.members.map(member=><article key={member.id}>
           <ChatAvatar name={member.name} id={member.id} client={client} path={avatarPath(id,member)}/>
           <strong>{member.name}{member.id===thread.me.id&&<small> · You</small>}</strong>
-          {member.role==='organizer'&&<span>Organizer</span>}
+          {member.role==='organizer'&&<span>Organizer</span>}<small>{member.identity==='guest'?'Browser guest':'Signed-in account'}</small>
           {!member.active?<small>Access ended</small>:(organizer&&member.role!=='organizer'||!organizer&&member.id===thread.me.id)&&
             <Actions label={'Actions for '+member.name}><button onClick={()=>leave(member.id)}>{organizer?'Remove participant':'Leave conversation'}</button></Actions>}
         </article>)}<p>Joining the chat doesn’t count as an RSVP.</p></div>

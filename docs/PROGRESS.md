@@ -1,3 +1,11 @@
+## Plan oasis and binocular intro — December 19, 2026
+
+Original inline SVG scenery connects a 3.3-second automatic left-lens zoom to the conversation Plan tab. Unseen comparison IDs are remembered in this tab; Skip/Escape, explicit replay, root inert/scroll cleanup, heading focus and reduced motion are covered. The final view uses a cream Current plan ticket, compact date/location controls, quiet dark cards, preserved photograph attribution/unavailable fallback, aggregate vote pebbles and an actual-count checks disclosure. Existing planning/travel/relevance/approval and confirmed snapshots remain unchanged. No new dependencies, migrations or backend changes.
+
+Fresh checks: **509 offline passes, 19 DB-only skips**, typecheck, lint, build and diff check passed. Visually inspected Chromium MCP and WebKit desktop/390px fixtures covered intro completion/skip/replay/no tab replay, reduced motion/focus, vote changes, fixture confirmation + new options, visible location denial/recovery, pending/empty/refinement and no overflow/errors. Local recorded motion and key-frame screenshots are under ignored `artifacts/beta/plan-oasis/`. Existing bundle advisory remains; physical Safari/phone and hosted account/provider acceptance remain pending. No live provider requests or hosted writes. Jace subsequently authorized commit/push/deployment after fresh release checks; the resulting release identifier and actual deployed checks are recorded in the verified handoff. [Files, behavior, verification distinctions and exact demo](PLAN_OASIS.md).
+
+---
+
 ## Coordinated planning and personal-travel release — December 19, 2026
 
 Reconciled the local date/relevance/layout and travel-feedback changes, preserving both regression sets. Added participant-specific availability review with names, account/guest roles, dates/windows and direct People/Chat actions. Fixed a combined response-contract issue by retaining the 250-character timing-message limit and moving schedule details into a bounded validated review list; 20-person/60-fact coverage prevents long-name regressions. No automatic identity merge/removal, constraint discard or change to confirmed Old State House revision 1.

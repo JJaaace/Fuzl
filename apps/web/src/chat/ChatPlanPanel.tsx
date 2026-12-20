@@ -1,6 +1,8 @@
 import FactEditor from '../planning/FactEditor';
 import PlanCard,{Ideas} from './PlanCard';
 import Logo from '../ui/Logo';
+import PlanExperience,{PlanSkeleton} from './PlanExperience';
+import Icon from '../ui/Icon';
 import type { ChatVenueIntent } from '@fuzl/planning';
 import ChatVenueCards from './ChatVenueCards';
 import AvailabilityConflict from './AvailabilityConflict';
@@ -46,22 +48,21 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
   const chosen=current?.plan?.venues?.kind==='venues'&&working?.venueId
     ?current.plan.venues.options.find(option=>option.candidate.id===working.venueId):null;
   const timeFact=working?.summary.facts.find(fact=>fact.id===timeId);
-  return <div className="chat-plan-editor" data-venues={current?.plan?.venues?.kind==='venues'||!!selected} onInputCapture={()=>{edits.current++;}}>
-    {selected&&selectedRequestId?(current||proposal?.state==='pending'?<details className="chat-current-plan"><summary><div><span>Current plan</span><strong>{selected.options.find(option=>option.candidate.id===selected.selected)?.candidate.name}</strong><small>Confirmed · Nothing booked</small></div><span>View plan</span></summary>
+  return <PlanExperience active={active??true} optionsKey={!hasIssue&&comparison?.kind==='venues'&&comparison.options.length&&!comparison.selected?`${thread.id}:${current!.id}`:undefined}><div className="chat-plan-editor" data-venues={current?.plan?.venues?.kind==='venues'||!!selected} onInputCapture={()=>{edits.current++;}}>
+    {selected&&selectedRequestId?<details className="chat-current-plan"><summary><span className="plan-ticket-stub"><Icon name="check"/><span>Locked</span></span><div><span>Current plan</span><strong>{selected.options.find(option=>option.candidate.id===selected.selected)?.candidate.name}</strong><small>Confirmed · Nothing booked</small></div><span className="plan-ticket-view">View plan →</span></summary>
       <ChatVenueCards key={selectedRequestId} comparison={selected} thread={thread} client={client} requestId={selectedRequestId} active={active}/></details>:
-      <ChatVenueCards key={selectedRequestId} comparison={selected} thread={thread} client={client} requestId={selectedRequestId} active={active}/>):
       hasShared&&<PlanCard thread={thread} summary={thread.sharedSummary} plan={applied} applied/>}
     {!hasShared&&!current&&!working&&!hasIssue&&proposal?.state!=='pending'&&<div className="chat-empty"><Logo size={48}/>
       <h2 tabIndex={-1}>Your plan starts in the chat.</h2>
       <p>Discuss a few ideas, then ask Fuzl to bring them together.</p>
       <button className="primary" onClick={onSearch??onChat}>{onSearch?'Make a plan':'Return to chat'}</button></div>}
-    {proposal?.state==='pending'&&<p role="status">Making a plan…</p>}
+    {proposal?.state==='pending'&&<PlanSkeleton/>}
     {proposal?.state==='stale'&&<p role="status">The conversation changed. Request a fresh suggestion from Chat.</p>}
-    {current?.plan?.venues?.kind==='choose-area'&&<section className="chat-venue-compare"><h2>Which area?</h2>
+    {current?.plan?.venues?.kind==='choose-area'&&<section className="chat-venue-compare oasis-empty-state"><h2 tabIndex={-1}>Which area?</h2>
       <p>Choose the match before searching for venues.</p>
       {canResolve?current.plan.venues.choices.map(choice=><button className="quiet" key={choice.id} onClick={()=>onArea?.(choice.id)}>{choice.label}</button>):
         onSearch&&<button onClick={()=>onRefine?.()}>Enter a city and state or ZIP</button>}</section>}
-    {current?.plan?.venues?.kind==='choose-time'&&<section className="chat-venue-compare"><h2>Choose a time</h2>
+    {current?.plan?.venues?.kind==='choose-time'&&<section className="chat-venue-compare oasis-empty-state"><h2 tabIndex={-1}>Choose a time</h2>
       <p>{current.plan.venues.message}</p>{current.plan.venues.availability&&<AvailabilityConflict items={current.plan.venues.availability} thread={thread} onPeople={onPeople} onChat={onChat}/>}{alternative&&onRefine&&<button onClick={()=>onRefine(undefined,alternative)}>Review {alternative.date} at {alternative.start}</button>}{onRefine&&<button onClick={()=>onRefine()} className={current.plan.venues.availability?.length?'quiet':'primary'}>Refine date and time</button>}
     </section>}
     {current&&comparison?.kind==='venues'&&<ChatVenueCards key={current.id} comparison={comparison}
@@ -94,7 +95,7 @@ export default function ChatPlanPanel({thread,client,proposal,onRefresh,demo=fal
     {owner&&(hasShared||!!current||!!shortlist.content.options.length||(!demo&&!!loaded))&&<><details className="chat-voting"><summary>Shortlist ({shortlist.content.options.length}), voting &amp; RSVPs</summary><p className="note">Shortlist selections are temporary until you explicitly save them below. Preview exactly what friends will see before publishing.</p>{loaded?<OrganizerBallot loaded={loaded} token={client.token} content={shortlist.content} onContent={shortlist.onContent} changeRevision={shortlist.changeRevision} onMessage={shortlist.onMessage} demoRequest={demo?((path,method,body)=>client.call(`/demo-ballots${path}`,method,body)):undefined}/>:<p>Load the owned session before saving or publishing the shortlist.</p>}{loaded&&onOpenSession?<button className="quiet" onClick={()=>onOpenSession(loaded)}>Open full workspace for final plans and RSVPs →</button>:
       <a href={`/?session=${thread.sessionId}`}>Open full workspace for final plans and RSVPs →</a>}</details>
     </>}
-  </div>;
+  </div></PlanExperience>;
 }
 // Kept as a response-boundary check in callers; proposals never become saves by parsing.
 export const verifiedChatProposal=(value:unknown)=>chatRequestResultSchema.parse(value);

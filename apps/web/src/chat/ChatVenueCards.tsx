@@ -62,17 +62,19 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
   const title=comparison.selected?'Shared plan':newOptions?'New options':'Pick your next move.';
   const commonChecks=options.length>1?visibleChecks(options[0]).filter(detail=>options.every(item=>visibleChecks(item).includes(detail)&&!item.checks.some(check=>check.status==='does-not-fit'||check.blocking))):[];
   const sharedTime=sharedWhenLabel(comparison);
+  const leadingCount=Math.max(0,...Object.values(status?.counts??{}));
+  const travel=!!options.length&&thread.me.identity==='account'&&status&&<PersonalTravel key={`${requestId}:${thread.me.id}`} client={client} path={path} memberId={thread.me.id} status={status} panel={travelPanel} dirty={routeDirty} onPhase={setTravelPhase}
+    onDirty={()=>{routeRevision.current++;setRouteDirty(true);}} onStatus={(value,fresh)=>{routeRevision.current++;setStatus(value);setRouteDirty(!fresh);}}/>;
   return <section className="chat-venue-compare" aria-label={title} data-confirmed={Boolean(comparison.selected)} data-comparison-id={requestId}>
     <header className="chat-comparison-intro"><div className="chat-comparison-heading"><div><h2 tabIndex={-1}>{title}</h2><p className="note">{comparison.area.city&&comparison.area.state?`${comparison.area.city}, ${comparison.area.state}`:comparison.area.label}{comparison.selected?' · Nothing booked.':''}</p></div>
       {fixture&&<span className="badge">Demo · fictional venues & estimates</span>}</div>
     {sharedTime&&<div className="chat-comparison-time"><Icon name="clock"/><span>{sharedTime}<small>{comparison.selected?'Organizer confirmed':comparison.timing==='default'?'Suggested · availability not confirmed':'Proposed'}</small>{comparison.timingNote&&<small>{comparison.timingNote}</small>}</span>
       {!comparison.selected&&onSearch&&<button type="button" className="quiet" onClick={onSearch} aria-label="Change proposed date and time">Change</button>}</div>}</header>
     {newOptions&&<p className="note chat-current-notice">Your current plan stays until the organizer confirms a replacement.</p>}
-    {comparison.searchNote&&<p className="note chat-search-note">{comparison.searchNote==='Listing categories do not verify quietness, popularity or novelty. Check those details before deciding.'?'Quietness, popularity and novelty unverified.':comparison.searchNote}</p>}
     {!!options.length&&comparison.message&&<p role="status">{comparison.message}</p>}
     {status?.timingIssue&&<p role="alert" className="error">This comparison’s time needs review. {status.timingIssue} Voting and confirmation are paused; the confirmed plan is unchanged.</p>}
     {status?.availability&&<AvailabilityConflict items={status.availability} thread={thread} onPeople={onPeople} onChat={onChat}/>}
-    {!!commonChecks.length&&<p className="chat-common-checks"><strong>For all options</strong> {commonChecks.join(' · ')}</p>}
+    {travel}
     {options.length === 0 ? <div className="chat-empty"><h3>{comparison.found ? 'No listed venue clears the current checks.' : 'No venues were listed in this area.'}</h3>
       {comparison.message&&<p>{comparison.message}</p>}
       {onSearch && <button className="primary" onClick={onSearch}>Refine the search</button>}</div> :
@@ -91,7 +93,8 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
         const address=item.visitor?.address??item.effectiveAddress??candidate.address;
         const reason=comparison.selected&&item.alternativeTo?'':fitReason(item);
         const differentTime=whenLabel(item,comparison)!==sharedTime;
-        return <article className="chat-venue-card" key={id} data-pick={id === pick} data-voted={voted}>
+        const needsStart=own==null&&thread.me.identity==='account'&&travelPhase==='idle'&&!routeDirty&&!status?.routeState&&!ownRoute;
+        return <article className="chat-venue-card" key={id} data-pick={id === pick} data-voted={voted} data-leading={leadingCount>0&&count===leadingCount}>
           <VenuePhoto key={item.photo?.image ?? id} item={item}/>
           <div className="chat-venue-copy">
             <div className="chat-venue-tags"><span>{item.activityLabel??activityLabels[candidate.category]}</span>{id === pick && <strong>Fuzl’s pick</strong>}</div>
@@ -99,8 +102,8 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
             {reason&&<p className="chat-venue-reason">{reason}</p>}
             <dl>
               {differentTime&&<div><dt><Icon name="clock"/> When</dt><dd>{whenLabel(item, comparison)}</dd></div>}
-              <div><dt><Icon name="wallet"/> Cost</dt><dd>{costLabel(item)}</dd></div>
-              <div><dt><Icon name="car"/> Your travel</dt><dd>{own == null && thread.me.identity!=='account' ? 'Sign in to add your starting point' : own == null ? <button type="button" className="quiet chat-personal-travel-link" onClick={openTravel}>{travelPhase==='locating'?'Finding your location…':travelPhase==='routing'?'Calculating your travel…':status?.routeState?.state==='pending'?'Calculating your travel…':status?.routeState?.state==='unavailable'?'Travel unavailable · change starting point':status?.routeState?.state==='expired'?'Estimate expired · refresh':routeDirty?'Starting point changed · recalculate':ownRoute?'Route unavailable for this option':'Add your starting point'}</button> : <><span>{`About ${own} min ${modeLabel[ownRoute?.mode??'drive']}`}</span><small className="note">{ownRoute?.originKind==='location'?'From your device snapshot':ownRoute?.originKind==='address'?`${ownRoute.approximate?'Approx. from':'From'} your address match`:ownRoute?.originKind==='area'?'Approx. from your neighborhood':'Approx. from your ZIP code'}{ownRoute?.approximate&&ownRoute.originKind==='location'?' · approximate location':''}</small>{ownRoute?.meters?.[id]!=null&&<small className="note">About {(ownRoute.meters[id]!/1609.344).toFixed(1)} miles by route</small>}</>}</dd></div>
+              <div><dt><Icon name="wallet"/><span className="plan-metric-label">Cost</span></dt><dd>{costLabel(item)}</dd></div>
+              <div><dt><Icon name="car"/><span className="plan-metric-label">Your travel</span></dt><dd>{own == null && thread.me.identity!=='account' ? 'Sign in to add your starting point' : own == null ? <button type="button" className="quiet chat-personal-travel-link" onClick={openTravel}><span className={needsStart?'sr-only':undefined}>{travelPhase==='locating'?'Finding your location…':travelPhase==='routing'?'Calculating your travel…':status?.routeState?.state==='pending'?'Calculating your travel…':status?.routeState?.state==='unavailable'?'Travel unavailable · change starting point':status?.routeState?.state==='expired'?'Estimate expired · refresh':routeDirty?'Starting point changed · recalculate':ownRoute?'Route unavailable for this option':'Add your starting point'}</span>{needsStart&&<span aria-hidden="true">+ My start</span>}</button> : <><span>{`About ${own} min ${modeLabel[ownRoute?.mode??'drive']}`}</span><small className="note">{ownRoute?.originKind==='location'?'From your device snapshot':ownRoute?.originKind==='address'?`${ownRoute.approximate?'Approx. from':'From'} your address match`:ownRoute?.originKind==='area'?'Approx. from your neighborhood':'Approx. from your ZIP code'}{ownRoute?.approximate&&ownRoute.originKind==='location'?' · approximate location':''}</small>{ownRoute?.meters?.[id]!=null&&<small className="note">About {(ownRoute.meters[id]!/1609.344).toFixed(1)} miles by route</small>}</>}</dd></div>
             </dl>
             {(!!attention.length||conflict)&&<ul className="chat-venue-cautions" data-conflict={conflict}>
               {personalConflict&&<li>Your estimate exceeds your firm travel limit</li>}
@@ -108,7 +111,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
               {attention.map(detail=><li key={detail}>{detail}</li>)}
             </ul>}
             <div className="chat-venue-actions">
-              <div className="chat-venue-choice"><span role="status" aria-label={`${candidate.name}: ${count??'loading'} votes`}>{count===undefined?'Loading votes…':`${count} ${count===1?'vote':'votes'}`}</span>{voted&&<span className="chat-vote-mark"><Icon name="check"/>Your choice</span>}</div>
+              <div className="chat-venue-choice"><span className="plan-vote-pebbles" aria-hidden="true">{voters.map((member,index)=><i key={`${member.id}:${index<(count??0)}`} data-filled={index<(count??0)}/>)}</span><span key={count} className="plan-vote-count" role="status" aria-label={`${candidate.name}: ${count??'loading'} votes`}>{count===undefined?'Loading votes…':`${count} ${count===1?'vote':'votes'}`}</span>{voted&&<span className="chat-vote-mark"><Icon name="check"/>Your choice</span>}</div>
               {!comparison.selected&&<button className="chat-vote-button" aria-pressed={voted} disabled={!canVote||busy||conflict} onClick={()=>void change('/vote',{optionId:id})}>{voted?'Your vote':'Vote for this'}</button>}
               {onChoose&&thread.me.role==='organizer'&&!comparison.selected&&<button className={voted?'primary':'quiet'} disabled={!canVote||busy||conflict} onClick={()=>onChoose(id)}>Review choice</button>}
             </div>
@@ -134,8 +137,8 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
         </article>;
       })}</div></Fragment>)}
     {!comparison.selected&&!!options.length&&<p className="chat-vote-guidance">{status?.vote?thread.me.role==='organizer'?'Ready to choose? Review your choice before confirming.':'Vote saved. Waiting for the organizer to review and confirm.':'Choose one option. You can change your vote.'} <small>Votes are not RSVPs. Nothing booked.</small></p>}
-    {!!options.length&&thread.me.identity==='account'&&status&&<PersonalTravel key={`${requestId}:${thread.me.id}`} client={client} path={path} memberId={thread.me.id} status={status} panel={travelPanel} dirty={routeDirty} onPhase={setTravelPhase}
-      onDirty={()=>{routeRevision.current++;setRouteDirty(true);}} onStatus={(value,fresh)=>{routeRevision.current++;setStatus(value);setRouteDirty(!fresh);}}/>}
+    {!!commonChecks.length&&<details className="chat-common-checks"><summary>{commonChecks.length} things to confirm <span aria-hidden="true">+</span></summary><ul>{commonChecks.map(check=><li key={check}>{check}</li>)}</ul></details>}
+    {comparison.searchNote&&<p className="note chat-search-note">{comparison.searchNote==='Listing categories do not verify quietness, popularity or novelty. Check those details before deciding.'?'Quietness, popularity and novelty unverified.':comparison.searchNote}</p>}
     {!!options.length&&thread.me.identity!=='account'&&<p className="note">Sign in with your conversation account to calculate personal travel. Voting does not require a starting address.</p>}
     {message && <p role="status">{message} <button className="quiet" onClick={() => {setMessage('');setReload(value => value + 1);}}>Refresh votes and routes</button></p>}
     {onSearch && !!options.length && !comparison.selected && <button className="quiet" onClick={onSearch}>Change the search</button>}

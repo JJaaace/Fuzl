@@ -26,7 +26,7 @@ export default function VenuePhoto({item}:{item:ChatVenueResults['options'][numb
   const diagnostic=layout?'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${portrait?267:640}" height="400"><rect width="100%" height="100%" fill="${portrait?'#274b4c':'#59402c'}"/><path d="M0 250 L130 120 L267 250 L420 150 L640 300 V400 H0Z" fill="#bd925d"/><text x="20" y="45" font-size="17" fill="white">${portrait?'PORTRAIT':'LANDSCAPE'} LAYOUT ONLY</text><text x="20" y="70" font-size="13" fill="white">Not a venue photograph</text></svg>`):undefined;
 
   return <figure className="chat-venue-photo">
-    <div className="chat-venue-image" data-has-photo={Boolean(photo)} aria-busy={!!photo&&!loaded&&!failed}>
+    <div className="chat-venue-image" data-has-photo={Boolean(photo)} data-unavailable={!photo||failed} aria-busy={!!photo&&!loaded&&!failed}>
       {(!loaded||failed)&&<span role="status"><Icon name="image"/> {photo&&!failed?'Loading venue photo…':'Photo unavailable'}</span>}
       {photo&&!failed&&<img src={diagnostic??photo.thumbnail??photo.image} width={photo.width} height={photo.height}
         alt={fixture?'Synthetic photo layout fixture, not venue evidence':`Photograph of ${item.candidate.name} · ${item.candidate.address??'listed venue'}`}

@@ -1,5 +1,7 @@
 # Plan comparison — Task 4
 
+[Oasis/intro pass](PLAN_OASIS.md) updates the visual presentation and returns compact starting-point controls near the header. The dated Task 4 layout below is historical; the shared data, source, privacy and approval contracts remain in place.
+
 [Coordinated release and bounded acceptance](COORDINATED_RELEASE.md) reconciles subsequent date/relevance/layout and personal-travel fixes.
 
 For the December 19 timing/relevance follow-up and local verification, see [Availability corrections](AVAILABILITY_CORRECTIONS.md). Optional travel setup now follows the cards and opens directly from their starting-point actions.

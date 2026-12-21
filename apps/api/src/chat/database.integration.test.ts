@@ -569,3 +569,42 @@ test('native venue comparison uses real store boundaries for votes, private rout
   await store.revoke(owner,id,invite.id);
   await assert.rejects(store.venueVotes(friend,id,receipt.id));
 });
+
+test('crew self edits bind to the actor, preserve private records and confirmed venue history, invalidate stale work and are idempotent', {skip:!enabled},async()=>{
+ const url=process.env.FUZL_TEST_DATABASE_URL!;assert.equal(new URL(url).hostname,'127.0.0.1');
+ const db=new PrismaClient({adapter:new PrismaPg({connectionString:url,max:1},{schema:'fuzl'})}),ownerSubject=crypto.randomUUID(),otherSubject=crypto.randomUUID(),owners=new OrganizerStore(db),chat=new ChatStore(db);
+ try{
+  const group=await owners.createGroup(ownerSubject,{name:'Crew permission fixture',aliases:[]});
+  const id=await chat.create(ownerSubject,{creationId:crypto.randomUUID(),groupId:group.id,title:'Crew fixture',displayName:'Same name'}),owner={subject:ownerSubject};
+  const token=key();await chat.invite(owner,id,{id:crypto.randomUUID(),token,days:1,allowAI:false});
+  const credential=key();await chat.join(token,null,{joinId:crypto.randomUUID(),credential,displayName:'Same name',acknowledgeHistory:true});
+  await chat.join(token,otherSubject,{joinId:crypto.randomUUID(),credential:key(),displayName:'Same name',acknowledgeHistory:true});
+  const guest={credential},friend={subject:otherSubject};
+  let thread=await chat.thread(owner,id);
+  const budget={id:'temporary-budget',kind:'budget' as const,subject:{kind:'group' as const},sourceIds:[],status:'confirmed' as const,strength:'firm' as const,amount:20,currency:'USD'};
+  const privateSummary=emptySummary();privateSummary.facts=[{...budget,id:'private-canary-budget',amount:17.31}];
+  await db.planningSession.update({where:{id:thread.sessionId},data:{summary:JSON.parse(JSON.stringify(privateSummary))}});
+  const {demoPlaces,evaluatePlaces}=await import('@fuzl/planning');
+  const query={area:'Boston, MA',radiusKm:8,category:'museum' as const,date:'2030-01-09',start:'12:30',end:'13:30',timeZone:'America/New_York'};
+  const found=demoPlaces(query,new Date().toISOString());if(!('candidates' in found))throw Error('Fixture area expected');
+  const options=evaluatePlaces(found.candidates,found.area,query,emptySummary()).ranked??[];assert.ok(options.length);
+  const confirmedId=crypto.randomUUID(),snapshot={plan:{summary:emptySummary(),suggestions:[],usedMessages:0,followUp:'',venues:{kind:'venues',area:found.area,query,timeZone:'America/New_York',found:options.length,options,selected:options[0].candidate.id}}};
+  await db.chatRequest.create({data:{id:confirmedId,threadId:id,memberId:thread.me.id,inputHash:'fixture',kind:'plan',state:'applied',contentVersion:thread.contentVersion,sharedVersion:0,sessionRevision:1,sourceVersions:[],result:JSON.parse(JSON.stringify(snapshot)),message:'Seeded confirmed fixture'}});
+  await db.chatThread.update({where:{id},data:{sharedVersion:1}});thread=await chat.thread(owner,id);const confirmed=thread.confirmedVenue;
+  const input={submissionId:crypto.randomUUID(),contentVersion:thread.contentVersion,fact:budget};
+  await Promise.all([chat.saveOwnFact(owner,id,input),chat.saveOwnFact(owner,id,input)]);
+  thread=await chat.thread(friend,id);assert.equal(thread.sharedSummary.facts.length,1);assert.equal(thread.sharedVersion,1,'Personal shared details never approve a plan');assert.deepEqual(thread.confirmedVenue,confirmed);assert.ok(!JSON.stringify(thread).includes('17.31'));
+  const privateAfter=(await db.planningSession.findUniqueOrThrow({where:{id:thread.sessionId}})).summary as {facts:{id:string;amount?:number}[]};assert.equal(privateAfter.facts.find(f=>f.id==='private-canary-budget')?.amount,17.31);
+  const ownerFact=thread.sharedSummary.facts[0];assert.deepEqual(ownerFact.subject,{kind:'participant',participantId:thread.members.find(m=>m.role==='organizer')!.id});assert.ok(ownerFact.id.startsWith('cf-self-'));
+  assert.equal(await db.chatMessage.count({where:{threadId:id}}),1);assert.equal(thread.sharedSummary.sources.length,1);
+  await assert.rejects(chat.saveOwnFact(friend,id,{submissionId:crypto.randomUUID(),contentVersion:thread.contentVersion,fact:{...ownerFact,amount:0} as typeof budget}),{code:'chat_own_fact'});
+  await assert.rejects(chat.saveOwnFact(guest,id,{submissionId:crypto.randomUUID(),contentVersion:thread.contentVersion,fact:ownerFact}),{code:'chat_own_fact'});
+  await assert.rejects(chat.saveOwnFact(owner,id,{...input,submissionId:crypto.randomUUID()}),{code:'chat_stale'});
+  const own={submissionId:crypto.randomUUID(),contentVersion:thread.contentVersion,fact:{...budget,id:'guest-own-budget',amount:0,currency:null}};
+  await chat.saveOwnFact(guest,id,own);const both=await chat.thread(friend,id);
+  assert.equal(both.sharedSummary.facts.length,2);assert.ok(both.sharedSummary.facts.some(f=>f.kind==='budget'&&f.amount===0&&f.currency===null));assert.ok(both.sharedSummary.facts.some(f=>f.kind==='budget'&&f.amount===20&&f.currency==='USD'));
+  const ownGuest=both.members.find(m=>m.identity==='guest')!;await chat.remove(owner,id,ownGuest.id);
+  await assert.rejects(chat.saveOwnFact(guest,id,{...own,submissionId:crypto.randomUUID(),contentVersion:both.contentVersion}),{code:'chat_access_revoked'});
+  await assert.rejects(chat.saveOwnFact({subject:crypto.randomUUID()},id,{...own,submissionId:crypto.randomUUID()}),{code:'chat_access_revoked'});
+ }finally{await db.organizer.deleteMany({where:{authSubject:ownerSubject}});await db.$disconnect();}
+});

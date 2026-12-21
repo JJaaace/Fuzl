@@ -7,11 +7,12 @@ export function Field({ label, ...props }: InputHTMLAttributes<HTMLInputElement>
   return <label className="field"><span>{label}</span><input {...props} /></label>;
 }
 
-export default function FactEditor({ fact, summary, onApply, onCancel }: {
+export default function FactEditor({ fact, summary, onApply, onCancel, lockAttribution=false }: {
   fact: PlanningFact;
   summary: PlanningSummary;
   onApply: (fact: PlanningFact) => void;
   onCancel: () => void;
+  lockAttribution?:boolean;
 }) {
   const [metadata, setMetadata] = useState(fact);
   const [fields, setFields] = useState(() => editFields(fact));
@@ -43,12 +44,12 @@ export default function FactEditor({ fact, summary, onApply, onCancel }: {
   }}>
     <p className="note">Blank values mean unknown. Apply changes to update this fact.</p>
     <div className="form-grid">
-      <label className="field"><span>Applies to</span>
+      {!lockAttribution&&<label className="field"><span>Applies to</span>
         <select value={JSON.stringify(metadata.subject)} onChange={(event) => {
           const selection = subjects.find((option) => JSON.stringify(option.subject) === event.target.value);
           if (selection) setMetadata({ ...metadata, subject: selection.subject });
         }}>{subjects.map((option) => <option key={JSON.stringify(option.subject)} value={JSON.stringify(option.subject)}>{option.label}</option>)}</select>
-      </label>
+      </label>}
       <label className="field"><span>Fact status</span>
         <select value={metadata.status} onChange={(event) => {
           const status = factStatuses.find((value) => value === event.target.value);

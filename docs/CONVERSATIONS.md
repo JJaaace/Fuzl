@@ -1,5 +1,7 @@
 # Group planning conversations
 
+The [campfire People tab](CREW_PEOPLE.md) adds identity-bound self-edits and a consolidated settings drawer. That guide distinguishes fixture/browser verification from pending hosted acceptance.
+
 Conversations connects an outing chat to a saved session. See [Nashville beta](NASHVILLE_BETA.md) for hosted setup, limits and the distinction between live and simulated verification.
 
 **Make a plan** in a real thread compares venue listings before asking the organizer to choose. Open the [venue comparison demo and setup guide](CHAT_VENUES.md) for the current flow. The original activity-idea fixture below remains available for checking existing shortlist and publication behavior.

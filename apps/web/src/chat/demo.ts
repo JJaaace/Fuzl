@@ -1,6 +1,6 @@
 import { demoPlaces, evaluatePlaces, chatVenueResponseSchema, personalRouteInputSchema, ROUTE_TTL_MS, suggestVenueTime, venueActivityIntent, selectRelevantVenues, venueRelevanceFixture } from '@fuzl/planning';
 import type { VenueScenario } from '@fuzl/planning';
-import { newRecordId } from '@fuzl/planning';
+import { newRecordId,chatOwnFactSchema,participantForFact } from '@fuzl/planning';
 import { examples,emptySummary,answerRecordedPlan,assessIdeaOptions,manualPlaces,ideaChoices,supportingSummary } from '@fuzl/planning';
 import type { ChatAttachment,ChatMention,ChatThread,ChatMessage,ChatRequest,ChatRequestInput,ChatPlan,PlanningSummary,SavedSession } from '@fuzl/planning';
 import type { ChatClient } from './client';
@@ -91,6 +91,17 @@ export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueSce
       if(parts[0]==='demo-ballots')return await ballots.owner(parts.length>1?'/'+parts.slice(1).join('/'):'',method,raw) as T;
       if(path==='/threads'&&method==='GET')return [{id:demoThreadId,title,groupId,groupName:'Alex, Sam & Jordan · fixture',sessionId}] as T;
       if(path==='/threads'&&method==='POST'){if(actor!==0)throw new ChatFailure('Organizer only',403);title=String(body.title);version++;notify();return thread(actor) as T;}
+      if(parts[2]==='me'&&parts[3]==='facts'&&method==='PUT'){
+        const input=chatOwnFactSchema.parse(raw),old=shared.facts.find(f=>f.id===input.fact.id),me=members[actor],person=me.planningParticipantId??me.id;
+        if(input.contentVersion!==contentVersion)throw new ChatFailure('The fixture changed. Refresh before applying this edit.',409);
+        if(old&&participantForFact(old,shared)!==person)throw new ChatFailure('Only your own shared detail can be edited.',403);
+        const sourceId='cs-self-'+input.submissionId,speakerId='csp-'+me.id;
+        if(!shared.participants.some(p=>p.id===person))shared.participants.push({id:person,name:me.name});
+        if(!shared.speakers.some(s=>s.id===speakerId))shared.speakers.push({id:speakerId,label:me.name,participantId:person});
+        shared.sources.push({id:sourceId,speakerId,text:'Simulated member-applied detail. No AI request.'});
+        const fact={...input.fact,subject:{kind:'participant' as const,participantId:person},sourceIds:[...(old?.sourceIds??[]),sourceId]};
+        shared.facts=old?shared.facts.map(f=>f.id===old.id?fact:f):[...shared.facts,fact];contentVersion++;version++;notify();return {ok:true,factId:fact.id} as T;
+      }
       if(parts[2]==='review'){if(actor!==0)throw new ChatFailure('Organizer only',403);const result:ChatRequest={id:newRecordId(),memberId:ids[actor],kind:'plan',state:'ready',contentVersion,sharedVersion,plan:{summary:structuredClone(shared),suggestions:[],followUp:'Review shared corrections; no AI request.',usedMessages:0},answer:null,sourceMessages:authored().sourceMessages,message:'Organizer correction preview · no AI request.',createdAt:new Date().toISOString()};requests.push(result);version++;notify();return structuredClone(result) as T;}
       if(parts[2]==='requests'){
         const request=requests.find(r=>r.id===parts[3]);

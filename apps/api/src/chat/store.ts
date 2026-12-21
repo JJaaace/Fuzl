@@ -3,8 +3,8 @@ import { firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure,
 import type { ChatRoutes } from './venues.js';
 import { loadPlaceContext } from '../places/store.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { ROUTE_TTL_MS, ROUTE_PENDING_MS, assessPlaces, chatVenueResponseSchema, nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatFailureSchema, chatDestinationSchema, suggestVenueTime } from '@fuzl/planning';
-import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput, ChatRequestFailure, AnalysisResponse, ChatVenueResults, ChatTravelMode, PersonalRouteInput } from '@fuzl/planning';
+import { ROUTE_TTL_MS, ROUTE_PENDING_MS, assessPlaces, chatVenueResponseSchema, nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatFailureSchema, chatDestinationSchema, summaryReferencesValid,suggestVenueTime,participantForFact,applyFields,editFields,factValue,kindLabels } from '@fuzl/planning';
+import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput, ChatRequestFailure, AnalysisResponse, ChatVenueResults, ChatTravelMode, PersonalRouteInput,PlanningFact } from '@fuzl/planning';
 import { Prisma } from '../generated/prisma/client.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { ExtractionError } from '../extraction/errors.js';
@@ -238,6 +238,43 @@ export class ChatStore {
     await tx.planningSession.update({where:{id:t.sessionId},data:{summary:json(supportingSummary(summary)),provenance:json((session.provenance as {sourceId:string}[]).filter(p=>!removed.includes(p.sourceId))),revision:{increment:1}}});
     await tx.chatThread.update({where:{id},data:{sharedSummary:json(shared),sharedSources:json(Object.fromEntries(Object.entries(sourceMap).filter(([key])=>!removed.includes(key)))),sharedVersion:{increment:1},contentVersion:{increment:1},version}});
   });}
+  async saveOwnFact(actor:ChatActor,id:string,input:{submissionId:string;contentVersion:number;fact:PlanningFact}){
+    return this.locked(id,actor,async(tx,t,me)=>{
+      const hash=digest(JSON.stringify(input));
+      const retry=await tx.chatMessage.findUnique({where:{threadId_memberId_submissionId:{threadId:id,memberId:me.id,submissionId:input.submissionId}}});
+      if(retry){if(retry.submissionHash!==hash)throw stale();const summary=savedSummarySchema.parse(t.sharedSummary);return {ok:true,factId:summary.facts.find(f=>f.sourceIds.includes('cs-self-'+input.submissionId))?.id};}
+      if(input.contentVersion!==t.contentVersion)throw stale();
+      const summary=savedSummarySchema.parse(t.sharedSummary),person=me.planningParticipantId??me.id;
+      const original=summary.facts.find(f=>f.id===input.fact.id);
+      if(!['schedule','budget','travel','preference'].includes(input.fact.kind)||input.fact.guest||
+        original&&(original.guest||participantForFact(original,summary)!==person||original.kind!==input.fact.kind))throw new ExtractionError(403,'chat_own_fact','You can edit only your own shared planning details.');
+      if(!original&&summary.facts.length>=60)throw new ExtractionError(422,'chat_fact_limit','The shared fact limit is reached. Ask the organizer to review existing details.');
+      const checked=applyFields(input.fact,editFields(input.fact));
+      if(!checked.ok)throw new ExtractionError(422,'chat_fact_invalid',checked.error);
+      if(summary.sources.length>=100||!summary.participants.some(p=>p.id===person)&&summary.participants.length>=20||!summary.speakers.some(s=>s.id==='csp-'+me.id)&&summary.speakers.length>=20)throw new ExtractionError(422,'chat_fact_limit','The shared detail limit is reached. Ask the organizer to review the existing details.');
+      const sourceId='cs-self-'+input.submissionId,speakerId='csp-'+me.id;
+      const sourceIds=[...(original?.sourceIds??[]).filter(id=>!id.startsWith('cs-self-')),sourceId];
+      if(sourceIds.length>20)throw new ExtractionError(422,'chat_fact_sources','This fact has too many supporting sources for an inline correction. Ask the organizer to review it.');
+      const fact:PlanningFact={...checked.fact,id:original?.id??'cf-self-'+digest(me.id+':'+input.submissionId).slice(0,24),subject:{kind:'participant',participantId:person},sourceIds,
+        extraction:{reviewed:true,reportedStatus:checked.fact.status,scope:'current',supersedes:original?.extraction?.supersedes??[],uncertainty:'Explicitly updated by this conversation member. This does not confirm a group outing.'}};
+      const text=`My shared ${kindLabels[fact.kind].toLowerCase()}: ${factValue(fact)}. Status: ${fact.status}; ${fact.strength}. This updates my own detail only, not anyone else’s availability or the confirmed outing.`;
+      const source={id:sourceId,speakerId,text:`Member_${me.id.replaceAll('-','')}: ${JSON.stringify(text)}`};
+      const next={...summary,participants:summary.participants.some(p=>p.id===person)?summary.participants:[...summary.participants,{id:person,name:me.displayName}],
+        speakers:summary.speakers.some(s=>s.id===speakerId)?summary.speakers:[...summary.speakers,{id:speakerId,label:'Member_'+me.id.replaceAll('-',''),participantId:person}],
+        sources:[...summary.sources,source],facts:original?summary.facts.map(f=>f.id===fact.id?fact:f):[...summary.facts,fact]};
+      await tx.$queryRaw`SELECT id FROM fuzl.fuzl_sessions WHERE id=${t.sessionId}::uuid FOR UPDATE`;
+      const session=await tx.planningSession.findUniqueOrThrow({where:{id:t.sessionId}}),privateSummary=savedSummarySchema.parse(session.summary);
+      if(!original&&privateSummary.facts.some(f=>f.id===fact.id))throw new ExtractionError(403,'chat_own_fact','You can edit only your own shared planning details.');
+      const combined={...privateSummary,participants:[...privateSummary.participants,...next.participants.filter(p=>!privateSummary.participants.some(old=>old.id===p.id))],speakers:[...privateSummary.speakers,...next.speakers.filter(p=>!privateSummary.speakers.some(old=>old.id===p.id))],sources:[...privateSummary.sources,...next.sources.filter(p=>!privateSummary.sources.some(old=>old.id===p.id))],facts:privateSummary.facts.some(f=>f.id===fact.id)?privateSummary.facts.map(f=>f.id===fact.id?fact:f):[...privateSummary.facts,fact]};
+      const shared=savedSummarySchema.parse(supportingSummary(next)),saved=savedSummarySchema.parse(supportingSummary(combined));
+      if(!summaryReferencesValid(shared)||!summaryReferencesValid(saved))throw new ExtractionError(422,'chat_fact_invalid','The edited detail could not be linked safely. Refresh and review your identity.');
+      const messageId=randomUUID(),version=t.version+1;
+      await tx.chatMessage.create({data:{id:messageId,threadId:id,memberId:me.id,author:me.displayName,submissionId:input.submissionId,submissionHash:hash,sequence:t.nextSequence+1,changeVersion:version,kind:'person',body:text}});
+      await tx.planningSession.update({where:{id:t.sessionId},data:{summary:json(saved),revision:{increment:1}}});
+      await tx.chatThread.update({where:{id},data:{sharedSummary:json(shared),sharedSources:json({...t.sharedSources as object,[sourceId]:messageId}),nextSequence:{increment:1},contentVersion:{increment:1},version}});
+      return {ok:true,factId:fact.id};
+    });
+  }
   async prepareReview(actor:ChatActor,id:string,input:{contentVersion:number;sharedVersion:number}){return this.locked(id,actor,async(tx,t,me)=>{
     this.owner(t,me);if(t.contentVersion!==input.contentVersion||t.sharedVersion!==input.sharedVersion)throw stale();
     const summary=savedSummarySchema.parse(t.sharedSummary);if(!summary.facts.length)throw new ExtractionError(422,'chat_shared_empty','Apply a shared proposal first, or use the full workspace for a manual plan.');

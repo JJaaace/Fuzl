@@ -1,6 +1,5 @@
 import { validateLoadedSession } from '../accounts/api';
 import SavedGroups from '../accounts/SavedGroups';
-import ChatGroupDetails from './ChatGroupDetails';
 import {AttachmentList} from './ChatImages';
 import ChatComposer,{emptyChatDraft} from './ChatComposer';
 import type {ChatDraftMedia} from './ChatComposer';
@@ -29,7 +28,7 @@ import type { ThinkingPhase } from './FuzlThinking';
 
 import ChatPlanPanel from './ChatPlanPanel';
 import VenueSearchDialog from './ChatVenueSearch';
-import ChatPeopleManagement from './ChatPeopleManagement';
+import CrewPeople from './CrewPeople';
 export interface RoomProps {showList:()=>void;id:string;client:ChatClient;draft:string;media:ChatDraftMedia;onMedia:(media:ChatDraftMedia)=>void;onDraft:(text:string)=>void;outbox:OutboxMessage[];onOutbox:(update:(old:OutboxMessage[])=>OutboxMessage[])=>void;onRenamed:()=>void;onOpenSession?:(saved:SavedSession,focusOuting?:boolean)=>void;onGroupConversation:(groupId:string,sessionId?:string)=>void;demo?:boolean}
 export default function ChatRoom(props:RoomProps){return <ShortlistProvider><Room {...props}/></ShortlistProvider>;}
 function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,onRenamed,onOpenSession,onGroupConversation,demo=false}:RoomProps){
@@ -51,14 +50,14 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
   const cursor=useRef(0),target=useRef(0),syncing=useRef(false),life=useRef(new AbortController()),scroll=useRef<HTMLDivElement>(null),bottom=useRef(true),prepending=useRef(false),pendingRequest=useRef<ChatRequestInput|null>(null),aiController=useRef<AbortController|null>(null),lock=useRef(false),sending=useRef(new Set<string>()),composer=useRef<HTMLTextAreaElement>(null),viewportFrame=useRef<number|null>(null),editVersion=useRef(0),composerAttempt=useRef<{version:number;id:string}|null>(null);
   const commandInFlight=useRef(false);
   const savedGroupPanel=useRef<HTMLDetailsElement>(null);
-  const [savedGroupOpen,setSavedGroupOpen]=useState(false);
+  const [savedGroupOpen,setSavedGroupOpen]=useState(false),[peopleSettings,setPeopleSettings]=useState(false);
   const invite=useRef<HTMLDetailsElement>(null);
   const ready=!!thread&&!revoked;
   const [privateSession,setPrivateSession]=useState<{key:string;data:SavedSession|null;error:string}|null>(null);
   const screen=useSiteNavigation()?.destination;
   const active=!screen||screen==='conversations';
   const ownedId=thread?.me.role==='organizer'&&!revoked?thread.sessionId:null;
-  const ownedKey=ownedId?ownedId+':'+thread?.sharedVersion:null;
+  const ownedKey=ownedId?ownedId+':'+thread?.sharedVersion+':'+JSON.stringify(thread?.sharedSummary.facts):null;
   useEffect(()=>{
     if(!active||!ownedId||!ownedKey)return;
     const controller=new AbortController();
@@ -119,7 +118,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
     const upstream=api?.code?.startsWith('provider_') || api?.code==='quota_exceeded';
     setError(upstream?'Gemini couldn’t finish this request. Your shared plan is still here. Check the previous request before starting another.'
       :failure instanceof Error?failure.message:'Could not update the conversation. Your draft is still here.');
-  },[]);
+  },[setSource]);
   const refresh=useCallback(async()=>{const data=chatThreadSchema.parse(await client.call(`/threads/${id}`,'GET',undefined,life.current.signal));if(!life.current.signal.aborted)setThread(data);return data;},[client,id]);
   useEffect(()=>{const c=new AbortController();life.current=c;
     void Promise.all([client.call(`/threads/${id}`,'GET',undefined,c.signal),client.call(`/threads/${id}/messages`,'GET',undefined,c.signal)]).then(([raw,page])=>{if(c.signal.aborted)return;const t=chatThreadSchema.parse(raw),p=chatPageSchema.parse(page);setThread(t);setMessages(p.messages);cursor.current=p.version;target.current=p.version;setOlder(p.hasOlder);setName(t.title);onOutbox(old=>remainingOutbox(old.map(o=>({...o,state:'failed'})),p.messages));}).catch(e=>{if(!c.signal.aborted)handleError(e);});
@@ -135,7 +134,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
       setMessages(old=>reconcileMessages(old,changes.messages));onOutbox(old=>remainingOutbox(old,changes.messages));cursor.current=changes.version;
       if(!bottom.current&&changes.messages.some(m=>!m.deleted&&m.kind!=='system'))setUnread(n=>n+1);
     }}catch(e){if(!life.current.signal.aborted)handleError(e);}finally{syncing.current=false;}
-  },[client,id,handleError,onOutbox]);
+  },[client,id,handleError,onOutbox,setSource,setUnread]);
 
   useEffect(()=>{if(!ready||!client.watch)return;const c=new AbortController();void client.watch(id,version=>{target.current=Math.max(target.current,version);void sync();},state=>{setConnection(state);if(state==='revoked'){setRevoked(true);setThread(null);setMessages([]);setSource(null);aiController.current?.abort();}},c.signal);return()=>c.abort();},[client,id,ready,sync,round]);
   useEffect(()=>{if(!bottom.current||prepending.current)return;viewportFrame.current=requestAnimationFrame(()=>{if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight;});return()=>{if(viewportFrame.current!==null)cancelAnimationFrame(viewportFrame.current);};},[messages,outbox]);
@@ -376,7 +375,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
       {organizer&&<Actions label="Group actions">
         <button onClick={openInvite}>Manage conversation members</button>
         {client.token&&onOpenSession&&<button onClick={()=>{
-          setTab('people');setSavedGroupOpen(true);
+          setTab('people');setPeopleSettings(true);setSavedGroupOpen(true);
           requestAnimationFrame(()=>{savedGroupPanel.current?.querySelector('summary')?.focus();});
         }}>Manage saved group</button>}
       </Actions>}
@@ -487,17 +486,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
         canResolve={!!turn?.input.venueIntent} loaded={owned?.data??null} loadError={owned?.error??''} onOpenSession={onOpenSession} timing={timeEditor} thread={thread} client={client} proposal={latest} onRefresh={async()=>{await refresh();}} demo={demo} onChat={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}/>
     </section>
     <section className="chat-people" hidden={tab!=='people'}>
-      <div className="chat-roster">
-        <h2>People</h2>
-        {organizer&&<ChatPeopleManagement thread={thread} invite={invite} client={client} demo={demo} onRefresh={async()=>{await refresh();}}/>}
-        <div className="chat-members">{thread.members.map(member=><article key={member.id}>
-          <ChatAvatar name={member.name} id={member.id} client={client} path={avatarPath(id,member)}/>
-          <strong>{member.name}{member.id===thread.me.id&&<small> · You</small>}</strong>
-          {member.role==='organizer'&&<span>Organizer</span>}<small>{member.identity==='guest'?'Browser guest':'Signed-in account'}</small>
-          {!member.active?<small>Access ended</small>:(organizer&&member.role!=='organizer'||!organizer&&member.id===thread.me.id)&&
-            <Actions label={'Actions for '+member.name}><button onClick={()=>leave(member.id)}>{organizer?'Remove participant':'Leave conversation'}</button></Actions>}
-        </article>)}<p>Joining the chat doesn’t count as an RSVP.</p></div>
-        <ChatGroupDetails thread={thread} saved={owned?.data??null} error={owned?.error??''}/>
+      <CrewPeople key={thread.id+':'+thread.me.id} thread={thread} client={client} active={active&&tab==='people'} invite={invite} onRefresh={async()=>{await refresh();}} onRemove={leave} demo={demo} saved={owned?.data??null} error={owned?.error??''} settingsOpen={peopleSettings} onSettings={setPeopleSettings} onInvite={openInvite} settings={<>
         {organizer&&client.token&&onOpenSession&&<details className="chat-saved-group" ref={savedGroupPanel}
           open={savedGroupOpen} onToggle={event=>setSavedGroupOpen(event.currentTarget.open)}>
           <summary>Manage saved group</summary>
@@ -508,10 +497,10 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
           <input aria-label="Thread title" maxLength={100} value={name} onChange={e=>setName(e.target.value)}/>
           <button onClick={()=>void client.call('/threads/'+id,'PUT',{title:name,version:thread.version},life.current.signal).then(refresh).then(onRenamed).catch(handleError)}>Save thread name</button>
         </details>}
-      </div>
+      </>}/>
     </section>
     </div>
-    <ChatRail id="chat-plan-so-far" side="right" label="Plan" open={showPlanPanel && (!venueFlow || tab!=='plan')} toggle={venueFlow && tab==='plan' ? undefined : togglePlanPanel}>
+    <ChatRail id="chat-plan-so-far" side="right" label="Plan" open={showPlanPanel && tab!=='people' && (!venueFlow || tab!=='plan')} toggle={venueFlow && tab==='plan' ? undefined : togglePlanPanel}>
       <PlanSoFar thread={thread} latest={latest} onPlan={goPlan}/>
     </ChatRail>
     {venueFlow && <VenueSearchDialog key={venueEditor.revision} dialog={venueDialog} thread={thread} initial={venueEditor.initial} onlyArea={venueEditor.onlyArea} onSubmit={query=>void findVenues(query)} demo={demo}/>}

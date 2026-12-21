@@ -1,3 +1,13 @@
+## Campfire People tab — December 20, 2026 · checkpoint
+
+[Design, API boundaries, demo and evidence](CREW_PEOPLE.md). Original night-oasis SVG/fire, six seats plus bench/Invite, stable identity accents, viewer-aware shared facts, self-only inline editors, on-demand selection/arrival/edit/copy sparks and a keyboard-contained settings drawer preserve existing member/account/access/mapping/private-saved controls. No invented RSVP statuses or identity merging. Re-invite opens controls without silently restoring an ended account. Local QR uses one small MIT dependency; no external token-encoding service. Stars stay static to keep two calm ambient layers; hidden/offscreen/reduced-motion states pause or remove movement.
+
+Member edits use a narrow active-identity-checked API, existing strict fact/reference validation, idempotent submissions and stale-content checks. Explicit member-authored source statements update the existing shared/saved facts without approving an outing, exposing private records or replacing confirmed venue history. No migration. Real rendered checks fixed absolute-seat press transforms and WebKit drawer-focus restoration.
+
+Fresh combined checks: **521 offline passes / 20 DB-only skips; 106 disposable PostgreSQL passes**, typecheck/lint/build and diff check. Chrome pointer + WebKit keyboard fixture matrix covers organizer/member, one/eight people, 1366/390px, self edits, read-only others, access ended, bench navigation, synthetic copy/share/local QR, drawer/focus, reduced motion and overflow; polled fixture arrival observed. Screenshots inspected and phone collisions refined; captures mask invitation data. WebKit pointer actionability was unreliable in this runtime and is not claimed passed. Real Safari/phone/software keyboard, OS sharing and hosted self-edit acceptance remain pending. Existing bundle advisory remains. No provider calls or hosted writes during implementation and verification. The existing controlled planning/routing acceptance remains pending. Deployment of this checkpoint has not been verified.
+
+---
+
 ## Plan oasis and binocular intro — December 19, 2026
 
 ## Planning reliability and Plan completion — December 20, 2026

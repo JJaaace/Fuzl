@@ -1,7 +1,7 @@
 import { Router, json } from 'express';
 import type { Request,Response } from 'express';
 import { z } from 'zod';
-import { ROUTE_TTL_MS, personalRouteInputSchema, routeSharingSchema, routeClearSchema, encodedImage,chatRouteInputSchema,chatVenueIdSchema,chatCreateSchema,chatRenameSchema,chatInviteInput,chatJoinSchema,chatSendSchema,chatRequestInput,chatApplySchema,chatMappingSchema,chatRemovePlanSchema,guestTokenSchema,recordId } from '@fuzl/planning';
+import { ROUTE_TTL_MS, personalRouteInputSchema, routeSharingSchema, routeClearSchema, encodedImage,chatRouteInputSchema,chatVenueIdSchema,chatCreateSchema,chatRenameSchema,chatInviteInput,chatJoinSchema,chatSendSchema,chatRequestInput,chatApplySchema,chatMappingSchema,chatOwnFactSchema,chatRemovePlanSchema,guestTokenSchema,recordId } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import { verifyOrganizer } from '../accounts/auth.js';
 import type { VerifyOrganizer } from '../accounts/auth.js';
@@ -85,6 +85,7 @@ export function chatRouter(options:ChatOptions={}){
   router.get('/threads/:id/messages/:messageId',async(req,res)=>res.json(await store().message(await actor(req),id(req),parse(recordId,req.params.messageId))));
   router.post('/threads/:id/messages',async(req,res)=>res.status(201).json(await store().send(await actor(req),id(req),parse(chatSendSchema,req.body))));
   router.delete('/threads/:id/messages/:messageId',async(req,res)=>{await store().deleteMessage(await actor(req),id(req),parse(recordId,req.params.messageId));res.json({ok:true});});
+  router.put('/threads/:id/me/facts',async(req,res)=>res.json(await store().saveOwnFact(await actor(req),id(req),parse(chatOwnFactSchema,req.body))));
   router.post('/threads/:id/review',async(req,res)=>res.json(await store().prepareReview(await actor(req),id(req),parse(z.strictObject({contentVersion:z.number().int().nonnegative(),sharedVersion:z.number().int().nonnegative()}),req.body))));
   router.post('/threads/:id/requests',async(req,res)=>{
     const a=await actor(req),threadId=id(req),input=parse(chatRequestInput,req.body);if(process.env.NODE_ENV==='production'&&(input.kind==='plan'||input.imageId)&&!a.subject)throw new ExtractionError(401,'chat_account_required','Sign in to request AI planning.');const controller=new AbortController();const close=()=>{if(!res.writableEnded)controller.abort();};res.once('close',close);

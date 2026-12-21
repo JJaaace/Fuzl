@@ -608,3 +608,60 @@ test('crew self edits bind to the actor, preserve private records and confirmed 
   await assert.rejects(chat.saveOwnFact({subject:crypto.randomUUID()},id,{...own,submissionId:crypto.randomUUID()}),{code:'chat_access_revoked'});
  }finally{await db.organizer.deleteMany({where:{authSubject:ownerSubject}});await db.$disconnect();}
 });
+
+test('Weekend split-message planning reaches venue search with the shared 2–4 PM window, no Refine or live providers', {skip:!enabled},async t=>{
+  const {weekendMessages,weekendExtraction,weekendNow}=await import('./weekend-fixture.js');
+  const {demoPlaces,chatVenueIntentSchema,sharedBudgetCeiling}=await import('@fuzl/planning');
+  const url=process.env.FUZL_TEST_DATABASE_URL!;
+  assert.equal(new URL(url).hostname,'127.0.0.1');
+  const db=new PrismaClient({adapter:new PrismaPg({connectionString:url,max:1},{schema:'fuzl'}),log:[]});
+  t.after(()=>db.$disconnect());
+  const owner={subject:crypto.randomUUID()},friend={subject:crypto.randomUUID()};
+  const owners=new OrganizerStore(db),store=new ChatStore(db,()=>weekendNow);
+  const group=await owners.createGroup(owner.subject,{name:'Synthetic Weekend group',aliases:[]});
+  const privateSummary=emptySummary();
+  privateSummary.facts=[{id:'private-canary',kind:'budget',subject:{kind:'group'},sourceIds:[],amount:17.31,currency:'USD',strength:'firm',status:'confirmed'}];
+  const session=await owners.createSession(owner.subject,group.id,{title:'Weekend',summaryVersion:1,summary:privateSummary,origin:'manual',provenance:[]});
+  const id=await store.create(owner.subject,{creationId:crypto.randomUUID(),groupId:group.id,sessionId:session.id,title:'Weekend',displayName:'Alex'});
+  const invitation=key();
+  await store.invite(owner,id,{id:crypto.randomUUID(),token:invitation,days:7,allowAI:false});
+  await store.join(invitation,friend.subject,{joinId:crypto.randomUUID(),credential:key(),displayName:'Sam',acknowledgeHistory:true});
+  for(const [who,text] of weekendMessages)await store.send(who===0?owner:friend,id,{submissionId:crypto.randomUUID(),text});
+  const before=await store.thread(owner,id),query=chatVenueIntentSchema.parse({area:'Columbus, Ohio'});
+  const fixture=demoPlaces({...query,area:'Columbus, OH'},new Date(weekendNow).toISOString());
+  assert.ok('area' in fixture);
+  let extractions=0,searches=0;
+  const planner=new ChatPlanner(store,async input=>{
+    extractions++;
+    assert.equal(input.referenceDate,'2026-12-20');
+    assert.equal(input.conversation.split('\n').length,9);
+    assert.ok(!input.conversation.includes('17.31'));
+    return weekendExtraction(input,null);
+  },()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),()=>weekendNow,undefined,{
+    search:async()=>assert.fail('The resolved area should be reused'),
+    resolve:async()=>({area:fixture.area}),
+    driveTimes:async()=>assert.fail('No personal route was requested'),
+    searchResolved:async(area,selected)=>{
+      searches++;
+      assert.equal(selected.category,'any');
+      return {area,candidates:fixture.candidates.map(candidate=>({...candidate,source:'geoapify' as const}))};
+    },
+  },async comparison=>comparison);
+  const input={requestId:crypto.randomUUID(),kind:'plan' as const,contentVersion:before.contentVersion,sharedVersion:before.sharedVersion,venueIntent:query};
+  const result=await planner.run(owner,id,input,new AbortController().signal);
+  assert.equal(result.state,'ready');
+  assert.ok(result.plan?.venues?.kind==='venues');
+  const selected=result.plan.venues.query;
+  assert.deepEqual([selected.date,selected.start,selected.end,selected.timeZone],['2026-12-26','14:00','16:00','America/New_York']);
+  assert.equal(result.plan.summary.facts.filter(f=>f.kind==='schedule').length,2);
+  assert.ok(result.plan.venues.options.length>0);
+  assert.ok(result.plan.venues.options.every(option=>option.candidate.price.amount===null||option.candidate.price.amount<=20));
+  assert.deepEqual(sharedBudgetCeiling(result.plan!.summary),{amount:20,currency:'USD'});
+  assert.ok(!JSON.stringify(result).includes('17.31'));
+  assert.equal((await store.thread(friend,id)).sharedVersion,0);
+  assert.equal((await store.thread(friend,id)).confirmedVenue,undefined);
+  assert.equal((await owners.getSession(owner.subject,session.id)).payload.summary.facts[0].id,'private-canary');
+  await planner.run(owner,id,input,new AbortController().signal);
+  assert.equal(extractions,1);
+  assert.equal(searches,1);
+});

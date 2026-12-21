@@ -1,3 +1,13 @@
+## Weekend timing and casual firm budget repair — December 20, 2026
+
+[Exact receipt, diagnosis, repair and acceptance](WEEKEND_TIMING.md). In the fresh two-account Columbus thread, both current source-backed schedule facts had null date/start and 16:00 end. Both cited December 26 with one shared “2 to 4 pm” suffix. The request hash matches no explicit timing/category/timezone override. Reference-year date hints worked, but the picker had generated=true, earliest/requestedStart undefined, latest=16:00, future-day buffer=0 and default start=17:00. The original validator reproducibly strips a 14:00 start when the shared suffix is present; the raw successful model output was not retained, so the omission stage itself is uncertain. The source validator now preserves an exact paired shared-suffix range. Native reconciliation restores one missing boundary only from the same verified sender/date/window and never joins unrelated facts. Read-only replay of the actual receipt proposes December 26 14:00–16:00 Eastern while retaining unknown canonical dates and unreviewed status.
+
+The same receipt's numeric amounts 25/20 were preserved, but native cap interpretation missed the second sender's “can only spend” wording. The narrow correction restores the USD 20 combined ceiling using the existing explicit native currency default. Source evidence and all non-schedule fact records remain unchanged.
+
+Final combined verification: **525 offline passes / 21 DB-only skips, 107 disposable PostgreSQL passes**, typecheck, lint and build passed. The new full ChatPlanner fixture reaches venue search with the correct shared window, respects both caps and private saved limits, returns a viable comparison and deduplicates replay. Actual stored-receipt replay used read-only access, no live provider calls or hosted data writes. Historical choose-time receipt remains as recorded. Deployment verified separately in release handoff. One bounded real Weekend planning attempt remains pending after release.
+
+---
+
 ## Campfire People tab — December 20, 2026 · checkpoint
 
 [Design, API boundaries, demo and evidence](CREW_PEOPLE.md). Original night-oasis SVG/fire, six seats plus bench/Invite, stable identity accents, viewer-aware shared facts, self-only inline editors, on-demand selection/arrival/edit/copy sparks and a keyboard-contained settings drawer preserve existing member/account/access/mapping/private-saved controls. No invented RSVP statuses or identity merging. Re-invite opens controls without silently restoring an ended account. Local QR uses one small MIT dependency; no external token-encoding service. Stars stay static to keep two calm ambient layers; hidden/offscreen/reduced-motion states pause or remove movement.

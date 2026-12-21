@@ -101,5 +101,5 @@ test('a missing source cannot supply a proposed time and the end-only limit give
   proposed.sourceIds=['missing-source'];
   const result=suggestVenueTime(boston,summary,east,bostonAttempt);
   assert.ok('message' in result);
-  assert.match(result.message,/No suggested start fits before the recorded end time/);
+  assert.match(result.message,/no supported start was found/);
 });

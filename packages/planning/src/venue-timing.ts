@@ -103,7 +103,9 @@ export function suggestVenueTime(intent: ChatVenueIntent, summary: PlanningSumma
   }
   if (instant <= now) return { message: 'The proposed start has already passed. Choose a future time in Refine.' };
   if (generated && latest && start >= latest) {
-    return { message: 'No suggested start fits before the recorded end time. Choose a start in Refine.' };
+    return { message: earliest
+      ? 'The preparation time leaves no start before the recorded end. Review the availability or choose another time.'
+      : 'The recorded end time is earlier than the default start, and no supported start was found. Review People or choose the intended start in Refine.', availability };
   }
   if ((earliest && start < earliest) || (latest && (start >= latest || !!end && end > latest))) {
     return { message: 'The proposed window falls outside the recorded availability. Review each person’s dates and times below; Refine cannot override a firm limit.',availability };

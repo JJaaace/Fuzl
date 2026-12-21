@@ -1,5 +1,6 @@
 import { applyFields, editFields, providerOutputSchema } from '@fuzl/planning';
 import type { AnalysisRequest, PlanningFact, PlanningSummary } from '@fuzl/planning';
+import { citedClockWindow } from './schedule-window.js';
 import { invalidOutput, schemaFailure } from './errors.js';
 
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -85,13 +86,17 @@ export function validateExtraction(raw: unknown, request: AnalysisRequest): { su
       warnings.push('An exact date was removed because the supporting quote does not state it explicitly. Confirm the intended date manually.');
     }
     if (checked.kind === 'schedule') {
+      // Accept a shared suffix only when the two proposed endpoints match one
+      // ordered range within the cited evidence (e.g. 2 to 4 PM).
+      const range = citedClockWindow(fact.sourceIds.map(id => sources.get(id)!.text));
+      const supportedRange = range && checked.startTime === range.start && checked.endTime === range.end;
       for (const field of ['startTime', 'endTime'] as const) {
         const time = checked[field];
         if (time === null) continue;
         const [hour, minute] = time.split(':').map(Number);
         const meridiem = hour < 12 ? 'a' : 'p';
         const twelveHour = hour % 12 || 12;
-        const stated = quotes.includes(time) || new RegExp(`\\b${twelveHour}${minute ? `:${String(minute).padStart(2, '0')}` : '(?::00)?'}\\s*${meridiem}\\.?m\\.?\\b`, 'i').test(quotes);
+        const stated = supportedRange || quotes.includes(time) || new RegExp(`\\b${twelveHour}${minute ? `:${String(minute).padStart(2, '0')}` : '(?::00)?'}\\s*${meridiem}\\.?m\\.?\\b`, 'i').test(quotes);
         if (!stated) { checked[field] = null; warnings.push('A time boundary was removed because its AM/PM or exact time is not explicit in the quoted text. Confirm it manually.'); }
       }
     }

@@ -1,0 +1,43 @@
+import { GEMINI_MODEL, analysisResponseSchema } from '@fuzl/planning';
+import type { AnalysisRequest, PlanningFact } from '@fuzl/planning';
+import { validateExtraction } from '../extraction/validate.js';
+
+// Deidentified synthetic paraphrases of the nine-message Weekend test. Preserve
+// its sender order, separate date/time citations, shared PM suffix, and caps.
+export const weekendMessages = [
+  [0, 'How about saturday dec 26?'],
+  [1, 'That works for me.'],
+  [0, 'I can do 2 to 4 pm eastern.'],
+  [0, '$25 max each.'],
+  [1, 'I am free dec 26 from 2 to 4 pm.'],
+  [1, 'I can only spend $20.'],
+  [0, 'At most 30 minutes driving.'],
+  [1, 'At most 30 minutes driving for me too.'],
+  [1, 'Somewhere quiet, open to ideas.'],
+] as const;
+export const weekendNow = Date.parse('2026-12-21T01:07:05.381Z');
+
+export function weekendExtraction(input: AnalysisRequest, startTime: string | null) {
+  const lines = input.conversation.split('\n');
+  const labels = [lines[0], lines[1]].map(line => line.slice(0, line.indexOf(':')));
+  const participants = labels.map((name, i) => ({id: 'p' + i, name}));
+  const speakers = labels.map((label, i) => ({id: 's' + i, label, participantId: 'p' + i}));
+  const sources = lines.map((text, i) => ({id: 'q' + (i+1), speakerId: 's' + weekendMessages[i][0], text}));
+  const meta = (i: number, sourceIds: string[]) => ({
+    subject: {kind:'participant' as const, participantId:'p'+i}, sourceIds,
+    status: 'proposed' as const, strength:'firm' as const,
+  });
+  const facts: PlanningFact[] = [
+    {...meta(0,['q1','q3']),id:'time-one',kind:'schedule',description:'Saturday Dec 26, 2 to 4 PM Eastern',exactDate:null,startTime,endTime:'16:00'},
+    {...meta(1,['q5']),id:'time-two',kind:'schedule',description:'Dec 26, 2 to 4 PM',exactDate:null,startTime,endTime:'16:00',status:'confirmed'},
+    {...meta(0,['q4']),id:'budget-one',kind:'budget',amount:25,currency:null},
+    {...meta(1,['q6']),id:'budget-two',kind:'budget',amount:20,currency:null},
+    {...meta(0,['q7']),id:'travel-one',kind:'travel',maxMinutes:30,mode:'Driving',comparison:'at-most'},
+    {...meta(1,['q8']),id:'travel-two',kind:'travel',maxMinutes:30,mode:'Driving',comparison:'at-most'},
+    {...meta(1,['q9']),id:'preference',kind:'preference',description:'Somewhere quiet, open to ideas',strength:'flexible'},
+  ];
+  const result = validateExtraction({participants,speakers,sources,questions:[],facts:facts.map(fact=>({
+    fact,scope:'current',uncertainty:'Year and attendance need review.',supersedes:[],
+  }))},input);
+  return analysisResponseSchema.parse({...result,metrics:{provider:'gemini',model:GEMINI_MODEL,latencyMs:1,inputTokens:null,outputTokens:null,estimatedCostUsd:null}});
+}

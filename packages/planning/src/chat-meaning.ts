@@ -10,7 +10,7 @@ export function budgetMeaning(fact: Budget, summary: PlanningSummary) {
   const source = fact.sourceIds.map(id=>summary.sources.find(s=>s.id===id)?.text ?? '').join(' ');
   const minimum = /\b(at least|minimum|no less than)\b/i.test(source);
   const exact = /\b(exactly|fixed (?:cost|amount)|must cost)\b/i.test(source);
-  const maximum = /\b(max(?:imum)?|at most|up to|no more than|not over|go over|cap|ceiling)\b/i.test(source);
+  const maximum = /\b(max(?:imum)?|at most|up to|no more than|not over|go over|cap|ceiling|can only spend)\b/i.test(source);
   const comparison: Comparison = !native ? 'maximum'
     : minimum && !exact && !maximum ? 'minimum'
     : exact && !minimum && !maximum ? 'exact'

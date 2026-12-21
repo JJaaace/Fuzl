@@ -5,7 +5,7 @@ import ChatComposer,{emptyChatDraft} from './ChatComposer';
 import type {ChatDraftMedia} from './ChatComposer';
 import {avatarPath} from './MentionOptions';
 import {fuzlCommand} from './mentions';
-import PlanSoFar,{visibleChatPlan} from './PlanSoFar';
+import PlanSoFar from './PlanSoFar';
 import {useLayoutPreference} from './layout';
 import ChatRail from './ChatRail';
 import ChatTimeline from './ChatTimeline';
@@ -14,7 +14,7 @@ import Logo from '../ui/Logo';
 import Icon from '../ui/Icon';
 import { useSiteNavigation } from '../ui/SiteNavigation';
 import { chatVenueIntentSchema, newRecordId, proposalWindow } from '@fuzl/planning';
-import { useCallback,useEffect,useLayoutEffect,useRef,useState } from 'react';
+import { useCallback,useEffect,useId,useLayoutEffect,useRef,useState } from 'react';
 import { chatThreadSchema,chatPageSchema,chatMessageSchema,chatRequestResultSchema } from '@fuzl/planning';
 import type { ChatThread,ChatMessage,ChatRequest,ChatRequestInput,ChatVenueIntent,SavedSession } from '@fuzl/planning';
 import type { ChatClient,Connection } from './client';
@@ -34,6 +34,9 @@ export default function ChatRoom(props:RoomProps){return <ShortlistProvider><Roo
 function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,onRenamed,onOpenSession,onGroupConversation,demo=false}:RoomProps){
   const [showPlanPanel,togglePlanPanel]=useLayoutPreference('plan');
   const venueDialog = useRef<HTMLDialogElement>(null);
+  const settingsId = useId();
+  const settingsTrigger = useRef<HTMLButtonElement>(null);
+  const settings = useRef<HTMLDivElement>(null);
   const [venueEditor,setVenueEditor]=useState<{initial?:ChatVenueIntent;onlyArea:boolean;revision:number}>({onlyArea:true,revision:0});
   const [venueIntent,setVenueIntent]=useState<ChatVenueIntent>();
   const [preference,setPreference]=useState('');
@@ -147,6 +150,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
       ...(question?{question}:{}),...(participantId?{participantId}:{}),...(referenceDate?{referenceDate}:{})});
   }
   function openRefine(initial?:ChatVenueIntent,onlyArea=false){
+    settings.current?.hidePopover?.();
     setVenueEditor(previous=>({initial,onlyArea,revision:previous.revision+1}));
     requestAnimationFrame(()=>venueDialog.current?.showModal());
   }
@@ -328,7 +332,6 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
   const organizer=thread.me.role==='organizer';
   const roster=thread.members.filter(m=>m.active);
   const count=roster.length;
-  const visiblePlan=visibleChatPlan(thread,latest);
   const destination=thread.destination;
   const recordedTiming=proposalWindow(thread.sharedSummary);
   const recordedPreferences=thread.sharedSummary.facts.filter(fact=>fact.extraction?.scope!=='historical'&&fact.status!=='conflicting'&&fact.kind!=='schedule');
@@ -368,7 +371,6 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
       <div className="chat-title"><h1 title={thread.title}>{thread.title}</h1>
         <div className="chat-title-meta"><div className="chat-roster-preview" aria-label="Current members">
           {roster.slice(0,3).map(member=><ChatAvatar key={member.id} id={member.id} name={member.name} client={client} path={avatarPath(id,member)}/>)}
-          {organizer&&<button type="button" className="quiet roster-invite" aria-label="Invite people" onClick={openInvite}>+</button>}
         </div><p><span className={'signal '+connection} role="status" aria-label={demo?'Simulated connection':connection} title={demo?'Simulated connection':connection}/>
           {[count+(count===1?' person':' people'),thread.destination?.label,zoneName(thread.destination?.timeZone)].filter(Boolean).join(' · ')}</p></div>
       </div>
@@ -385,9 +387,35 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
       <nav className="chat-tabs" aria-label="Conversation views">
         {(['chat','plan','people'] as const).map(view=><button key={view} aria-current={tab===view?'page':undefined} onClick={()=>setTab(view)}>{view[0].toUpperCase()+view.slice(1)}</button>)}
       </nav>
-      {tab==='chat'&&<button type="button" className="chat-make" disabled={aiBusy||sendingCommand||!!disabledReason} aria-describedby="plan-disclosure" onClick={()=>void makePlan()}>
-        <Logo size={22}/>Make a plan
-      </button>}
+      {tab==='chat'&&<div className="chat-planning-actions">
+        <button type="button" className="quiet chat-plan-settings-trigger" ref={settingsTrigger} popoverTarget={settingsId} aria-label="Plan settings and AI privacy">
+          <span><span className="chat-settings-label">Options{preference.trim()&&<span className="chat-settings-dot" aria-label="Preference entered"/>}</span><small id="plan-disclosure" title={demo?undefined:'Making a plan sends recent eligible chat to Gemini'}>{demo?'Demo · no AI':'Chat → Gemini'}</small></span><Icon name="chevron"/>
+        </button>
+        <div id={settingsId} className="chat-planning-settings" popover="auto" ref={settings} onToggle={()=>{
+          const node=settings.current,trigger=settingsTrigger.current;
+          if(!node||!trigger||!node.matches(':popover-open'))return;
+          const rect=trigger.getBoundingClientRect();
+          node.style.left=Math.max(8,Math.min(rect.right-node.offsetWidth,window.innerWidth-node.offsetWidth-8))+'px';
+          const top=Math.max(8,Math.min(rect.bottom+4,window.innerHeight-180));
+          node.style.top=top+'px';
+          node.style.maxHeight=(window.innerHeight-top-8)+'px';
+        }}>
+          <header><h2>Plan settings</h2><button type="button" className="quiet" aria-label="Close plan settings" onClick={()=>{settings.current?.hidePopover?.();settingsTrigger.current?.focus();}}><Icon name="close"/></button></header>
+          {venueFlow&&thread.me.canAI&&<>
+            <p className="note">{venueIntent?.area??destination?.label??'Choose an outing area'} · {recordedTiming.date&&recordedTiming.start ? `${recordedTiming.date} at ${localClock(recordedTiming.start)}` : 'Use chat timing or suggest a time today'} · {venueIntent?.category&&venueIntent.category!=='any'?venueIntent.category:'Open to ideas'}
+              {firmCount>0&&` · ${firmCount} firm`}{flexibleCount>0&&` · ${flexibleCount} flexible`}</p>
+            <label className="field">Any preferences? <small>Optional note · added to chat when you make a plan</small><input value={preference} maxLength={240} onChange={event=>setPreference(event.target.value)} disabled={aiBusy||sendingCommand}/></label>
+            <button type="button" className="quiet" disabled={aiBusy||sendingCommand} onClick={()=>openRefine(venueIntent)}>Refine</button>
+          </>}
+          <label className="field">Conversation date · optional<input type="date" value={referenceDate} onChange={e=>setReferenceDate(e.target.value)}/></label>
+          <details><summary>Privacy &amp; AI</summary>
+            <p>{demo?'This demo is simulated. In a real chat, messages':'Messages'} are saved and visible to members who join later. Keep sensitive details out of chat.</p>
+            <p>Make a plan or sending @Fuzl make a plan sends up to 40 recent eligible messages (6,000 characters) and the optional reference date to Google Gemini. The venue search sends only the area and filters to Geoapify. Personal travel estimates send your starting point to Geoapify with your permission. Unpaid Google content may be used for improvement and human review. Private session details stay out.</p>
+            <p>Ask @Fuzl about recorded availability, preferences or budgets without AI. Imported chats and screenshots remain temporary.</p>
+          </details>
+        </div>
+        <button type="button" className="chat-make" disabled={aiBusy||sendingCommand||!!disabledReason} aria-describedby={disabledReason&&!aiBusy&&!sendingCommand?'plan-disclosure plan-disabled-reason':'plan-disclosure'} onClick={()=>{settings.current?.hidePopover?.();void makePlan();}}><Logo size={22}/>Make a plan</button>
+      </div>}
     </div>
     {['reconnecting','disconnected'].includes(connection)&&<div role="status" className="chat-warning">
       {connection==='disconnected'?'Disconnected. Your draft is kept.':'Reconnecting… Your draft is kept.'}
@@ -401,23 +429,7 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
       <button className="quiet" onClick={()=>setError('')}>Dismiss</button>
     </div>}
     <section className="chat-conversation" aria-label="Conversation" hidden={tab!=='chat'}>
-      <div className="chat-privacy">
-        <span id="plan-disclosure">{(disabledReason&&!aiBusy?disabledReason+' ':'')+(demo?'Simulation · no AI or saved messages':'Planning shares recent chat with Gemini.')}</span>
-        <details><summary>Privacy &amp; AI</summary>
-          <div><p>{demo?'This demo is simulated. In a real chat, messages':'Messages'} are saved and visible to members who join later. Keep sensitive details out of chat.</p>
-            <p>Make a plan or sending @Fuzl make a plan sends up to 40 recent eligible messages (6,000 characters) and the optional reference date to Google Gemini. The venue search sends only the area and filters to Geoapify. It can also estimate driving time from a ZIP you enter separately. Unpaid content may be used for improvement and human review. Private session details stay out.</p>
-            <p>Ask @Fuzl about recorded availability, preferences or budgets without AI. Imported chats and screenshots remain temporary.</p>
-            <label className="field">Conversation date · optional<input type="date" value={referenceDate} onChange={e=>setReferenceDate(e.target.value)}/></label>
-          </div>
-        </details>
-      </div>
-      {venueFlow&&thread.me.canAI&&<div className="chat-plan-preferences">
-        <p className="note">{venueIntent?.area??destination?.label??'Choose an outing area'} · {recordedTiming.date&&recordedTiming.start ? `${recordedTiming.date} at ${localClock(recordedTiming.start)}` : 'Use chat timing or suggest a time today'} · {venueIntent?.category&&venueIntent.category!=='any'?venueIntent.category:'Open to ideas'}
-          {firmCount>0&&` · ${firmCount} firm`}{flexibleCount>0&&` · ${flexibleCount} flexible`}</p>
-        <details><summary>Any preferences?</summary><label className="field">Optional note · added to chat when you make a plan<input value={preference} maxLength={240} onChange={event=>setPreference(event.target.value)} disabled={aiBusy||sendingCommand}/></label></details>
-        <button type="button" className="quiet" disabled={aiBusy||sendingCommand} onClick={()=>openRefine(venueIntent)}>Refine</button>
-      </div>}
-      {visiblePlan&&<button className="chat-plan-pin" onClick={goPlan}><strong>{visiblePlan.applied?'Plan applied':'New suggestion'}</strong> <span>{visiblePlan.plan?.proposal?.activity??'Open Plan'} →</span></button>}
+      {disabledReason&&!aiBusy&&!sendingCommand&&<p className="chat-plan-disabled" id="plan-disabled-reason" role="status">{disabledReason}</p>}
       <div className="chat-messages" ref={scroll} role="region" aria-label="Messages" tabIndex={0} onScroll={()=>{
         const box=scroll.current;
         if(!box?.clientHeight||prepending.current)return;

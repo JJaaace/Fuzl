@@ -110,3 +110,9 @@ For a controlled hosted check, sign in with Google in two browsers and enter the
 The Conversations and Plan rails keep their content mounted as they resize. On desktop the Conversations sidebar moves between 232 and 64 px. The Plan panel moves between 290 and 64 px when the Chat tab has room for it. Reduced motion keeps the same controls and uses a 100 ms content fade. The conversation list remains a separate screen at phone widths.
 
 The main controls are **New plan**, **Conversations**, and **Account**. Old `/?view=groups` links redirect to `/chat`. An organizer can open **Manage groups** from the Conversations sidebar or use **Group actions → Manage saved group** in a thread. Use **People** for shared planning details and the organizer’s separate saved-session details. **New chat → Start from a saved group** can start a new outing or reopen an existing session’s conversation.
+
+## Compact conversation header (2026-12-21)
+
+Chat, Plan and People share a shorter title and tab bar. In Chat, **Options** beside **Make a plan** contains the outing area, timing, activity filters, optional preference note, conversation date and Privacy & AI details. The short Gemini disclosure stays visible beside the planning action. A pending preference is indicated on Options. Disabled planning reasons and request recovery remain visible when relevant. Open proposals and the current shared plan from the Plan tab or the corresponding chat reply.
+
+Local synthetic UI checks in Chrome and WebKit covered all three tabs at 1366, 1024, 390 and 360 px without horizontal overflow. The local demo's chat timeline gained about 157 px on the desktop and 190 px on the phone viewport compared with the previous layout. Keyboard opening/dismissal, preference/date retention, Refine and fixture generation were exercised. No hosted planning or routing request was made. The earlier Weekend timing fix still needs a deliberate live acceptance attempt.

@@ -178,13 +178,14 @@ export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueSce
         }
         const fixture=authored();
         if (input.venueSearch || input.venueIntent) {
-          const intent=input.venueIntent;
+          const intent=input.venueIntent?.area?{...input.venueIntent,area:input.venueIntent.area}:null;
           const proposed=intent?suggestVenueTime(intent,fixture.plan.summary,intent.timeZone??'America/New_York',Date.now()):null;
           if(proposed&&'message' in proposed){
             result.plan={...fixture.plan,proposal:undefined,suggestions:[],venues:{kind:'choose-time',...proposed}};
             result.state='ready';version++;notify();return structuredClone(result) as T;
           }
-          const search=input.venueSearch??(proposed&&'query' in proposed?proposed.query:null)!;
+          const search=input.venueSearch??(proposed&&'query' in proposed?proposed.query:null);
+          if(!search){result.plan={...fixture.plan,proposal:undefined,suggestions:[],venues:{kind:'choose-area',choices:[],message:'Choose the outing area.'}};result.state='ready';version++;notify();return structuredClone(result) as T;}
           const found = demoPlaces(search, new Date().toISOString());
           if('candidates' in found&&scenario){
             const museum=found.candidates.find(item=>item.category==='museum');

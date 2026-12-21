@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { chatVenueIntentSchema, emptySummary, suggestVenueTime, summaryReferencesValid, sharedBudgetCeiling, budgetMeaning } from '@fuzl/planning';
 import { citedClockWindow } from '../extraction/schedule-window.js';
 import { nativeContext, bindNativeSummary } from './planning.js';
+import {revalidateStoredExtraction} from './reuse-extraction.js';
 import { reconcileNativeSchedules } from './schedule-corrections.js';
 import type { ChatSnapshot } from './store.js';
 import { weekendExtraction, weekendMessages, weekendNow } from './weekend-fixture.js';
@@ -94,4 +95,15 @@ test('the recorded casual spending cap remains firm without treating a plain spe
   assert.equal(budgetMeaning(fact,summary).comparison,'unknown');
   quote.text='I can only spend at least $20.';
   assert.equal(budgetMeaning(fact,summary).comparison,'unknown');
+});
+
+test('a stored initial native result can be revalidated against its exact messages; altered quotes and reviewed claims are ineligible',()=>{
+  const {summary,sourceMap,snapshot}=fixture(null);
+  snapshot.thread.sharedVersion=0;
+  const request={conversation:nativeContext(snapshot).conversation,referenceDate:'2026-12-21',expectedProvider:'gemini' as const};
+  assert.ok(revalidateStoredExtraction(summary,sourceMap,snapshot,request));
+  const altered=structuredClone(summary);altered.sources[0].text+=' invented';
+  assert.equal(revalidateStoredExtraction(altered,sourceMap,snapshot,request),null);
+  const reviewed=structuredClone(summary);reviewed.facts[0].extraction!.reviewed=true;
+  assert.equal(revalidateStoredExtraction(reviewed,sourceMap,snapshot,request),null);
 });

@@ -1,5 +1,5 @@
 import { normalizeChatImage } from './images.js';
-import { firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure, overMaximum, routeConflicts, venueEvidence, venueRouteTargets } from './venues.js';
+import { firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure, overMaximum, providerAdmissionSource, routeConflicts, venueEvidence, venueRouteTargets } from './venues.js';
 import type { ChatRoutes } from './venues.js';
 import { loadPlaceContext } from '../places/store.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -21,7 +21,7 @@ interface VenueReceipt {
 }
 function liveRoutes(result:VenueReceipt,now:number){return (result.routes??[]).filter(route=>now<
   (route.expiresAt?Date.parse(route.expiresAt):(result.routeAttempts?.[route.memberId]??0)+ROUTE_TTL_MS));}
-interface RequestFailureReceipt {failure:ChatRequestFailure;providerOutcome?:ServerFailure['providerOutcome'];extraction?:AnalysisResponse;retriedFrom?:string}
+interface RequestFailureReceipt {failure:ChatRequestFailure;serverFailure?:ServerFailure;providerOutcome?:ServerFailure['providerOutcome'];extraction?:AnalysisResponse;extractionReferenceDate?:string|null;retriedFrom?:string}
 const denied=()=>new ExtractionError(403,'chat_access_revoked','Conversation access is unavailable, expired or revoked. Your unsent text was kept. Ask the organizer for access.');
 const stale=()=>new ExtractionError(409,'chat_stale','The conversation or plan changed. Refresh and review the current version; nothing was replaced.');
 const attachmentFields={id:true,width:true,height:true} as const;
@@ -324,7 +324,7 @@ export class ChatStore {
       return this.requestDTO(row,thread);
     });
   }
-  async finish(actor:ChatActor,id:string,jobId:string,result:{plan?:ChatPlan;answer?:PlanAnswer;image?:ChatImageReply},sourceMap:Record<string,string>={}){return this.locked(id,actor,async(tx,t,me)=>{
+  async finish(actor:ChatActor,id:string,jobId:string,result:{plan?:ChatPlan;answer?:PlanAnswer;image?:ChatImageReply;extraction?:AnalysisResponse;extractionReferenceDate?:string|null},sourceMap:Record<string,string>={}){return this.locked(id,actor,async(tx,t,me)=>{
     const job=await tx.chatRequest.findFirst({where:{id:jobId,threadId:id,memberId:me.id}});if(!job)throw denied();if(job.state!=='pending')return this.requestDTO(job,t);
     const session=await tx.planningSession.findUniqueOrThrow({where:{id:t.sessionId}}),changed=t.contentVersion!==job.contentVersion||t.sharedVersion!==job.sharedVersion||session.revision!==job.sessionRevision;
     const version=t.version+1,message=changed?'The discussion or plan changed during this request. Nothing was applied. Request a current proposal.':result.plan?'Proposed outing ideas · unreviewed. Review the Plan panel; nothing is booked.':result.image?'Image reading ready for review.':'Answer from the recorded shared plan. No facts were changed.';
@@ -568,7 +568,11 @@ export class ChatStore {
       await this.currentVenues(tx, t, job, venues);
       const option = venues.options.find(option => option.candidate.id === input.venueId);
       if (!option) throw new ExtractionError(422, 'venue_choice_required', 'Choose a venue from these results before confirming the shared plan.');
-      if (option.priceSource) {
+      if (option.priceSource&&option.priceSource===providerAdmissionSource(option.candidate)) {
+        // Listing fee evidence expires; it never represents a total price.
+        const retrieved=Date.parse(option.candidate.retrievedAt);
+        if(!Number.isFinite(retrieved)||this.now()-retrieved>=86400000||retrieved>this.now())throw stale();
+      } else if (option.priceSource) {
         const price=venueEvidence(option.candidate,this.now())?.price;
         if(!price||price.amount!==option.candidate.price.amount||price.currency!==option.candidate.price.currency||
           price.coverage!==option.candidate.price.coverage||price.url!==option.priceSource)throw stale();

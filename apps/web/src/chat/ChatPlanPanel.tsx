@@ -67,8 +67,8 @@ export default function ChatPlanPanel({revealRequestId,thread,client,proposal,on
     {proposal?.state==='pending'&&<PlanSkeleton/>}
     {proposal?.state==='stale'&&<p role="status">The conversation changed. Request a fresh suggestion from Chat.</p>}
     {current?.plan?.venues?.kind==='choose-area'&&<section className="chat-venue-compare oasis-empty-state"><h2 tabIndex={-1}>Which area?</h2>
-      <p>Choose the match before searching for venues.</p>
-      {canResolve?current.plan.venues.choices.map(choice=><button className="quiet" key={choice.id} onClick={()=>onArea?.(choice.id)}>{choice.label}</button>):
+      <p>{current.plan.venues.message??'Choose the match before searching for venues.'}</p>
+      {canResolve&&current.plan.venues.choices.length?current.plan.venues.choices.map(choice=><button className="quiet" key={choice.id} onClick={()=>onArea?.(choice.id)}>{choice.label}</button>):
         onSearch&&<button onClick={()=>onRefine?.()}>Enter a city and state or ZIP</button>}</section>}
     {current?.plan?.venues?.kind==='choose-time'&&<section className="chat-venue-compare oasis-empty-state"><h2 tabIndex={-1}>Choose a time</h2>
       <p>{current.plan.venues.message}</p>{current.plan.venues.availability&&<AvailabilityConflict items={current.plan.venues.availability} thread={thread} onPeople={onPeople} onChat={onChat}/>}{alternative&&onRefine&&<button onClick={()=>onRefine(undefined,alternative)}>Review {alternative.date} at {alternative.start}</button>}{onRefine&&<button onClick={()=>onRefine()} className={current.plan.venues.availability?.length?'quiet':'primary'}>Refine date and time</button>}

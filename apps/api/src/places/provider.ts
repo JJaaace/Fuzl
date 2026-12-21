@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
-import { candidateSchema, placeSourceIdentitySchema, osmIdentitySchema, unknownHours, unknownPrice, normalizePlaceName, parseUsArea, usState, zoneSchema } from '@fuzl/planning';
+import { candidateSchema, placeSourceIdentitySchema, osmIdentitySchema, unknownHours, unknownPrice, normalizePlaceName, parseUsArea, usState, zoneSchema, straightLineKm } from '@fuzl/planning';
 import type { AreaChoice, ChatTravelMode, PlaceCandidate, PlaceQuery, PlaceDiscovery, RouteOrigin, PhotoIdentity } from '@fuzl/planning';
 import { ExtractionError } from '../extraction/errors.js';
 export interface VenueProvider { search(query: Pick<PlaceQuery, 'area' | 'radiusKm' | 'category' | 'resolutionId'>, signal: AbortSignal): Promise<PlaceDiscovery> }
@@ -21,11 +21,13 @@ function sourceIdentity(input:{datasource?:unknown;wiki_and_media?:unknown}){
 export type PersonalRoutes = {kind:'choose-origin';choices:{id:string;label:string}[]} |
   {kind:'routes';values:{minutes:number|null;meters:number|null}[];approximate:boolean};
 export class GeoapifyProvider implements VenueProvider {
+  private sent=0;
+  get httpRequests(){return this.sent;}
   constructor(private key: string, private request: typeof fetch = fetch, private now = Date.now) {}
   private async json(url: URL, signal: AbortSignal, body?: unknown): Promise<unknown> {
     // URL includes the backend credential. Never log it or serialize fetch errors.
     let response: Response;
-    try { response = await this.request(url, { signal, redirect: 'error', headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) }); }
+    try { signal.throwIfAborted();this.sent++;response = await this.request(url, { signal, redirect: 'error', headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) }); }
     catch { throw new ExtractionError(signal.aborted ? 504 : 502, signal.aborted ? 'places_timeout' : 'places_network', signal.aborted ? 'Venue search timed out or was cancelled. Retry deliberately.' : 'Could not reach the venue provider. Your summary was kept.'); }
     if (!response.ok) {
       await response.body?.cancel();
@@ -61,8 +63,15 @@ export class GeoapifyProvider implements VenueProvider {
       choices.push({ id, label: row.formatted, lat: row.lat, lon: row.lon, city: row.city ?? row.town ?? row.village ?? row.municipality ?? row.suburb ?? row.district ?? row.name ?? null, state: row.state_code ?? row.state ?? null, postcode: row.postcode ?? null, timeZone: zoneSchema.safeParse(row.timezone?.name).success ? row.timezone!.name : null });
     }
     const single = plausible[0];
-    const exact = requested.zip || [single.city, single.town, single.village, single.municipality, single.suburb, single.district, single.name].some(n => n && normalizePlaceName(n) === normalizePlaceName(requested.city!));
-    if (!query.resolutionId && (!requested.zip && !requested.state || choices.length > 1 || !exact)) return { choices };
+    const exact = (row: typeof single) => !!requested.zip || [row.city, row.town, row.village, row.municipality, row.suburb, row.district, row.name].some(n => n && normalizePlaceName(n) === normalizePlaceName(requested.city!));
+    // Geoapify can return multiple IDs for the same municipality (different
+    // datasets/administrative records). Accept only nearby exact city-level
+    // matches with the same state and reliable time zone. Distinct localities
+    // and ZIP ambiguity still require a deliberate selection.
+    const sameMunicipality = !requested.zip && choices.length > 1 && !!choices[0].state && !!choices[0].timeZone &&
+      plausible.every(row => row.result_type === 'city' && exact(row) && usState(row.state_code ?? row.state ?? '') === usState(choices[0].state!) &&
+        row.timezone?.name === choices[0].timeZone && (straightLineKm(choices[0],row) ?? Infinity) <= 10);
+    if (!query.resolutionId && (!exact(single) || choices.length > 1 && !sameMunicipality)) return { choices };
     const location = query.resolutionId ? rows.get(query.resolutionId) : single;
     if (!location) throw new ExtractionError(422, 'area_choice_changed', 'That area choice is no longer available. Search again and choose a current area.');
     const selected = choices.find(c => c.id === (query.resolutionId ?? choices[0].id))!;
@@ -165,7 +174,15 @@ export class GeoapifyProvider implements VenueProvider {
       const p = parsed.data;
       const category = (Object.keys(categories) as (keyof typeof categories)[]).find(k => k !== 'any' && p.categories?.some(c => c === categories[k] || c.startsWith(categories[k] + '.'))) ?? 'any';
       const identity=sourceIdentity(p);
-      candidates.push(candidateSchema.parse({ ...(identity?{providerIdentity:identity}:{}),id: p.place_id, name: p.name, address: p.formatted ?? null, lat: p.lat, lon: p.lon, category, source: 'geoapify', sourceUrl: `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`, retrievedAt, price: unknownPrice, hours: unknownHours, city: p.city ?? p.town ?? p.village ?? p.municipality ?? null, state: p.state_code ?? p.state ?? null, timeZone: zoneSchema.safeParse(p.timezone?.name).success ? p.timezone!.name : null }));
+      const tags=z.object({sourcename:z.literal('openstreetmap'),raw:z.record(z.string(),z.unknown())}).safeParse(p.datasource);
+      const raw=tags.success?tags.data.raw:null;
+      // A free-entry tag on the exact attraction is admission evidence only.
+      // It never establishes meal, equipment, parking, ticket or total costs.
+      const freeEntry=!!identity&&['museum','park'].includes(category)&&raw?.fee==='no'&&
+        !Object.keys(raw).some(key=>key==='charge'||key.startsWith('fee:')||key.startsWith('charge:'));
+      const price=freeEntry?{amount:0,currency:'USD',basis:'per-person' as const,coverage:'admission-only' as const}:unknownPrice;
+      const itemUrl=identity&&`https://www.openstreetmap.org/${({n:'node',w:'way',r:'relation'} as const)[identity.type]}/${identity.id}`;
+      candidates.push(candidateSchema.parse({ ...(identity?{providerIdentity:identity}:{}),id: p.place_id, name: p.name, address: p.formatted ?? null, lat: p.lat, lon: p.lon, category, source: 'geoapify', sourceUrl: freeEntry&&itemUrl?itemUrl:`https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`, retrievedAt, price, hours: unknownHours, city: p.city ?? p.town ?? p.village ?? p.municipality ?? null, state: p.state_code ?? p.state ?? null, timeZone: zoneSchema.safeParse(p.timezone?.name).success ? p.timezone!.name : null }));
     }
     return { area, candidates };
   }

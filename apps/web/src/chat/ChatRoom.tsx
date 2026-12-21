@@ -13,10 +13,10 @@ import { Actions,ChatAvatar,localClock,zoneName } from './ChatDetails';
 import Logo from '../ui/Logo';
 import Icon from '../ui/Icon';
 import { useSiteNavigation } from '../ui/SiteNavigation';
-import { chatVenueIntentSchema, newRecordId, proposalWindow } from '@fuzl/planning';
+import { chatVenueInputSchema, chatVenueIntentSchema, newRecordId, proposalWindow } from '@fuzl/planning';
 import { useCallback,useEffect,useId,useLayoutEffect,useRef,useState } from 'react';
 import { chatThreadSchema,chatPageSchema,chatMessageSchema,chatRequestResultSchema } from '@fuzl/planning';
-import type { ChatThread,ChatMessage,ChatRequest,ChatRequestInput,ChatVenueIntent,SavedSession } from '@fuzl/planning';
+import type { ChatThread,ChatMessage,ChatRequest,ChatRequestInput,ChatVenueIntent,ChatVenueInput,SavedSession } from '@fuzl/planning';
 import type { ChatClient,Connection } from './client';
 import { ChatFailure } from './client';
 import { reconcileMessages,remainingOutbox,nearConversationBottom,prependScrollTop } from './messageState';
@@ -155,13 +155,14 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
     requestAnimationFrame(()=>venueDialog.current?.showModal());
   }
   function startVenuePlan(current:ChatThread){
-    const parsed=chatVenueIntentSchema.safeParse(venueIntent??{area:current.destination?.label,timeZone:current.destination?.timeZone??null});
+    const parsed=chatVenueInputSchema.safeParse(venueIntent??{area:current.destination?.label??null,timeZone:current.destination?.timeZone??null});
     if(!parsed.success){openRefine(undefined,true);return;}
     void findVenues(parsed.data,current);
   }
-  async function findVenues(query:ChatVenueIntent,current=thread){
+  async function findVenues(query:ChatVenueInput,current=thread){
     if (!current?.me.canAI || lock.current || requestIssue?.action==='check' || preferenceAttempt.current && sending.current.has(preferenceAttempt.current.id)) return;
-    setVenueIntent(query);
+    const explicit=chatVenueIntentSchema.safeParse(query);
+    if(explicit.success)setVenueIntent(explicit.data);
     if(preference.trim()){
       const text=preference.trim();
       if(preferenceAttempt.current?.text!==text)preferenceAttempt.current={text,id:newRecordId()};
@@ -494,8 +495,8 @@ function Room({showList,id,client,draft,media,onMedia,onDraft,outbox,onOutbox,on
           const initial=value??venueIntent;
           openRefine(initial&&time?{...initial,...time,end:null}:initial);
         }:undefined}
-        onArea={choice=>{const query=pendingRequest.current?.venueIntent;if(query)void findVenues({...query,resolutionId:choice});}}
-        canResolve={!!turn?.input.venueIntent} loaded={owned?.data??null} loadError={owned?.error??''} onOpenSession={onOpenSession} timing={timeEditor} thread={thread} client={client} proposal={latest} onRefresh={async()=>{await refresh();}} demo={demo} onChat={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}/>
+        onArea={choice=>{const comparison=latest?.plan?.venues;const query=comparison?.kind==='choose-area'?comparison.intent??pendingRequest.current?.venueIntent:undefined;if(query?.area)void findVenues({...query,resolutionId:choice});}}
+        canResolve={latest?.plan?.venues?.kind==='choose-area'&&!!(latest.plan.venues.intent??turn?.input.venueIntent?.area)} loaded={owned?.data??null} loadError={owned?.error??''} onOpenSession={onOpenSession} timing={timeEditor} thread={thread} client={client} proposal={latest} onRefresh={async()=>{await refresh();}} demo={demo} onChat={()=>{setTab('chat');requestAnimationFrame(()=>composer.current?.focus());}}/>
     </section>
     <section className="chat-people" hidden={tab!=='people'}>
       <CrewPeople key={thread.id+':'+thread.me.id} thread={thread} client={client} active={active&&tab==='people'} invite={invite} onRefresh={async()=>{await refresh();}} onRemove={leave} demo={demo} saved={owned?.data??null} error={owned?.error??''} settingsOpen={peopleSettings} onSettings={setPeopleSettings} onInvite={openInvite} settings={<>

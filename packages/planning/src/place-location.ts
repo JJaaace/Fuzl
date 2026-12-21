@@ -11,6 +11,13 @@ export function parseUsArea(value: string): { zip: string; city: null; state: nu
   if (!/^[\p{L} .’'-]+(?:,\s*[\p{L} .]+)?$/u.test(text) || text.length > 100 || text.length < 2) return null;
   const parts = text.split(',').map(v => v.trim());
   if (!parts[0] || parts.length > 2 || parts.length === 2 && !usState(parts[1])) return null;
+  if (parts.length === 1) {
+    // A state suffix is common in chat/Refine (e.g. Columbus OH). Longest
+    // state names first, so a multi-word state isn't mistaken for city text.
+    const suffixes = stateNames.split('|').flatMap(pair => pair.split(':')).sort((a,b)=>b.length-a.length);
+    const suffix = suffixes.find(name => text.length > name.length + 1 && text.toLowerCase().endsWith(' ' + name.toLowerCase()));
+    if (suffix) return { zip: null, city: text.slice(0,-suffix.length).trim(), state: usState(suffix) };
+  }
   return { zip: null, city: parts[0], state: parts.length === 2 ? usState(parts[1]) : null };
 }
 // Resolve local clocks without choosing one side of a DST fold or gap.

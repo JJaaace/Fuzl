@@ -21,6 +21,7 @@ export function venueRouteTargets(venues:ChatVenueResults){
 }
 
 export interface ChatVenueProvider extends VenueProvider {
+  readonly httpRequests?:number;
   resolve?: GeoapifyProvider['resolve'];
   searchResolved?: GeoapifyProvider['searchResolved'];
   driveTimes: GeoapifyProvider['driveTimes'];
@@ -67,6 +68,14 @@ export function venueEvidence(candidate: PlaceCandidate, now: number, configured
     const recent = (source?: {checkedOn:string}) => !!source && now >= Date.parse(source.checkedOn) && now - Date.parse(source.checkedOn) < 7 * 86400000;
     return { photo, price: recent(price)?price:undefined, visitor:recent(visitor)?visitor:undefined, hours:recent(hours)?hours:undefined, historyMuseum:recent(historyMuseum)?historyMuseum:undefined };
   } catch { return null; }
+}
+// The provider adapter only emits this exact amount for a matched OSM fee=no
+// attraction. Keep listing evidence distinct from reviewed official pricing.
+export function providerAdmissionSource(candidate:PlaceCandidate){
+  const identity=candidate.providerIdentity,price=candidate.price;
+  if(candidate.source!=='geoapify'||!identity||!['museum','park'].includes(candidate.category)||price.amount!==0||price.currency!=='USD'||price.basis!=='per-person'||price.coverage!=='admission-only')return null;
+  const url=`https://www.openstreetmap.org/${({n:'node',w:'way',r:'relation'} as const)[identity.type]}/${identity.id}`;
+  return candidate.sourceUrl===url?url:null;
 }
 export function knownVenueClosure(candidate:PlaceCandidate, query:ChatVenueSearch, now:number, registry?:string){
   const hours=venueEvidence(candidate,now,registry)?.hours;
@@ -151,7 +160,7 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
           price ? (price.coverage==='total'?'The venue publishes a per-person price.':'Adult admission is published. Check other costs before deciding.') :
           query.category === 'any' ? 'A listed venue within the search area.' : 'Matches the activity and search area.',
         ...(details?.photo ? { photo: {...details.photo,match:{venue:{id:candidate.id,name:candidate.name,address:candidate.address!,lat:candidate.lat!,lon:candidate.lon!},method:'reviewed-registry' as const,resolvedAt:new Date(now).toISOString()}} } : {}),
-        ...(details?.price ? { priceSource: details.price.url } : {}),
+        ...(details?.price ? { priceSource: details.price.url } : providerAdmissionSource(candidate) ? {priceSource:providerAdmissionSource(candidate)!}:{}),
         ...(details?.visitor ? { visitor: details.visitor } : {}),
         ...(details?.hours?.start&&details.hours.end?{postedHours:{start:details.hours.start,end:details.hours.end,timeZone:details.hours.timeZone,url:details.hours.url}}:{}),
         ...(details?.historyMuseum?{activitySource:details.historyMuseum.url}:{}),

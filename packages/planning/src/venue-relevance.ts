@@ -28,6 +28,10 @@ export function venueActivityIntent(summary: PlanningSummary, includePrivate = f
   let alternatives = texts.some(text => open.test(text));
   facts.forEach((fact, index) => {
     const text = texts[index];
+    const indoors=/\b(?:indoors?|inside)\b/i.test(text)&&!(/\b(?:no|avoid|not)\s+(?:the )?(?:indoors?|inside)\b/i.test(text));
+    // An indoor requirement narrows the search to plausibly indoor activity
+    // categories; it is still a venue-specific unresolved check.
+    if(indoors&&fact.strength==='firm')required.push({categories:all.filter(category=>category!=='park'),history:false});
     const categories = all.filter(category => signals[category].test(text));
     const negative = categories.filter(category => {
       const match = text.match(signals[category]);
@@ -36,7 +40,7 @@ export function venueActivityIntent(summary: PlanningSummary, includePrivate = f
     if (fact.strength === 'firm') avoided.push(...negative);
     const positive = categories.filter(category => !negative.includes(category));
     if (!positive.length) {
-      if (fact.kind === 'activity' && fact.strength === 'firm' && !negative.length && text.trim()) required.push({categories:[],history:false});
+      if (fact.kind === 'activity' && fact.strength === 'firm' && !negative.length && !indoors && text.trim()) required.push({categories:[],history:false});
       return;
     }
     const request = { categories: positive, history: positive.includes('museum') && /\b(?:history|historical|heritage)\s+museums?\b/i.test(text) };
@@ -53,7 +57,9 @@ export function venueActivityIntent(summary: PlanningSummary, includePrivate = f
   const pool = required.length ? all.filter(category => required.every(request => request.categories.includes(category)))
     : named.length && !alternatives ? named
       : [...new Set([...named, ...(calm ? ['museum', 'park', 'cafe'] as const : all)])];
+  const prefersIndoors=texts.some(text=>/\b(?:indoors?|inside)\b/i.test(text)&&! /\b(?:no|avoid|not)\s+(?:the )?(?:indoors?|inside)\b/i.test(text));
   const categories = pool.filter(category => !avoided.includes(category));
+  if(prefersIndoors&&!required.length&&!named.length)categories.sort((a,b)=>Number(a==='park')-Number(b==='park'));
   const label = named.length === 1 ? named[0] === 'museum' && focused.every(request => request.history) ? 'history museum' : named[0]
     : named.length ? 'requested activity' : null;
   return { required, preferred:focused, avoided, alternatives, categories, calm, novelty, label };

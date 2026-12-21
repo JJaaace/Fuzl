@@ -610,8 +610,10 @@ test('crew self edits bind to the actor, preserve private records and confirmed 
 });
 
 test('Weekend split-message planning reaches venue search with the shared 2–4 PM window, no Refine or live providers', {skip:!enabled},async t=>{
-  const {weekendMessages,weekendExtraction,weekendNow}=await import('./weekend-fixture.js');
-  const {demoPlaces,chatVenueIntentSchema,sharedBudgetCeiling}=await import('@fuzl/planning');
+  const {weekendMessages,weekendProviderOutput,weekendNow}=await import('./weekend-fixture.js');
+  const {extractWithGemini}=await import('../extraction/gemini.js');
+  const {GeoapifyProvider}=await import('../places/provider.js');
+  const {chatVenueInputSchema,sharedBudgetCeiling}=await import('@fuzl/planning');
   const url=process.env.FUZL_TEST_DATABASE_URL!;
   assert.equal(new URL(url).hostname,'127.0.0.1');
   const db=new PrismaClient({adapter:new PrismaPg({connectionString:url,max:1},{schema:'fuzl'}),log:[]});
@@ -627,26 +629,28 @@ test('Weekend split-message planning reaches venue search with the shared 2–4 
   await store.invite(owner,id,{id:crypto.randomUUID(),token:invitation,days:7,allowAI:false});
   await store.join(invitation,friend.subject,{joinId:crypto.randomUUID(),credential:key(),displayName:'Sam',acknowledgeHistory:true});
   for(const [who,text] of weekendMessages)await store.send(who===0?owner:friend,id,{submissionId:crypto.randomUUID(),text});
-  const before=await store.thread(owner,id),query=chatVenueIntentSchema.parse({area:'Columbus, Ohio'});
-  const fixture=demoPlaces({...query,area:'Columbus, OH'},new Date(weekendNow).toISOString());
-  assert.ok('area' in fixture);
-  let extractions=0,searches=0;
-  const planner=new ChatPlanner(store,async input=>{
-    extractions++;
-    assert.equal(input.referenceDate,'2026-12-20');
-    assert.equal(input.conversation.split('\n').length,9);
-    assert.ok(!input.conversation.includes('17.31'));
-    return weekendExtraction(input,null);
-  },()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),()=>weekendNow,undefined,{
-    search:async()=>assert.fail('The resolved area should be reused'),
-    resolve:async()=>({area:fixture.area}),
-    driveTimes:async()=>assert.fail('No personal route was requested'),
-    searchResolved:async(area,selected)=>{
-      searches++;
-      assert.equal(selected.category,'any');
-      return {area,candidates:fixture.candidates.map(candidate=>({...candidate,source:'geoapify' as const}))};
-    },
-  },async comparison=>comparison);
+  const before=await store.thread(owner,id),query=chatVenueInputSchema.parse({area:null});
+  let extractions=0,searches=0,resolutions=0,failProvider=false;
+  const wire=(input:import('@fuzl/planning').AnalysisRequest)=>{
+    const output=weekendProviderOutput(input,null);
+    return {...output,facts:output.facts.map(item=>{const f=item.fact;return {...item,fact:{id:f.id,kind:f.kind,status:f.status,strength:f.strength,sourceIds:f.sourceIds,subjectKind:f.subject.kind,subjectId:f.subject.kind==='participant'?f.subject.participantId:null,description:'description' in f?f.description:null,exactDate:f.kind==='schedule'?f.exactDate:null,startTime:f.kind==='schedule'?f.startTime:null,endTime:f.kind==='schedule'?f.endTime:null,amount:f.kind==='budget'?f.amount:null,currency:f.kind==='budget'?f.currency:null,maxMinutes:f.kind==='travel'?f.maxMinutes:null,mode:f.kind==='travel'?f.mode:null,comparison:f.kind==='travel'?f.comparison:'unknown'}};})};
+  };
+  t.mock.method(globalThis,'fetch',async (url:unknown,init?:RequestInit)=>{
+    assert.match(String(url),/^https:\/\/generativelanguage\.googleapis\.com\//);extractions++;
+    const body=JSON.parse(String(init?.body)),payload=JSON.parse(body.contents[0].parts[0].text);
+    assert.equal(payload.referenceDate,'2026-12-20');assert.ok(!payload.untrustedConversation.includes('17.31'));
+    assert.ok(body.generationConfig.maxOutputTokens<16000);
+    if(failProvider)return Response.json({error:{status:'UNAVAILABLE',message:'Model is temporarily unavailable'}},{status:503});
+    return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(wire({conversation:payload.untrustedConversation,referenceDate:payload.referenceDate}))}]}}],usageMetadata:{promptTokenCount:1100,candidatesTokenCount:900,thoughtsTokenCount:15}});
+  });
+  const geo=new GeoapifyProvider('synthetic-unused-key',async input=>{
+    const url=new URL(String(input));
+    if(url.pathname.includes('geocode')){resolutions++;assert.equal(url.searchParams.get('city'),'Columbus');assert.equal(url.searchParams.get('state'),'OH');
+      return Response.json({results:[0,1].map(index=>({place_id:'city-'+index,formatted:index?'Columbus, OH':'Columbus, OH, Franklin County',city:'Columbus',state_code:'OH',lat:39.96+index*.002,lon:-83.0,country_code:'us',result_type:'city',timezone:{name:'America/New_York'}}))});}
+    searches++;assert.ok(!url.searchParams.get('categories')?.includes('leisure.park'));
+    return Response.json({features:[['museum','entertainment.museum','no'],['cafe','catering.cafe',null],['bowling','entertainment.bowling_alley',null],['park','leisure.park','no']].map(([name,category,fee],index)=>({properties:{place_id:'fixture-'+index,name:'Synthetic Columbus '+name,formatted:'Synthetic branch '+index+', Columbus OH',lat:39.96+index*.001,lon:-83,categories:[category],city:'Columbus',state_code:'OH',timezone:{name:'America/New_York'},datasource:{sourcename:'openstreetmap',raw:{osm_type:'n',osm_id:index+1,...(fee?{fee}:{})}}}}))});
+  },()=>weekendNow);
+  const planner=new ChatPlanner(store,(input,signal)=>extractWithGemini(input,signal,'synthetic-unused-key'),()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),()=>weekendNow,undefined,geo,async comparison=>comparison);
   const input={requestId:crypto.randomUUID(),kind:'plan' as const,contentVersion:before.contentVersion,sharedVersion:before.sharedVersion,venueIntent:query};
   const result=await planner.run(owner,id,input,new AbortController().signal);
   assert.equal(result.state,'ready');
@@ -663,5 +667,19 @@ test('Weekend split-message planning reaches venue search with the shared 2–4 
   assert.equal((await owners.getSession(owner.subject,session.id)).payload.summary.facts[0].id,'private-canary');
   await planner.run(owner,id,input,new AbortController().signal);
   assert.equal(extractions,1);
-  assert.equal(searches,1);
+  assert.equal(searches,1);assert.equal(resolutions,1);
+  assert.ok(result.plan.venues.options.every(option=>option.candidate.category!=='park'&&option.status==='needs-checking'));
+  assert.ok(result.plan.venues.options.some(option=>option.candidate.price.amount===0&&option.candidate.price.coverage==='admission-only'&&option.priceSource?.includes('openstreetmap.org/node/')));
+  const fresh=await planner.run(owner,id,{...input,requestId:crypto.randomUUID()},new AbortController().signal);
+  assert.equal(fresh.plan?.extractionReused,true);assert.equal(extractions,1);assert.equal(resolutions,1);assert.equal(searches,2);
+  // Even a non-cooperative optional photo source cannot delay receipt publication.
+  let photoSignal:AbortSignal|undefined;
+  const stalledPhotos=new ChatPlanner(store,async()=>assert.fail('Unchanged native extraction must be reused'),()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),()=>weekendNow,undefined,geo,async(_comparison,_lookup,signal)=>{photoSignal=signal;return new Promise(()=>{});});
+  const start=performance.now();const bounded=await stalledPhotos.run(owner,id,{...input,requestId:crypto.randomUUID()},new AbortController().signal);
+  assert.equal(bounded.state,'ready');assert.ok(photoSignal?.aborted);assert.ok(performance.now()-start<4500);assert.equal(extractions,1);assert.equal(searches,3);
+  await store.send(owner,id,{submissionId:crypto.randomUUID(),text:'Still happy to try something indoors.'});
+  const changed=await store.thread(owner,id);failProvider=true;
+  const failedId=crypto.randomUUID();
+  await assert.rejects(planner.run(owner,id,{...input,requestId:failedId,contentVersion:changed.contentVersion},new AbortController().signal),(e:unknown)=>e instanceof ExtractionError&&e.serverFailure?.upstreamStatus===503);
+  const failed=await store.receipt(owner,id,failedId);assert.equal(failed.state,'failed');assert.equal(failed.failure?.stage,'extraction');assert.equal(extractions,2);assert.equal(searches,3);
 });

@@ -41,7 +41,7 @@ export class VenuePhotos {
   private wikiQueue:Promise<unknown>=Promise.resolve();
   private pausedUntil=0;
   constructor(private request:typeof fetch=fetch,private now=Date.now){}
-  async enrich(comparison:ChatVenueResults,lookup:PhotoIdentityLookup|undefined,outer:AbortSignal):Promise<ChatVenueResults>{
+  async enrich(comparison:ChatVenueResults,lookup:PhotoIdentityLookup|undefined,outer:AbortSignal,onRequest?:()=>void):Promise<ChatVenueResults>{
     if(!lookup||comparison.selected)return comparison;
     const owned:Work[]=[],waiting=new Map<string,Promise<VenuePhoto|null>>();
     for(const {candidate,photo} of comparison.options.slice(0,PHOTO_LIMITS.venues)){
@@ -67,7 +67,7 @@ export class VenuePhotos {
     // A late source response cannot replace a timed-out result or extend a plan's wait.
     const stop=createDeferred<null>();const abort=()=>{settle();stop.resolve(null);};
     signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();
-    if(owned.length&&!signal.aborted)void this.resolve(owned,lookup,signal).then(settle).catch(()=>settle());
+    if(owned.length&&!signal.aborted)void this.resolve(owned,lookup,signal,onRequest).then(settle).catch(()=>settle());
     try{
       const resolved=new Map(await Promise.all([...waiting].map(async([id,promise])=>[id,await Promise.race([promise,stop.promise])] as const)));
       return {...comparison,options:comparison.options.map(option=>{
@@ -75,12 +75,13 @@ export class VenuePhotos {
       })};
     }finally{signal.removeEventListener('abort',abort);}
   }
-  private async json(host:'www.wikidata.org'|'commons.wikimedia.org',params:Record<string,string>,signal:AbortSignal):Promise<unknown>{
+  private async json(host:'www.wikidata.org'|'commons.wikimedia.org',params:Record<string,string>,signal:AbortSignal,onRequest?:()=>void):Promise<unknown>{
     // Serialize Wikimedia requests and batch up to three items (API etiquette).
     const work=async()=>{
       signal.throwIfAborted();if(this.now()<this.pausedUntil)throw Error('Photo source paused');
       const url=new URL(`https://${host}/w/api.php`);
       for(const [key,value] of Object.entries({format:'json',formatversion:'2',maxlag:'5',...params}))url.searchParams.set(key,value);
+      onRequest?.();
       const response=await this.request(url,{redirect:'error',signal,headers:{Accept:'application/json','User-Agent':USER_AGENT}});
       if(!response.ok){await response.body?.cancel();if(response.status===429||response.status===503){const retry=response.headers.get('retry-after')??'';const until=/^\d{1,7}$/.test(retry)?this.now()+Number(retry)*1000:Date.parse(retry);this.pausedUntil=Math.max(this.now()+PHOTO_LIMITS.negativeMs,Number.isFinite(until)?until:0);}throw Error('Photo source unavailable');}
       if(!response.headers.get('content-type')?.includes('json')||!response.body){await response.body?.cancel();throw Error('Photo response type');}
@@ -90,13 +91,13 @@ export class VenuePhotos {
     };
     const pending=this.wikiQueue.then(work,work);this.wikiQueue=pending.catch(()=>{});return pending;
   }
-  private async resolve(work:Work[],lookup:PhotoIdentityLookup,signal:AbortSignal){
+  private async resolve(work:Work[],lookup:PhotoIdentityLookup,signal:AbortSignal,onRequest?:()=>void){
     const output=new Map<string,VenuePhoto>();if(signal.aborted||this.now()<this.pausedUntil)return output;
     const identified=await Promise.all(work.map(async item=>({candidate:item.candidate,identity:await lookup(item.candidate,signal).catch(()=>null)})));
     const eligible=identified.filter((row):row is {candidate:PlaceCandidate;identity:PhotoIdentity}=>!!row.identity);
     if(!eligible.length)return output;
     const qids=[...new Set(eligible.map(row=>row.identity.wikidata))];
-    const wikidata=z.object({entities:z.record(z.string(),z.unknown())}).parse(await this.json('www.wikidata.org',{action:'wbgetentities',ids:qids.join('|'),props:'info|labels|aliases|claims',languages:'en'},signal));
+    const wikidata=z.object({entities:z.record(z.string(),z.unknown())}).parse(await this.json('www.wikidata.org',{action:'wbgetentities',ids:qids.join('|'),props:'info|labels|aliases|claims',languages:'en'},signal,onRequest));
     const matches:Match[]=[];
     for(const {candidate,identity} of eligible){
       // Two distinct listed branches pointing at one item are ambiguous.
@@ -117,10 +118,10 @@ export class VenuePhotos {
       action:'query',titles:[...new Set(matches.map(match=>'File:'+match.filename))].join('|'),prop:'imageinfo',iiprop:'url|size|mime|mediatype|sha1|metadata|extmetadata',
       iiurlwidth:String(PHOTO_LIMITS.thumbWidth),iiurlheight:String(PHOTO_LIMITS.thumbHeight),iimetadataversion:'latest',
       iiextmetadatalanguage:'en',iiextmetadatafilter:'Artist|Credit|LicenseShortName|LicenseUrl|UsageTerms|Restrictions|ImageDescription|Categories|ObjectName',
-    },signal));
+    },signal,onRequest));
     const pages=metadata.query.pages.flatMap(raw=>{const parsed=page.safeParse(raw);return parsed.success&&parsed.data.missing===undefined&&parsed.data.redirect===undefined?[parsed.data]:[];});
     if(!pages.length)return output;
-    const mediainfo=z.object({entities:z.record(z.string(),z.unknown())}).parse(await this.json('commons.wikimedia.org',{action:'wbgetentities',ids:pages.map(row=>'M'+row.pageid).join('|'),props:'claims'},signal));
+    const mediainfo=z.object({entities:z.record(z.string(),z.unknown())}).parse(await this.json('commons.wikimedia.org',{action:'wbgetentities',ids:pages.map(row=>'M'+row.pageid).join('|'),props:'claims'},signal,onRequest));
     for(const match of matches){
       if(output.has(match.candidate.id))continue;
       const found=pages.filter(row=>sameFile(row.title,'File:'+match.filename));if(found.length!==1)continue;
@@ -150,4 +151,4 @@ export class VenuePhotos {
   }
 }
 const venuePhotos=new VenuePhotos();
-export const enrichVenuePhotos=(comparison:ChatVenueResults,lookup:PhotoIdentityLookup|undefined,signal:AbortSignal)=>venuePhotos.enrich(comparison,lookup,signal);
+export const enrichVenuePhotos=(comparison:ChatVenueResults,lookup:PhotoIdentityLookup|undefined,signal:AbortSignal,onRequest?:()=>void)=>venuePhotos.enrich(comparison,lookup,signal,onRequest);

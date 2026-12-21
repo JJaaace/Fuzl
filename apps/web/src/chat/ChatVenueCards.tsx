@@ -120,7 +120,7 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
               {candidate.sourceUrl && <a href={candidate.sourceUrl} target="_blank" rel="noreferrer">View listed venue on the map</a>}
               {item.visitor&&<p><a href={item.visitor.url} target="_blank" rel="noreferrer">Official visitor directions</a> · {item.visitor.address}. Listing address: {candidate.address}.</p>}
               {item.postedHours&&<p><a href={item.postedHours.url} target="_blank" rel="noreferrer">Published regular hours</a> · {localClock(item.postedHours.start)}–{localClock(item.postedHours.end)} {zoneName(item.postedHours.timeZone)}. Confirm the outing date.</p>}
-              {item.priceSource && <p><a href={item.priceSource} target="_blank" rel="noreferrer">Price source</a></p>}
+              {item.priceSource && <p><a href={item.priceSource} target="_blank" rel="noreferrer">{item.priceSource.startsWith('https://www.openstreetmap.org/')?'Provider-listed admission fee':'Price source'}</a></p>}
               {item.activitySource&&<p><a href={item.activitySource} target="_blank" rel="noreferrer">Activity source</a></p>}
               <h4>Group travel</h4><ul>{voters.map(member=>{
                 const route=member.id===thread.me.id&&routeDirty?undefined:status?.routes.find(value=>value.memberId===member.id),minutes=route?.minutes[id];

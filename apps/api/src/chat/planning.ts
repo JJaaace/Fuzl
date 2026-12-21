@@ -5,7 +5,7 @@ import {makeConversationPlan} from '../extraction/planner.js';
 import { PlaceStore } from '../places/store.js';
 import { chatVenueProvider, compareVenues, discoverChatVenues, futureWindow, preferredVenueCategories } from './venues.js';
 import type { ChatVenueProvider } from './venues.js';
-import { proposalWindow, normalizeNativeMeaning, analysisResponseSchema, answerRecordedPlan, assessIdeaOptions, chatPlanResultSchema, emptySummary, ideaChoices, manualPlaces, savedSummarySchema, summaryReferencesValid, localParts, suggestVenueTime } from '@fuzl/planning';
+import { proposalWindow, normalizeNativeMeaning, analysisResponseSchema, answerRecordedPlan, assessIdeaOptions, chatPlanResultSchema, emptySummary, ideaChoices, manualPlaces, savedSummarySchema, summaryReferencesValid, localParts, suggestVenueTime, venueDateHints } from '@fuzl/planning';
 import type { AnalysisRequest, AnalysisResponse, PlanningSummary, PlanningFact, ChatRequestInput } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import { extractConversation } from '../extraction/provider.js';
@@ -15,6 +15,9 @@ import { ChatStore, digest } from './store.js';
 import type { ChatSnapshot } from './store.js';
 import { mergeNativeSummary } from './summary.js';
 import {reconcileNativeSchedules} from './schedule-corrections.js';
+import {outingAreaFromMessages,previousAreaChoice} from './outing-area.js';
+import {revalidateStoredExtraction} from './reuse-extraction.js';
+import {chatVenueIntentSchema,parseUsArea} from '@fuzl/planning';
 export type ChatExtractor=(input:AnalysisRequest,signal:AbortSignal)=>Promise<AnalysisResponse>;
 export function nativeContext(snapshot:ChatSnapshot){
   const lines:{messageId:string;memberId:string;label:string;text:string}[]=[];let length=0;
@@ -58,15 +61,26 @@ export class ChatPlanner{
   private running=new Map<string,AbortController>();
   private attempts:{at:number;member:string}[]=[];
   private total=0;
+  // Public outing-area results only. Never cache personal starting locations.
+  private areas=new Map<string,{value:Awaited<ReturnType<NonNullable<ChatVenueProvider['resolve']>>>;expires:number}>();
   constructor(private store:ChatStore,private extract:ChatExtractor=extractConversation,private check=ensureAIConfigured,private now=Date.now,private select?:typeof import('../extraction/propose.js').choose,private venueProvider?:ChatVenueProvider,private photos:typeof enrichVenuePhotos=enrichVenuePhotos){}
   async run(actor:ChatActor,id:string,input:ChatRequestInput,outer:AbortSignal){
+    const began=performance.now();
     const snapshot=await this.store.begin(actor,id,input);
     if(snapshot.existing)return this.store.requestDTO(snapshot.job,snapshot.thread);
-    const controller=new AbortController(),signal=AbortSignal.any([controller.signal,outer,AbortSignal.timeout(50000)]),abort=()=>controller.abort();
+    const controller=new AbortController(),signal=AbortSignal.any([controller.signal,outer,AbortSignal.timeout(45000)]),abort=()=>controller.abort();
     if(outer.aborted)abort();else outer.addEventListener('abort',abort,{once:true});
     this.running.set(input.requestId,controller);
     let stage:NonNullable<ExtractionError['chatStage']>='recorded_answer';
     let reusableExtraction:AnalysisResponse|undefined;
+    let extractionReferenceDate:string|null=null;
+    const timings:Record<string,number>={begin:Math.round(performance.now()-began)};
+    let phase='context',phaseAt=performance.now(),aiCalls=0,areaCalls=0,venueCalls=0,extractionReused=false;
+    let usage:AnalysisResponse['metrics']|undefined;
+    let extractionBytes:number|undefined,photoMetadataCalls=0,geoProvider:ChatVenueProvider|null=null,geoAtStart=0;
+    let outcome='failed';
+    const mark=(next:string)=>{timings[phase]=(timings[phase]??0)+Math.round(performance.now()-phaseAt);phase=next;phaseAt=performance.now();};
+    const finish:typeof this.store.finish=async(...args)=>{signal.throwIfAborted();mark('receipt');const result=await this.store.finish(...args);outcome=result.state;return result;};
     try{
       signal.throwIfAborted();
       if(input.kind==='question'&&!input.imageId){
@@ -79,33 +93,54 @@ export class ChatPlanner{
           answer.text=date&&window.start&&window.end?`A recorded window is ${date}, ${clock(window.start)}–${clock(window.end)} local time. Confirm who can make it.`:
             shared.questions.find(q=>!q.resolution&&/when|time|date|availab/i.test(q.text))?.text??'Which date and time window can the group make?';
         }
-        return await this.store.finish(actor,id,input.requestId,{answer},snapshot.thread.sharedSources as Record<string,string>);
+        return await finish(actor,id,input.requestId,{answer},snapshot.thread.sharedSources as Record<string,string>);
       }
       const time=this.now();this.attempts=this.attempts.filter(a=>time-a.at<60000);
-      if(process.env.NODE_ENV!=='production'&&(this.total>=10||this.attempts.filter(a=>a.member===snapshot.me.id).length>=3))throw new ExtractionError(429,'chat_ai_limit','The development AI limit was reached. Wait for the minute limit or review usage before restarting; no automatic retry.');
-      if (input.venueSearch) stage = 'venue_discovery';
+      const checkDevLimit=()=>{if(process.env.NODE_ENV!=='production'&&(this.total>=10||this.attempts.filter(a=>a.member===snapshot.me.id).length>=3))throw new ExtractionError(429,'chat_ai_limit','The development AI limit was reached. Wait for the minute limit or review usage before restarting; no automatic retry.');};
+      const context=nativeContext(snapshot);
+      const previouslyShared=savedSummarySchema.parse(snapshot.thread.sharedSummary);
+      const eligibleMessages=snapshot.messages.filter(message=>context.lines.some(line=>line.messageId===message.id));
+      let requestedArea=input.venueIntent?.area??(snapshot.thread.destination as {label?:string}|null)?.label??outingAreaFromMessages(eligibleMessages);
+      const namedArea=requestedArea?parseUsArea(requestedArea):null;
+      if(input.venueIntent&&!input.venueIntent.area&&namedArea?.city&&!namedArea.state){
+        const earlier=await this.store.db.chatRequest.findMany({where:{threadId:id,memberId:snapshot.me.id,kind:'plan',state:'ready',contentVersion:snapshot.job.contentVersion,sharedVersion:snapshot.job.sharedVersion,sessionRevision:snapshot.sessionRevision},orderBy:{createdAt:'desc'},take:8});
+        requestedArea=earlier.map(row=>previousAreaChoice(namedArea.city!,row,digest)).find(value=>value!==null)??requestedArea;
+      }
+      const intent=input.venueIntent?chatVenueIntentSchema.safeParse({...input.venueIntent,area:requestedArea}):null;
+      if(intent&&!intent.success){
+        return await finish(actor,id,input.requestId,{plan:chatPlanResultSchema.parse({summary:emptySummary(),suggestions:[],followUp:'Where should the group meet?',usedMessages:0,venues:{kind:'choose-area',choices:[],message:'Where should the group meet? Enter a city and state or ZIP.'}})});
+      }
+      const explicitIntent=intent?.success?intent.data:undefined;
+      if (input.venueSearch||explicitIntent) {stage = 'venue_discovery';mark('destination');}
       const provider=input.venueIntent||input.venueSearch?this.venueProvider??chatVenueProvider():null;
+      geoProvider=provider;geoAtStart=provider?.httpRequests??0;
       const venueDiscovery = input.venueSearch
         ? await discoverChatVenues(provider!, input.venueSearch, time, signal)
         : null;
-      const intent = input.venueIntent;
-      if (intent) stage = 'venue_discovery';
-      const resolved = intent ? await provider?.resolve?.(intent,signal) : null;
-      if (intent && !resolved) throw new ExtractionError(503,'places_unconfigured','Location resolution is unavailable. Try again after checking venue discovery setup.');
+      if(input.venueSearch)venueCalls++;
+      const areaKey=explicitIntent?JSON.stringify([explicitIntent.area,explicitIntent.resolutionId??null]):'';
+      const cachedArea=this.areas.get(areaKey);
+      let resolved=cachedArea&&cachedArea.expires>time?cachedArea.value:null;
+      if(explicitIntent&&!resolved&&provider?.resolve){
+        areaCalls++;resolved=await provider.resolve(explicitIntent,AbortSignal.any([signal,AbortSignal.timeout(6500)]));
+        if(this.areas.size>=40)this.areas.delete(this.areas.keys().next().value!);
+        this.areas.set(areaKey,{value:resolved,expires:time+120000});
+      }
+      if (explicitIntent && !resolved) throw new ExtractionError(503,'places_unconfigured','Location resolution is unavailable. Try again after checking venue discovery setup.');
       if (resolved && 'choices' in resolved) {
-        return await this.store.finish(actor,id,input.requestId,{plan:chatPlanResultSchema.parse({
+        return await finish(actor,id,input.requestId,{plan:chatPlanResultSchema.parse({
           summary:emptySummary(),suggestions:[],followUp:'Choose the area to search.',usedMessages:0,
-          venues:{kind:'choose-area',choices:resolved.choices.map(({id,label})=>({id,label}))},
+          venues:{kind:'choose-area',choices:resolved.choices.map(({id,label})=>({id,label})),intent:explicitIntent},
         })});
       }
-      const zone = intent && resolved && 'area' in resolved ? intent.timeZone ?? resolved.area.timeZone : null;
-      if (intent && !zone) throw new ExtractionError(422,'venue_zone','This area has no reliable time zone. Choose one in Refine.');
+      const zone = explicitIntent && resolved && 'area' in resolved ? explicitIntent.timeZone ?? resolved.area.timeZone : null;
+      if (explicitIntent && !zone) throw new ExtractionError(422,'venue_zone','This area has no reliable time zone. Choose one in Refine.');
       if (venueDiscovery && 'choices' in venueDiscovery) {
         const plan = chatPlanResultSchema.parse({
           summary: emptySummary(), suggestions: [], followUp: 'Choose the area to search.',
           usedMessages: 0, venues: { kind: 'choose-area', choices: venueDiscovery.choices.map(({id, label}) => ({id, label})) },
         });
-        return await this.store.finish(actor, id, input.requestId, {plan});
+        return await finish(actor, id, input.requestId, {plan});
       }
       if (venueDiscovery && 'area' in venueDiscovery && input.venueSearch) {
         const zone = input.venueSearch.timeZone ?? venueDiscovery.area.timeZone;
@@ -116,72 +151,107 @@ export class ChatPlanner{
             summary: emptySummary(), suggestions: [], followUp: 'No venues were listed. Try a wider radius or another activity.',
             usedMessages: 0, venues: { kind: 'venues', area: venueDiscovery.area, query: { ...input.venueSearch, timeZone: zone }, timeZone: zone, options: [], found: 0 },
           });
-          return await this.store.finish(actor, id, input.requestId, {plan});
+          return await finish(actor, id, input.requestId, {plan});
         }
       }
       const config=this.check();if(config.provider!=='gemini')throw new ExtractionError(503,'chat_gemini_required','Select Gemini on the backend for conversation planning. No other provider was called.');
       if(input.imageId){
         stage='image_reading';
         const image=await this.store.attachment(actor,id,input.imageId);
-        this.total++;this.attempts.push({at:time,member:snapshot.me.id});
+        checkDevLimit();this.total++;this.attempts.push({at:time,member:snapshot.me.id});
         const response=await readChatImage(image.data,config.apiKey,signal);
         signal.throwIfAborted();
-        return await this.store.finish(actor,id,input.requestId,{
+        return await finish(actor,id,input.requestId,{
           image:{...response.result,attachmentId:image.id,messageId:image.messageId},
         });
       }
+      mark('context');
       const privateSession=await this.store.db.planningSession.findUniqueOrThrow({where:{id:snapshot.thread.sessionId}}),privateSummary=savedSummarySchema.parse(privateSession.summary),privateStore=new PlaceStore(this.store.db,this.now);
       const baseline=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,{summary:privateSummary,sessionRevision:snapshot.sessionRevision});
-      const context=nativeContext(snapshot);
-      const previouslyShared=savedSummarySchema.parse(snapshot.thread.sharedSummary);
-      if(!context.lines.length&&(!intent||!previouslyShared.facts.length))throw new ExtractionError(422,'chat_messages_needed','Add an outing message first. Questions and Fuzl responses are not extracted as new claims.');
-      await this.store.db.chatRequest.update({where:{id:input.requestId},data:{contextHash:baseline.version,sourceVersions:context.lines.map(line=>({id:line.messageId,version:snapshot.messages.find(m=>m.id===line.messageId)!.changeVersion}))}});
-      stage='extraction';
-      const previous=input.retryOf?await this.store.db.chatRequest.findFirst({
-        where:{id:input.retryOf,threadId:id,memberId:snapshot.me.id,state:'failed',contextHash:baseline.version},
-        select:{result:true},
-      }):null;
-      const cached=analysisResponseSchema.safeParse((previous?.result as {extraction?:unknown}|null)?.extraction);
+      if(!context.lines.length&&(!explicitIntent||!previouslyShared.facts.length))throw new ExtractionError(422,'chat_messages_needed','Add an outing message first. Questions and Fuzl responses are not extracted as new claims.');
+      const sourceVersions=context.lines.map(line=>({id:line.messageId,version:snapshot.messages.find(m=>m.id===line.messageId)!.changeVersion}));
+      await this.store.db.chatRequest.update({where:{id:input.requestId},data:{contextHash:baseline.version,sourceVersions}});
       const referenceDate=input.referenceDate??(zone?localParts(time,zone).date:null);
+      extractionReferenceDate=referenceDate;
+      const extractionInput:AnalysisRequest={conversation:context.conversation,expectedProvider:'gemini',referenceDate};
+      stage='extraction';mark('extraction');
       let response:AnalysisResponse|null=null;
+      let restored:PlanningSummary|null=null;
       if(context.lines.length){
-        this.total++;this.attempts.push({at:time,member:snapshot.me.id});
-        response=cached.success?cached.data:analysisResponseSchema.parse(await this.extract({conversation:context.conversation,expectedProvider:'gemini',referenceDate},signal));
+        const previous=await this.store.db.chatRequest.findMany({where:{threadId:id,kind:'plan',...(explicitIntent?{id:{not:input.requestId},state:{in:['ready','failed']}}:{id:input.retryOf??input.requestId,state:'failed',memberId:snapshot.me.id}),contentVersion:snapshot.job.contentVersion,sharedVersion:snapshot.job.sharedVersion,sessionRevision:snapshot.sessionRevision,contextHash:baseline.version},orderBy:{createdAt:'desc'},take:8});
+        for(const row of previous){
+          const versions=row.sourceVersions as {id:string;version:number}[];
+          if(!Array.isArray(versions)||versions.length!==sourceVersions.length||sourceVersions.some((source,index)=>source.id!==versions[index]?.id||source.version!==versions[index]?.version))continue;
+          const stored=row.result as {extraction?:unknown;extractionReferenceDate?:string|null;plan?:{summary:unknown;usedMessages:number;venues?:unknown}}|null;
+          if(!stored)continue;
+          const cached=analysisResponseSchema.safeParse(stored.extraction);
+          if(cached.success&&!cached.data.proposal&&(stored.extractionReferenceDate===referenceDate||row.id===input.retryOf&&stored.extractionReferenceDate===undefined)){
+            response=cached.data;extractionReused=true;break;
+          }
+          // Pre-cache releases stored bound results. Only an initial unchanged
+          // native-only receipt with exact sources and the same reference day
+          // can be revalidated. Never recycle an applied or stale plan.
+          if(explicitIntent&&row.state==='ready'&&stored.plan?.venues&&stored.plan.usedMessages===context.lines.length&&
+            !input.referenceDate&&zone&&referenceDate){
+            const candidate=revalidateStoredExtraction(stored.plan.summary,row.sourceMap as Record<string,string>,snapshot,extractionInput);
+            const originalDay=localParts(row.createdAt.getTime(),zone).date;
+            // Across midnight, reuse only dates whose actual source-linked
+            // calendar interpretation is unchanged. Relative days need fresh review.
+            const schedules=candidate?.facts.filter(f=>f.kind==='schedule')??[];
+            const stableDay=originalDay===referenceDate||schedules.length>0&&schedules.every(f=>{const before=venueDateHints(f,candidate!,originalDay),after=venueDateHints(f,candidate!,referenceDate);return before.length>0&&JSON.stringify(before)===JSON.stringify(after);});
+            if(candidate&&stableDay){restored=candidate;extractionReused=true;break;}
+          }
+        }
+        if(!response&&!restored){
+          checkDevLimit();this.total++;this.attempts.push({at:time,member:snapshot.me.id});aiCalls++;
+          response=analysisResponseSchema.parse(await this.extract(extractionInput,AbortSignal.any([signal,AbortSignal.timeout(explicitIntent?30000:40000)])));
+          usage=response.metrics;extractionBytes=Buffer.byteLength(JSON.stringify(response.summary));
+        }
       }
-      stage='validation';
-      const bound=response?bindNativeSummary(response.summary,snapshot,context):{summary:emptySummary(),sourceMap:{}};
+      signal.throwIfAborted();stage='validation';mark('validation');
+      const extracted=response?.summary??restored;
+      const bound=extracted?bindNativeSummary(extracted,snapshot,context):{summary:emptySummary(),sourceMap:{}};
+      if(response&&!response.proposal)reusableExtraction={...response,warnings:[]};
       const evidence={...snapshot.thread.sharedSources as Record<string,string>, ...bound.sourceMap};
       const shared=reconcileNativeSchedules(mergeNativeSummary(previouslyShared,bound.summary),evidence,snapshot.messages,referenceDate??localParts(time,'UTC').date);
       let discovery=venueDiscovery && 'area' in venueDiscovery?venueDiscovery:null;
       let query=input.venueSearch&&discovery?{...input.venueSearch,timeZone:input.venueSearch.timeZone??discovery.area.timeZone}:null;
       let timing: 'conversation'|'default'|'organizer'|undefined,timingNote:string|undefined;
-      if (intent && zone && resolved && 'area' in resolved) {
-        const chosen = suggestVenueTime(intent,shared,zone,this.now(),referenceDate??undefined);
-        if ('message' in chosen) return await this.store.finish(actor,id,input.requestId,{plan:chatPlanResultSchema.parse({
+      if (explicitIntent && zone && resolved && 'area' in resolved) {
+        mark('timing');
+        const chosen = suggestVenueTime(explicitIntent,shared,zone,this.now(),referenceDate??undefined);
+        if ('message' in chosen) return await finish(actor,id,input.requestId,{plan:chatPlanResultSchema.parse({
           summary:shared,suggestions:[],usedMessages:context.lines.length,followUp:chosen.message,venues:{kind:'choose-time',...chosen},
-        })},evidence);
-        stage = 'venue_discovery';
+        }),...(reusableExtraction?{extraction:reusableExtraction,extractionReferenceDate}:{})},evidence);
+        stage = 'venue_discovery';mark('discovery');
         const categories=preferredVenueCategories(shared);
-        discovery=categories.length?await provider?.searchResolved?.(resolved.area,chosen.query,signal,categories)??null:{area:resolved.area,candidates:[]};
+        if(categories.length)venueCalls++;
+        discovery=categories.length?await provider?.searchResolved?.(resolved.area,chosen.query,AbortSignal.any([signal,AbortSignal.timeout(6500)]),categories)??null:{area:resolved.area,candidates:[]};
         if(!discovery)throw new ExtractionError(503,'places_unconfigured','Venue search is unavailable.');
         query=chosen.query;
         timing=chosen.timing;timingNote=chosen.timingNote;
       }
       if (query && discovery) {
-        stage='fit_check';
+        stage='fit_check';mark('fit');
         if(response?.proposal)throw new ExtractionError(502,'invalid_proposal','The extraction response included an unexpected suggestion.');
         const checking=reconcileNativeSchedules(mergeNativeSummary(privateSummary,bound.summary),evidence,snapshot.messages,referenceDate??localParts(time,'UTC').date);
         const owned=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
           {summary:checking,sessionRevision:snapshot.sessionRevision,query});
         const compared={...compareVenues(discovery.area,discovery.candidates,query,owned,checking,this.now(),undefined,timing,shared),...(timingNote?{timingNote}:{})};
-        const venues=await this.photos(compared,provider?.photoIdentity?.bind(provider),signal).catch(()=>compared);
-        const latest=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
-          {summary:privateSummary,sessionRevision:snapshot.sessionRevision});
+        mark('enrichment_and_revision');
+        const photoSignal=AbortSignal.any([signal,AbortSignal.timeout(2000)]);
+        const photoWork=this.photos(compared,provider?.photoIdentity?.bind(provider),photoSignal,()=>{photoMetadataCalls++;}).catch(()=>compared);
+        // Independent optional photo work runs alongside the final mandatory
+        // private-context read. An uncancellable photo promise cannot hold cards.
+        let onPhotoAbort:()=>void=()=>{};
+        const photoDeadline=new Promise<typeof compared>(resolve=>{onPhotoAbort=()=>resolve(compared);photoSignal.addEventListener('abort',onPhotoAbort,{once:true});if(photoSignal.aborted)onPhotoAbort();});
+        const [venues,latest]=await Promise.all([Promise.race([photoWork,photoDeadline]).finally(()=>photoSignal.removeEventListener('abort',onPhotoAbort)),privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
+          {summary:privateSummary,sessionRevision:snapshot.sessionRevision})]);
         if(latest.version!==baseline.version)throw new ExtractionError(409,'chat_private_context_stale','Planning constraints changed during search. Try again with the current plan.');
-        const plan=chatPlanResultSchema.parse({summary:shared,suggestions:[],usedMessages:context.lines.length,venues,
+        const plan=chatPlanResultSchema.parse({summary:shared,suggestions:[],usedMessages:context.lines.length,venues,...(extractionReused?{extractionReused:true}:{}),
           followUp:venues.options.length?'Compare these venues before choosing.':venues.message??'No listed venue meets the current checks. Review the constraints or refine your search.'});
         signal.throwIfAborted();
-        return await this.store.finish(actor,id,input.requestId,{plan},evidence);
+        return await finish(actor,id,input.requestId,{plan,...(reusableExtraction?{extraction:reusableExtraction,extractionReferenceDate}:{})},evidence);
       }
       if(!response)throw new ExtractionError(422,'chat_messages_needed','Add an outing message or choose a planning area.');
       const ideas=ideaChoices(shared,undefined,0).map(({candidate})=>({
@@ -193,7 +263,7 @@ export class ChatPlanner{
       if(response.proposal)throw new ExtractionError(502,'invalid_proposal','Unexpected suggestion in the extraction stage. No plan was applied.');
       if(publicOptions.some(option=>option.status!=='does-not-fit')){
         reusableExtraction={...response,warnings:[]};
-        stage='idea_selection';
+        stage='idea_selection';mark('idea_selection');aiCalls++;
         const extraction={...response,summary:bound.summary};
         response=await makeConversationPlan(
           {conversation:context.conversation,referenceDate:input.referenceDate??null,expectedProvider:'gemini'},
@@ -212,25 +282,27 @@ export class ChatPlanner{
       const plan=chatPlanResultSchema.parse({...(response.proposal?{proposal:{...response.proposal,fit:response.proposal.fit==='does-not-fit'||suggestions.find(c=>c.candidate.name===response.proposal?.activityType)?.status==='does-not-fit'?'does-not-fit':'needs-checking'}}:{}),summary:shared,suggestions,followUp:shared.questions.find(q=>q.resolution===null)?.text??'Choose an idea, then check its venue, cost, timing and travel before agreeing.',usedMessages:context.lines.length});
       signal.throwIfAborted();
       stage='receipt';
-      return await this.store.finish(actor,id,input.requestId,{plan},{...snapshot.thread.sharedSources as Record<string,string>,...bound.sourceMap});
+      return await finish(actor,id,input.requestId,{plan},{...snapshot.thread.sharedSources as Record<string,string>,...bound.sourceMap});
     }catch(error){
       const failure=error instanceof ExtractionError?error:controller.signal.aborted
         ?new ExtractionError(499,'chat_cancelled','Request cancelled. Your messages and plan were kept.')
+        :signal.aborted&&signal.reason instanceof DOMException&&signal.reason.name==='TimeoutError'?new ExtractionError(504,'chat_timeout','Planning exceeded its deadline. The previous plan is safe; start a new request when ready.')
         :new ExtractionError(502,'chat_generation_failed','Fuzl couldn’t verify a response. Your messages and plan were kept.');
-      failure.chatStage=stage;
+      failure.chatStage=stage;outcome=failure.code;
       const upstream=failure.serverFailure?.upstreamStatus;
       const retryable=failure.serverFailure?.action==='provider_service_failure'&&[500,502,503,504].includes(upstream??0)||
-        ['timeout','network'].includes(failure.serverFailure?.category??'')&&failure.serverFailure?.action!=='check_tls_trust';
+        ['timeout','network'].includes(failure.serverFailure?.category??'')&&failure.serverFailure?.action!=='check_tls_trust'||failure.code==='chat_timeout';
       await this.store.fail(actor,id,input.requestId,controller.signal.aborted,{
         failure:{code:failure.code,status:failure.status,reference:failure.reference,stage,retryable,
           ...(upstream&&upstream>=400&&upstream<=599?{upstreamStatus:upstream}:{})},
         ...(failure.serverFailure?.providerOutcome?{providerOutcome:failure.serverFailure.providerOutcome}:{}),
+        ...(failure.serverFailure?{serverFailure:failure.serverFailure}:{}),
         ...(input.retryOf?{retriedFrom:input.retryOf}:{}),
-        ...(retryable&&stage==='idea_selection'&&reusableExtraction?{extraction:reusableExtraction}:{}),
-      },retryable?'Fuzl couldn’t get a response just now. Your chat and plan are safe.':failure.message).catch(()=>{});
+        ...(retryable&&reusableExtraction?{extraction:reusableExtraction,extractionReferenceDate}:{}),
+      },retryable?(upstream===503?'Gemini is temporarily unavailable. Your chat and plan are safe.':'Fuzl couldn’t get a response just now. Your chat and plan are safe.'):failure.message).catch(()=>{});
       throw failure;
     }
-    finally{if(process.env.NODE_ENV==='production')await this.store.db.aiRequestLease.updateMany({where:{id:input.requestId},data:{expiresAt:new Date(this.now())}}).catch(()=>{});outer.removeEventListener('abort',abort);this.running.delete(input.requestId);}
+    finally{mark('done');if(input.kind==='plan'&&(process.env.NODE_ENV==='production'||process.env.FUZL_FLOW_MEASURE==='true'))console.info(JSON.stringify({event:'chat_plan_flow',requestId:input.requestId,outcome,totalMs:Math.round(performance.now()-began),timings,aiCalls,areaCalls,venueCalls,geoapifyHttpRequests:geoProvider?.httpRequests===undefined?null:geoProvider.httpRequests-geoAtStart,photoMetadataCalls,extractionReused,...(usage?{usage,extractionBytes}:{})}));if(process.env.NODE_ENV==='production')await this.store.db.aiRequestLease.updateMany({where:{id:input.requestId},data:{expiresAt:new Date(this.now())}}).catch(()=>{});outer.removeEventListener('abort',abort);this.running.delete(input.requestId);}
   }
   async cancel(actor:ChatActor,id:string,requestId:string){if(await this.store.fail(actor,id,requestId,true))this.running.get(requestId)?.abort();}
 }

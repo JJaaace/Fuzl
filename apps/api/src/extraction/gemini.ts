@@ -30,9 +30,10 @@ const envelopeSchema = z.object({
   }).optional(),
 });
 
-export async function generateGeminiJson<T>(input: { system: string; parts: unknown[]; schema: unknown }, signal: AbortSignal, apiKey: string,
+export async function generateGeminiJson<T>(input: { system: string; parts: unknown[]; schema: unknown; maxOutputTokens?:number }, signal: AbortSignal, apiKey: string,
   validate: (raw: unknown, operation: (value: Operation) => void) => T): Promise<{ result: T; metrics: AnalysisResponse['metrics'] }> {
   const started = performance.now();
+  const outputBudget=input.maxOutputTokens??GEMINI_MAX_OUTPUT_TOKENS;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(PROVIDER_TIMEOUT_MS)]);
   let operation: Operation = 'request_build';
   let upstreamStatus: number | undefined;
@@ -41,7 +42,7 @@ export async function generateGeminiJson<T>(input: { system: string; parts: unkn
     const body = JSON.stringify({
       systemInstruction: { parts: [{ text: input.system }] },
       contents: [{ role: 'user', parts: input.parts }],
-      generationConfig: { responseMimeType: 'application/json', responseJsonSchema: input.schema, maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS, candidateCount: 1, thinkingConfig: { thinkingLevel: 'minimal' } },
+      generationConfig: { responseMimeType: 'application/json', responseJsonSchema: input.schema, maxOutputTokens: outputBudget, candidateCount: 1, thinkingConfig: { thinkingLevel: 'minimal' } },
     });
     if (Buffer.byteLength(body) > 20_000_000) throw new ExtractionError(413, 'provider_request_size', 'The combined request exceeds Gemini’s 20 MB inline limit after encoding. Remove or resize screenshots; no provider request was sent.');
     // Fixed host, key in a header (never URL/prompt), no redirects/tools/retries.
@@ -79,7 +80,7 @@ export async function generateGeminiJson<T>(input: { system: string; parts: unkn
       textParts: candidate?.content?.parts.filter(part => !part.thought && typeof part.text === 'string').length ?? 0,
       inputTokens: envelope.usageMetadata?.promptTokenCount ?? null,
       candidateTokens: envelope.usageMetadata?.candidatesTokenCount ?? null,
-      thoughtTokens: envelope.usageMetadata?.thoughtsTokenCount ?? null, maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
+      thoughtTokens: envelope.usageMetadata?.thoughtsTokenCount ?? null, maxOutputTokens: outputBudget,
     };
     const incomplete = envelope.promptFeedback?.blockReason
       ? validationDiagnostic('provider_envelope', ['promptFeedback', 'blockReason'], 'blocked_response')
@@ -133,8 +134,14 @@ export async function generateGeminiJson<T>(input: { system: string; parts: unkn
 }
 
 export async function extractWithGemini(request: AnalysisRequest, signal: AbortSignal, apiKey: string): Promise<AnalysisResponse> {
+  const lines=request.conversation.split('\n');
+  const native=lines.every(line=>/^Member_[a-f0-9]{32}: /.test(line));
+  // A short native exchange needs considerably fewer tokens than the maximum
+  // 40-message / 60-fact extraction. Preserve the cap for long conversations.
+  const outputBudget=native?Math.min(GEMINI_MAX_OUTPUT_TOKENS,Math.max(8000,4000+lines.length*300+Math.ceil(request.conversation.length/2))):GEMINI_MAX_OUTPUT_TOKENS;
   const response = await generateGeminiJson({
-    system: `${extractionInstructions}\n${geminiFormatInstructions}`,
+    maxOutputTokens:outputBudget,
+    system: `${extractionInstructions}\n${geminiFormatInstructions}${native?'\nFor native chat, extract only actual planning claims and genuine conflicts. Use one short exact source excerpt per supporting line, short IDs and one brief uncertainty sentence. Combine same-sender related date and time messages; do not duplicate the same claim or create a fact for every missing answer.':''}`,
     parts: [{ text: JSON.stringify({ untrustedConversation: request.conversation, referenceDate: request.referenceDate }) }],
     schema: geminiSchemaForConversation(request.conversation),
   }, signal, apiKey, (raw, operation) => {

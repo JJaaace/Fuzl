@@ -8,6 +8,10 @@ export const chatVenueIntentSchema = z.strictObject({ ...placeQuerySchema.shape,
   end: clockSchema.nullable().default(null), timeZone: zoneSchema.nullable().default(null),
   category: placeQuerySchema.shape.category.default('any'), radiusKm: placeQuerySchema.shape.radiusKm.default(8),
 }).refine(v=>!v.start || !v.end || v.end > v.start);
+// An omitted area asks the server to resolve only explicit outing-location evidence.
+export const chatVenueInputSchema = z.strictObject({...chatVenueIntentSchema.shape, area:placeQuerySchema.shape.area.nullable().default(null)})
+  .refine(v=>!v.start || !v.end || v.end > v.start);
+export type ChatVenueInput = z.infer<typeof chatVenueInputSchema>;
 export const chatTravelModeSchema=z.enum(['drive','walk','bicycle']);
 export const chatRouteInputSchema = z.strictObject({ zip: z.string().regex(/^\d{5}$/), shareMinutes: z.boolean(),mode:chatTravelModeSchema.optional() });
 export const routeOriginSchema=z.discriminatedUnion('kind',[
@@ -87,7 +91,7 @@ export const availabilityReviewSchema=z.array(z.strictObject({
 })).max(60);
 export type AvailabilityReview=z.infer<typeof availabilityReviewSchema>;
 export const chatVenueComparisonSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('choose-area'), choices: z.array(z.strictObject({ id: z.string().min(1).max(300), label: z.string().max(300) })).min(1).max(5) }),
+  z.strictObject({ kind: z.literal('choose-area'), choices: z.array(z.strictObject({ id: z.string().min(1).max(300), label: z.string().max(300) })).max(5), intent:chatVenueIntentSchema.optional(), message:z.string().max(250).optional() }),
   z.strictObject({ kind: z.literal('venues'), area: areaSchema, query: chatVenueSearchSchema,
     timeZone: zoneSchema, options: z.array(venueOption).max(3), found: z.number().int().nonnegative().max(20),
     timing: z.enum(['default', 'conversation', 'organizer']).optional(),timingNote:z.string().max(200).optional(),

@@ -1,3 +1,9 @@
+## Recommendation flow reliability — December 21, 2026
+
+[Recorded receipts, exact 503 diagnostic, fixes, integration fixtures and measurements](RECOMMENDATION_FLOW_RELIABILITY.md). Source-verified reuse of the unchanged Weekend extraction, compact activity/area resolution, bounded optional photos and honest admission evidence. 530 offline passes / 21 DB-only skips; 107 disposable DB passes; typecheck, lint, build and desktop/390px Chrome fixture success/recovery passed. Deployment and single live acceptance are tracked separately.
+
+---
+
 ## Weekend timing and casual firm budget repair — December 20, 2026
 
 [Exact receipt, diagnosis, repair and acceptance](WEEKEND_TIMING.md). In the fresh two-account Columbus thread, both current source-backed schedule facts had null date/start and 16:00 end. Both cited December 26 with one shared “2 to 4 pm” suffix. The request hash matches no explicit timing/category/timezone override. Reference-year date hints worked, but the picker had generated=true, earliest/requestedStart undefined, latest=16:00, future-day buffer=0 and default start=17:00. The original validator reproducibly strips a 14:00 start when the shared suffix is present; the raw successful model output was not retained, so the omission stage itself is uncertain. The source validator now preserves an exact paired shared-suffix range. Native reconciliation restores one missing boundary only from the same verified sender/date/window and never joins unrelated facts. Read-only replay of the actual receipt proposes December 26 14:00–16:00 Eastern while retaining unknown canonical dates and unreviewed status.

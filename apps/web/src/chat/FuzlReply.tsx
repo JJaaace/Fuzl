@@ -25,9 +25,10 @@ export default function FuzlReply({request,thread,demo,onPlan,onDraft,onSource,o
   const plan=request.plan;
   if(!plan)return null;
   if (plan.venues) return <>
-    <p>{plan.venues.kind === 'choose-area' ? 'Choose the area to search.' : plan.venues.kind === 'choose-time' ? plan.venues.message :
+    <p>{plan.venues.kind === 'choose-area' ? plan.venues.message??'Choose the area to search.' : plan.venues.kind === 'choose-time' ? plan.venues.message :
       plan.venues.selected ? 'The organizer confirmed the shared plan.' :
       plan.venues.options.length ? `Found ${plan.venues.options.length} venues to compare.` : 'No eligible venues for this search.'}</p>
+    {plan.extractionReused&&<small>Reused previously validated chat facts. Venue results were checked again.</small>}
     <button className="quiet fuzl-reply-chip" onClick={onPlan}>Open Plan →</button>
   </>;
   const idea=plan.proposal,details=presentChatPlan(thread,plan.summary,plan);

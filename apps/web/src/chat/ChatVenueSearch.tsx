@@ -5,7 +5,7 @@ import Icon from '../ui/Icon';
 
 const categories = [
   ['any', 'Open to ideas'], ['bowling', 'Bowling'], ['cafe', 'Coffee or dessert'],
-  ['restaurant', 'Food'], ['museum', 'Museums'], ['park', 'Parks'],
+  ['restaurant', 'Food'], ['museum', 'Museums'], ['gallery','Art galleries'], ['arts-centre','Arts centres'], ['cinema','Cinema'], ['arcade','Arcades'], ['escape-room','Escape rooms'], ['aquarium','Aquariums'], ['planetarium','Planetariums'], ['climbing','Climbing'], ['park', 'Parks'],
 ] as const;
 
 export default function ChatVenueSearch({ dialog, thread, initial, onlyArea, onSubmit, demo = false }: {

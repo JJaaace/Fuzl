@@ -6,7 +6,7 @@ import { memoryInfluenceSchema } from './memory.js';
 import { z } from 'zod';
 import { parseUsArea } from './place-location.js';
 import { savedSummarySchema, summaryReferencesValid } from './saved.js';
-export const placeCategories = ['any', 'park', 'museum', 'restaurant', 'cafe', 'bowling'] as const;
+export const placeCategories = ['any', 'park', 'museum', 'restaurant', 'cafe', 'bowling', 'gallery', 'arts-centre', 'cinema', 'arcade', 'escape-room', 'aquarium', 'planetarium', 'climbing'] as const;
 export const placeCategorySchema = z.enum(placeCategories);
 export const sourceLinkSchema = z.string().url().max(1000).refine(value => { try { const url = new URL(value); return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password; } catch { return false; } });
 export const localDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v);
@@ -29,15 +29,23 @@ export const evidenceSchema = z.strictObject({ claims: z.array(placeClaimSchema)
 export const correctionSchema = z.strictObject({ candidateId: z.string().min(1).max(300), candidateSource: z.enum(['geoapify', 'demo', 'organizer']), listingKey: z.string().max(5000), claims: z.array(placeClaimSchema).max(8).refine(claims => new Set(claims.map(c => c.id)).size === claims.length && claims.every(c => !c.id.startsWith('listing-') && c.source.kind !== 'provider-listing' && c.source.verifiedForVenue && (c.field !== 'official-link' || c.source.kind === 'official-page' && c.value === c.source.url && c.value.startsWith('https://')))), selected: selectionSchema, confirmedOn: localDateSchema.nullable().optional() }).refine(v => (!v.selected.address || !!v.confirmedOn) && (!v.confirmedOn || v.confirmedOn <= new Date().toISOString().slice(0, 10)) && v.claims.every(c => c.source.checkedOn <= new Date().toISOString().slice(0, 10)));
 export type PlaceCorrection = z.infer<typeof correctionSchema>;
 export const placeSourceIdentitySchema=z.strictObject({type:z.enum(['n','w','r']),id:z.string().regex(/^[1-9]\d{0,15}$/),wikidata:z.string().regex(/^Q[1-9]\d{0,15}$/).optional()});
+// Exact POI listing metadata, never an organizer-entered or verified official claim.
+export const venueListingSchema = z.strictObject({
+  indoor: z.boolean().optional(), historyMuseum: z.literal(true).optional(),
+  minimumAge: z.number().int().min(0).max(120).optional(),
+  reservation: z.enum(['required','recommended','yes','no']).optional(),
+  conflicts:z.array(z.string().max(30)).max(12).optional(),
+  website: sourceLinkSchema.optional(), brand: z.string().trim().min(1).max(160).optional(),
+});
 export const candidateSchema = z.strictObject({
   id: z.string().min(1).max(300), name: z.string().min(1).max(160), address: z.string().max(300).nullable(), category: placeCategorySchema,
   lat: z.number().min(-90).max(90).nullable(), lon: z.number().min(-180).max(180).nullable(),
   source: z.enum(['geoapify', 'demo', 'organizer']), sourceUrl: sourceLinkSchema.nullable(), savedIdea: savedIdeaLabelSchema.optional(), retrievedAt: z.string().datetime(),
-  providerIdentity:placeSourceIdentitySchema.optional(),
+  providerIdentity:placeSourceIdentitySchema.optional(), listing:venueListingSchema.optional(),
   visit: visitEvidenceSchema.optional(), price: placePriceSchema, hours: placeHoursSchema, city: z.string().max(100).nullable().optional(), state: z.string().max(100).nullable().optional(), timeZone: zoneSchema.nullable().optional(), evidence: evidenceSchema.optional(),
 });
 export type PlaceCandidate = z.infer<typeof candidateSchema>;
-export const manualCandidateSchema = candidateSchema.omit({ id: true, source: true, retrievedAt: true, evidence: true, savedIdea: true }).extend({ manualId: z.string().uuid().optional() });
+export const manualCandidateSchema = candidateSchema.omit({ id: true, source: true, retrievedAt: true, evidence: true, savedIdea: true, listing: true }).extend({ manualId: z.string().uuid().optional() });
 export const placeQuerySchema = z.strictObject({
   area: z.string().trim().min(2).max(100).refine(v => parseUsArea(v) !== null, 'Use a five-digit US ZIP or city, optionally with a valid state.'),
   resolutionId: z.string().min(1).max(300).optional(),
@@ -55,7 +63,7 @@ export interface PlaceArea { label: string; lat: number; lon: number; timeZone: 
 export const areaSchema = z.strictObject({ label: z.string().max(300), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), timeZone: zoneSchema.nullable(), city: z.string().max(100).nullable().optional(), state: z.string().max(100).nullable().optional(), postcode: z.string().max(20).nullable().optional() });
 export const areaChoiceSchema = areaSchema.extend({ id: z.string().min(1).max(300) });
 export type AreaChoice = z.infer<typeof areaChoiceSchema>;
-export type PlaceDiscovery = { area: PlaceArea; candidates: PlaceCandidate[] } | { choices: AreaChoice[] };
+export type PlaceDiscovery = { area: PlaceArea; candidates: PlaceCandidate[]; partial?:boolean; discoveryCounts?:{categories:Exclude<PlaceQuery['category'],'any'>[];limit:number;returned:number|null}[] } | { choices: AreaChoice[] };
 export const fitStates = ['fits', 'needs-checking', 'does-not-fit'] as const;
 export const fitCheckSchema = z.strictObject({ kind: z.enum(['budget', 'private-budget', 'timing', 'travel', 'constraint', 'address', 'radius', 'booking']), status: z.enum(fitStates), detail: z.string().max(350), blocking: z.boolean().optional() });
 export type FitCheck = z.infer<typeof fitCheckSchema>;

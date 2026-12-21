@@ -191,6 +191,10 @@ export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueSce
             const museum=found.candidates.find(item=>item.category==='museum');
             if(museum){museum.name='Demo Boston history museum';museum.price={amount:18,currency:'USD',basis:'per-person',coverage:'admission-only'};}
             const base=found.candidates[0];
+            if(base&&scenario==='non-food'){
+              found.candidates.push({...base,id:'demo-gallery',sourceUrl:'https://example.invalid/fixture-gallery',name:'Demo neighbourhood art gallery',category:'gallery',price:{amount:0,currency:'USD',basis:'per-person',coverage:'admission-only'},listing:{indoor:true,reservation:'no'},hours:{...base.hours,kind:'regular',text:'Mo-Su 10:00-18:00',date:null,start:null,end:null,closed:false}});
+              found.candidates.push({...base,id:'demo-arts',sourceUrl:'https://example.invalid/fixture-arts',name:'Demo community arts centre',category:'arts-centre',price:{amount:15,currency:'USD',basis:'per-person',coverage:'admission-only'},listing:{indoor:true},hours:{...base.hours,kind:'unknown',date:null,start:null,end:null,text:null,closed:false}});
+            }
             if(base)found.candidates.push({...base,id:'demo-cafe',sourceUrl:'https://example.invalid/fixture-cafe',name:'Demo riverside café',category:'cafe',price:{amount:null,currency:null,basis:'unknown',coverage:'unknown'}});
             found.candidates=found.candidates.filter(item=>scenario!=='no-match'||item.category!=='museum');
           }
@@ -201,9 +205,15 @@ export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueSce
               timing:proposed&&'timing' in proposed?proposed.timing:undefined,found:found.candidates.length,
               ...(scenario?{message:scenario==='no-match'?'No listed history museum matched this search. Try a wider radius in Refine; your requirements stay in place.':undefined,searchNote:'Fixture data only. Quietness and novelty are not verified.',evidenceLimited:true}:{}),
               options:selectRelevantVenues((evaluatePlaces(found.candidates,found.area,search,fixture.plan.summary).ranked??[])
-                .filter(option=>option.status!=='does-not-fit'&&(!scenario||relevance.categories.includes(option.candidate.category as typeof relevance.categories[number]))),relevance)
-                .map(option=>({...option,reason:option.alternativeTo?`Optional alternative to ${option.alternativeTo}; it is a different activity.`:'A listed fixture activity; remaining checks are unresolved.'}))},
+                .filter(option=>option.status!=='does-not-fit'&&(!scenario||relevance.categories.includes(option.candidate.category as typeof relevance.categories[number])))
+                .map(option=>({...option,priceSource:scenario==='non-food'&&['gallery','arts-centre'].includes(option.candidate.category)?option.candidate.sourceUrl??undefined:undefined,regularHoursSupported:scenario==='non-food'&&option.candidate.category==='gallery'})),relevance)
+                .map(({regularHoursSupported,...option})=>({...option,reason:option.alternativeTo?`Optional alternative to ${option.alternativeTo}; it is a different activity.`:regularHoursSupported?'Regular fixture hours support the proposed window; confirm the date.':'A listed fixture activity; remaining checks are unresolved.'}))},
           };
+          if(scenario==='non-food'&&result.plan?.venues?.kind==='venues'){
+            const options=result.plan.venues.options;
+            result.plan.venues.options=options.map(option=>({...option,reason:option.candidate.category==='gallery'?'Browse art exhibitions — a creative option beyond food.':option.candidate.category==='arts-centre'?'Explore an arts centre; check workshop availability.':option.reason}));
+            const gallery=options.find(option=>option.candidate.category==='gallery');if(gallery)result.plan.venues.recommendedId=gallery.candidate.id;
+          }
           if(photoDemo&&result.plan?.venues?.kind==='venues'){
             result.plan.venues.searchNote='Photo layout fixtures only · diagnostic images are not venue photographs or evidence.';
             result.plan.venues.options=result.plan.venues.options.map((option,index)=>index>1?option:{...option,photo:{

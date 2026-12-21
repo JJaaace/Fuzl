@@ -2,7 +2,7 @@ import { moneyText, venueWindow } from '@fuzl/planning';
 import type { ChatVenueResults } from '@fuzl/planning';
 import { localClock, zoneName } from './ChatDetails';
 export type VenueOption=ChatVenueResults['options'][number];
-export const activityLabels={any:'Outing',bowling:'Bowling',cafe:'Coffee or dessert',restaurant:'Food',museum:'Museum',park:'Park'};
+export const activityLabels={any:'Outing',bowling:'Bowling',cafe:'Coffee or dessert',restaurant:'Food',museum:'Museum',park:'Park',gallery:'Art gallery','arts-centre':'Arts centre',cinema:'Cinema',arcade:'Arcade','escape-room':'Escape room',aquarium:'Aquarium',planetarium:'Planetarium',climbing:'Climbing'};
 export function whenLabel(venue:VenueOption,result:ChatVenueResults){
   const {date,start,end}=result.query;
   const window=venue.effectiveAddress&&!venue.checks.some(check=>check.kind==='address'&&check.status!=='fits')
@@ -32,7 +32,7 @@ export function shortAddress(item:VenueOption){
   return parts.slice(0,2).join(', ');
 }
 export function fitReason(item:VenueOption){
-  if(/^(Matches the activity and search area\.?|Matches the requested .+; remaining checks are below\.|Still needs checking\.?|A listed fixture activity; remaining checks are unresolved\.)$/i.test(item.reason))return '';
+  if(/^(Matches the activity and search area\.?|Matches the requested .+; remaining checks are below\.|Still needs checking\.?|A listed fixture activity; remaining checks are unresolved\.|A listed venue within the search area\.)$/i.test(item.reason))return '';
   return item.reason;
 }
 // Present the existing checks; never reinterpret unknowns as a verified fit.
@@ -43,11 +43,11 @@ export function visibleChecks(item:VenueOption){
     if(check.status==='does-not-fit')labels.push(check.kind==='budget'||check.kind==='private-budget'?'Exceeds a firm spending limit':check.kind==='timing'?'Conflicts with the required time or hours':check.kind==='travel'?'Conflicts with a firm travel check':check.kind==='booking'?'Booking unavailable for this time':check.detail);
     else if(check.kind==='address')labels.push('Address needs checking');
     else if(check.kind==='timing')labels.push(/hours|zone|DST/i.test(check.detail)?'Hours for this date not verified':'Availability still needs confirmation');
-    else if(check.kind==='booking')labels.push('Booking availability not verified');
+    else if(check.kind==='booking')labels.push(/reservation is required/i.test(check.detail)?'Reservation required · availability unknown':'Booking availability not verified');
     else if(check.kind==='budget'&&/disagree/i.test(check.detail))labels.push('Price sources disagree');
     else if(check.kind==='budget'&&/spending|budget/i.test(check.detail))labels.push('Group budget fit not verified');
     else if(check.kind==='private-budget')labels.push('Private budget fit not verified');
-    else if(check.blocking)labels.push(check.detail);
+    else if(check.blocking||/^(Indoor activity|Age restrictions)/.test(check.detail))labels.push(check.detail);
   }
   return [...new Set(labels)];
 }

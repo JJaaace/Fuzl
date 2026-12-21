@@ -28,7 +28,7 @@ test('two nearby provider records for one city are a single area; different citi
 });
 test('firm indoor preference removes park listings without claiming verified indoor access',()=>{
   const summary=emptySummary();summary.facts=[{id:'indoor',kind:'preference',description:'Something indoors is a must',subject:{kind:'group'},status:'confirmed',strength:'firm',sourceIds:[]}];
-  const intent=venueActivityIntent(summary);assert.deepEqual(intent.categories,['museum','cafe','bowling','restaurant']);
+  const intent=venueActivityIntent(summary);assert.ok(['museum','gallery','bowling','arcade','cinema'].every(category=>intent.categories.includes(category as typeof intent.categories[number])));assert.ok(!intent.categories.includes('park'));
   assert.equal(venueActivityMatch({category:'park'} as never,intent),'excluded');assert.equal(venueActivityMatch({category:'museum',name:'Fixture museum'} as never,intent),'match');
 });
 

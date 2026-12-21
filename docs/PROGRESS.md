@@ -1,3 +1,9 @@
+## Preference-first recommendation quality — December 21, 2026
+
+[Hosted receipt diagnosis, relevance and evidence changes, evaluation and coverage](RECOMMENDATION_QUALITY.md). The applied Weekend receipt preserved the flexible non-food request but an old category parser ignored it; the proximity-biased mixed pool and automatic first-card pick produced two food options. Current bounded activity-family discovery, actual constraints/relevance and exact POI evidence, explicit alternatives, evidence-based pick and applied-source reuse address that result. Hosted diagnosis was read-only; confirmed plan remains in place. 33 quality cases passed; combined 564 offline passes / 21 DB-only skips; 107 disposable DB passes; typecheck, lint, build and desktop/390px Chrome fixture checks passed. Release and live acceptance tracked separately.
+
+---
+
 ## Recommendation flow reliability — December 21, 2026
 
 [Recorded receipts, exact 503 diagnostic, fixes, integration fixtures and measurements](RECOMMENDATION_FLOW_RELIABILITY.md). Source-verified reuse of the unchanged Weekend extraction, compact activity/area resolution, bounded optional photos and honest admission evidence. 530 offline passes / 21 DB-only skips; 107 disposable DB passes; typecheck, lint, build and desktop/390px Chrome fixture success/recovery passed. Deployment and single live acceptance are tracked separately.

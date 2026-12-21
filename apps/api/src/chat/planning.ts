@@ -1,9 +1,10 @@
+import { venueActivityIntent } from '@fuzl/planning';
 import { enrichVenuePhotos } from '../places/photos.js';
 import { readChatImage } from './vision.js';
 import { selectSuggestion } from './suggestion.js';
 import {makeConversationPlan} from '../extraction/planner.js';
 import { PlaceStore } from '../places/store.js';
-import { chatVenueProvider, compareVenues, discoverChatVenues, futureWindow, preferredVenueCategories } from './venues.js';
+import { chatVenueProvider, compareVenues, discoverChatVenues, futureWindow, conflictingPublicBudgets } from './venues.js';
 import type { ChatVenueProvider } from './venues.js';
 import { proposalWindow, normalizeNativeMeaning, analysisResponseSchema, answerRecordedPlan, assessIdeaOptions, chatPlanResultSchema, emptySummary, ideaChoices, manualPlaces, savedSummarySchema, summaryReferencesValid, localParts, suggestVenueTime, venueDateHints } from '@fuzl/planning';
 import type { AnalysisRequest, AnalysisResponse, PlanningSummary, PlanningFact, ChatRequestInput } from '@fuzl/planning';
@@ -77,6 +78,8 @@ export class ChatPlanner{
     const timings:Record<string,number>={begin:Math.round(performance.now()-began)};
     let phase='context',phaseAt=performance.now(),aiCalls=0,areaCalls=0,venueCalls=0,extractionReused=false;
     let usage:AnalysisResponse['metrics']|undefined;
+    let discoveryCounts:Extract<import('@fuzl/planning').PlaceDiscovery,{area:unknown}>['discoveryCounts'];
+    let detailCalls=0;
     let extractionBytes:number|undefined,photoMetadataCalls=0,geoProvider:ChatVenueProvider|null=null,geoAtStart=0;
     let outcome='failed';
     const mark=(next:string)=>{timings[phase]=(timings[phase]??0)+Math.round(performance.now()-phaseAt);phase=next;phaseAt=performance.now();};
@@ -104,7 +107,17 @@ export class ChatPlanner{
       const namedArea=requestedArea?parseUsArea(requestedArea):null;
       if(input.venueIntent&&!input.venueIntent.area&&namedArea?.city&&!namedArea.state){
         const earlier=await this.store.db.chatRequest.findMany({where:{threadId:id,memberId:snapshot.me.id,kind:'plan',state:'ready',contentVersion:snapshot.job.contentVersion,sharedVersion:snapshot.job.sharedVersion,sessionRevision:snapshot.sessionRevision},orderBy:{createdAt:'desc'},take:8});
-        requestedArea=earlier.map(row=>previousAreaChoice(namedArea.city!,row,digest)).find(value=>value!==null)??requestedArea;
+        let recordedArea=earlier.map(row=>previousAreaChoice(namedArea.city!,row,digest)).find(value=>value!==null);
+        if(!recordedArea){
+          // Applying a comparison increments the planning revision, even if
+          // the eligible messages are identical. Reuse the previously chosen
+          // state only for the same current source versions and same city.
+          const applied=await this.store.db.chatRequest.findMany({where:{threadId:id,kind:'plan',state:'applied'},orderBy:{createdAt:'desc'},take:8});
+          const versions=context.lines.map(line=>({id:line.messageId,version:snapshot.messages.find(m=>m.id===line.messageId)!.changeVersion}));
+          const known=applied.filter(row=>JSON.stringify(row.sourceVersions)===JSON.stringify(versions)).map(row=>previousAreaChoice(namedArea.city!,row,digest)).filter((area):area is string=>!!area);
+          if(new Set(known.map(area=>parseUsArea(area)?.state)).size===1)recordedArea=known[0];
+        }
+        requestedArea=recordedArea??requestedArea;
       }
       const intent=input.venueIntent?chatVenueIntentSchema.safeParse({...input.venueIntent,area:requestedArea}):null;
       if(intent&&!intent.success){
@@ -178,7 +191,18 @@ export class ChatPlanner{
       let response:AnalysisResponse|null=null;
       let restored:PlanningSummary|null=null;
       if(context.lines.length){
-        const previous=await this.store.db.chatRequest.findMany({where:{threadId:id,kind:'plan',...(explicitIntent?{id:{not:input.requestId},state:{in:['ready','failed']}}:{id:input.retryOf??input.requestId,state:'failed',memberId:snapshot.me.id}),contentVersion:snapshot.job.contentVersion,sharedVersion:snapshot.job.sharedVersion,sessionRevision:snapshot.sessionRevision,contextHash:baseline.version},orderBy:{createdAt:'desc'},take:8});
+        // An explicit application has already committed these source-linked
+        // facts. Its single revision increment does not require re-extracting
+        // identical messages, provided calendar interpretation is unchanged.
+        const applied=explicitIntent&&referenceDate&&zone&&!input.referenceDate&&snapshot.thread.sharedVersion>0?
+          await this.store.db.chatRequest.findFirst({where:{threadId:id,kind:'plan',state:'applied',contentVersion:snapshot.job.contentVersion-1,sharedVersion:snapshot.job.sharedVersion-1,sessionRevision:snapshot.sessionRevision-1},orderBy:{createdAt:'desc'}}):null;
+        if(applied&&JSON.stringify(applied.sourceVersions)===JSON.stringify(sourceVersions)&&previouslyShared.facts.length&&referenceDate&&zone){
+          const before=localParts(applied.createdAt.getTime(),zone).date;
+          const schedules=previouslyShared.facts.filter(f=>f.kind==='schedule');
+          const stable=before===referenceDate||schedules.length>0&&schedules.every(f=>{const old=venueDateHints(f,previouslyShared,before),fresh=venueDateHints(f,previouslyShared,referenceDate);return old.length>0&&JSON.stringify(old)===JSON.stringify(fresh);});
+          if(stable)extractionReused=true;
+        }
+        const previous=extractionReused?[]:await this.store.db.chatRequest.findMany({where:{threadId:id,kind:'plan',...(explicitIntent?{id:{not:input.requestId},state:{in:['ready','failed']}}:{id:input.retryOf??input.requestId,state:'failed',memberId:snapshot.me.id}),contentVersion:snapshot.job.contentVersion,sharedVersion:snapshot.job.sharedVersion,sessionRevision:snapshot.sessionRevision,contextHash:baseline.version},orderBy:{createdAt:'desc'},take:8});
         for(const row of previous){
           const versions=row.sourceVersions as {id:string;version:number}[];
           if(!Array.isArray(versions)||versions.length!==sourceVersions.length||sourceVersions.some((source,index)=>source.id!==versions[index]?.id||source.version!==versions[index]?.version))continue;
@@ -202,7 +226,7 @@ export class ChatPlanner{
             if(candidate&&stableDay){restored=candidate;extractionReused=true;break;}
           }
         }
-        if(!response&&!restored){
+        if(!response&&!restored&&!extractionReused){
           checkDevLimit();this.total++;this.attempts.push({at:time,member:snapshot.me.id});aiCalls++;
           response=analysisResponseSchema.parse(await this.extract(extractionInput,AbortSignal.any([signal,AbortSignal.timeout(explicitIntent?30000:40000)])));
           usage=response.metrics;extractionBytes=Buffer.byteLength(JSON.stringify(response.summary));
@@ -224,10 +248,12 @@ export class ChatPlanner{
           summary:shared,suggestions:[],usedMessages:context.lines.length,followUp:chosen.message,venues:{kind:'choose-time',...chosen},
         }),...(reusableExtraction?{extraction:reusableExtraction,extractionReferenceDate}:{})},evidence);
         stage = 'venue_discovery';mark('discovery');
-        const categories=preferredVenueCategories(shared);
+        const activityIntent=venueActivityIntent(shared);
+        const categories=conflictingPublicBudgets(shared)?[]:activityIntent.categories;
         if(categories.length)venueCalls++;
-        discovery=categories.length?await provider?.searchResolved?.(resolved.area,chosen.query,AbortSignal.any([signal,AbortSignal.timeout(6500)]),categories)??null:{area:resolved.area,candidates:[]};
+        discovery=categories.length?await provider?.searchResolved?.(resolved.area,chosen.query,AbortSignal.any([signal,AbortSignal.timeout(6500)]),categories,activityIntent.preferred.flatMap(request=>request.categories))??null:{area:resolved.area,candidates:[]};
         if(!discovery)throw new ExtractionError(503,'places_unconfigured','Venue search is unavailable.');
+        discoveryCounts=discovery.discoveryCounts;
         query=chosen.query;
         timing=chosen.timing;timingNote=chosen.timingNote;
       }
@@ -237,9 +263,29 @@ export class ChatPlanner{
         const checking=reconcileNativeSchedules(mergeNativeSummary(privateSummary,bound.summary),evidence,snapshot.messages,referenceDate??localParts(time,'UTC').date);
         const owned=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
           {summary:checking,sessionRevision:snapshot.sessionRevision,query});
-        const compared={...compareVenues(discovery.area,discovery.candidates,query,owned,checking,this.now(),undefined,timing,shared),...(timingNote?{timingNote}:{})};
+        let comparison=compareVenues(discovery.area,discovery.candidates,query,owned,checking,this.now(),undefined,timing,shared);
+        const detailBudget=Math.min(1500,Math.max(0,42000-(performance.now()-began)));
+        if(provider?.enrichListing&&detailBudget>100&&comparison.options.length){
+          // Enrich only the initial top three, concurrently, then compare the
+          // full pool again. An optional detail failure keeps the original.
+          mark('listing_details');
+          const detailSignal=AbortSignal.any([signal,AbortSignal.timeout(Math.round(detailBudget))]);
+          const candidates=comparison.options.filter(option=>!option.priceSource||option.candidate.hours.kind==='unknown'||!option.candidate.providerIdentity?.wikidata);
+          const enriched=new Map<string,typeof discovery.candidates[number]>();
+          const work=Promise.allSettled(candidates.map(async option=>{
+            detailCalls++;const original=discovery.candidates.find(candidate=>candidate.id===option.candidate.id)!;
+            const candidate=await provider.enrichListing!(original,detailSignal);
+            if(!detailSignal.aborted)enriched.set(candidate.id,candidate);
+          }));
+          let stop:()=>void=()=>{};
+          const deadline=new Promise<void>(resolve=>{stop=resolve;detailSignal.addEventListener('abort',stop,{once:true});if(detailSignal.aborted)stop();});
+          await Promise.race([work,deadline]);detailSignal.removeEventListener('abort',stop);
+          signal.throwIfAborted();
+          if(enriched.size)comparison=compareVenues(discovery.area,discovery.candidates.map(candidate=>enriched.get(candidate.id)??candidate),query,owned,checking,this.now(),undefined,timing,shared);
+        }
+        const compared={...comparison,...(timingNote?{timingNote}:{}),...(discovery.partial?{partialDiscovery:true}:{})};
         mark('enrichment_and_revision');
-        const photoSignal=AbortSignal.any([signal,AbortSignal.timeout(2000)]);
+        const photoSignal=AbortSignal.any([signal,AbortSignal.timeout(Math.max(1,Math.min(2000,Math.round(43500-(performance.now()-began)))))]);
         const photoWork=this.photos(compared,provider?.photoIdentity?.bind(provider),photoSignal,()=>{photoMetadataCalls++;}).catch(()=>compared);
         // Independent optional photo work runs alongside the final mandatory
         // private-context read. An uncancellable photo promise cannot hold cards.
@@ -302,7 +348,7 @@ export class ChatPlanner{
       },retryable?(upstream===503?'Gemini is temporarily unavailable. Your chat and plan are safe.':'Fuzl couldn’t get a response just now. Your chat and plan are safe.'):failure.message).catch(()=>{});
       throw failure;
     }
-    finally{mark('done');if(input.kind==='plan'&&(process.env.NODE_ENV==='production'||process.env.FUZL_FLOW_MEASURE==='true'))console.info(JSON.stringify({event:'chat_plan_flow',requestId:input.requestId,outcome,totalMs:Math.round(performance.now()-began),timings,aiCalls,areaCalls,venueCalls,geoapifyHttpRequests:geoProvider?.httpRequests===undefined?null:geoProvider.httpRequests-geoAtStart,photoMetadataCalls,extractionReused,...(usage?{usage,extractionBytes}:{})}));if(process.env.NODE_ENV==='production')await this.store.db.aiRequestLease.updateMany({where:{id:input.requestId},data:{expiresAt:new Date(this.now())}}).catch(()=>{});outer.removeEventListener('abort',abort);this.running.delete(input.requestId);}
+    finally{mark('done');if(input.kind==='plan'&&(process.env.NODE_ENV==='production'||process.env.FUZL_FLOW_MEASURE==='true'))console.info(JSON.stringify({event:'chat_plan_flow',requestId:input.requestId,outcome,totalMs:Math.round(performance.now()-began),timings,aiCalls,areaCalls,venueCalls,geoapifyHttpRequests:geoProvider?.httpRequests===undefined?null:geoProvider.httpRequests-geoAtStart,photoMetadataCalls,detailCalls,extractionReused,discoveryCounts,...(usage?{usage,extractionBytes}:{})}));if(process.env.NODE_ENV==='production')await this.store.db.aiRequestLease.updateMany({where:{id:input.requestId},data:{expiresAt:new Date(this.now())}}).catch(()=>{});outer.removeEventListener('abort',abort);this.running.delete(input.requestId);}
   }
   async cancel(actor:ChatActor,id:string,requestId:string){if(await this.store.fail(actor,id,requestId,true))this.running.get(requestId)?.abort();}
 }

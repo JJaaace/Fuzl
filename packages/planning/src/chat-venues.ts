@@ -81,7 +81,7 @@ const venueOption = assessedPlaceSchema.extend({
   photo: venuePhotoSchema.optional(),
   priceSource: sourceLinkSchema.optional(),
   visitor: z.strictObject({address:z.string().max(300),url:sourceLinkSchema,checkedOn:localDateSchema}).optional(),
-  postedHours:z.strictObject({start:clockSchema,end:clockSchema,timeZone:zoneSchema,url:sourceLinkSchema}).optional(),
+  postedHours:z.strictObject({start:clockSchema,end:clockSchema,timeZone:zoneSchema,url:sourceLinkSchema,date:localDateSchema.optional(),checkedOn:localDateSchema.optional()}).optional(),
 }).refine(option=>{const venue=option.photo?.match?.venue,c=option.candidate;return !venue||venue.id===c.id&&venue.name===c.name&&venue.address===c.address&&venue.lat===c.lat&&venue.lon===c.lon;},{path:['photo','match'],message:'The photo must match this venue snapshot.'});
 export const availabilityReviewSchema=z.array(z.strictObject({
   factId:z.string().min(1).max(80),participantId:z.string().min(1).max(80).nullable(),
@@ -96,6 +96,9 @@ export const chatVenueComparisonSchema = z.discriminatedUnion('kind', [
     timeZone: zoneSchema, options: z.array(venueOption).max(3), found: z.number().int().nonnegative().max(20),
     timing: z.enum(['default', 'conversation', 'organizer']).optional(),timingNote:z.string().max(200).optional(),
     evidenceLimited: z.boolean().optional(),
+    recommendedId: chatVenueIdSchema.optional(),
+    partialDiscovery: z.boolean().optional(),
+    review: z.enum(['budget','activity']).optional(),
     message: z.string().max(250).optional(),
     searchNote: z.string().max(250).optional(),
     selected: chatVenueIdSchema.optional(),

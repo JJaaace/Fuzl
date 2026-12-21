@@ -13,7 +13,7 @@ export const weekendMessages = [
   [1, 'I can only spend $20.'],
   [0, 'At most 30 minutes driving.'],
   [1, 'At most 30 minutes driving for me too.'],
-  [1, 'Somewhere quiet, open to ideas.'],
+  [1, 'Maybe something different from just getting food.'],
 ] as const;
 export const weekendNow = Date.parse('2026-12-21T01:07:05.381Z');
 
@@ -35,7 +35,7 @@ export function weekendProviderOutput(input: AnalysisRequest, startTime: string 
     {...meta(1,['q6']),id:'budget-two',kind:'budget',amount:20,currency:null},
     {...meta(0,['q7']),id:'travel-one',kind:'travel',maxMinutes:30,mode:'Driving',comparison:'at-most'},
     {...meta(1,['q8']),id:'travel-two',kind:'travel',maxMinutes:30,mode:'Driving',comparison:'at-most'},
-    {...meta(1,['q9']),id:'preference',kind:'preference',description:'Somewhere quiet, open to ideas',strength:'flexible'},
+    {...meta(1,['q9']),id:'preference',kind:'activity',description:'Something different from just getting food',strength:'flexible',status:'tentative'},
   ];
   return {participants,speakers,sources,questions:[],facts:facts.map(fact=>({
     fact,scope:'current' as const,uncertainty:'Review the source.',supersedes:[],

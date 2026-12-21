@@ -53,7 +53,7 @@ export default function ChatPlanPanel({revealRequestId,thread,client,proposal,on
   return <PlanExperience fresh={revealRequestId===current?.id} active={active??true} optionsKey={!hasIssue&&comparison?.kind==='venues'&&comparison.options.length&&!comparison.selected?`${thread.id}:${current!.id}`:undefined}><div className="chat-plan-editor" data-venues={current?.plan?.venues?.kind==='venues'||!!selected} onInputCapture={()=>{edits.current++;}}>
     {selected&&selectedRequestId?<details className="chat-current-plan"><summary><span className="plan-ticket-stub"><Icon name="check"/><span>Locked</span></span><div><span>Current plan</span><strong>{selected.options.find(option=>option.candidate.id===selected.selected)?.candidate.name}</strong><small>Confirmed · Nothing booked</small></div><span className="plan-ticket-view">View plan →</span></summary>
       {owner&&<button className="quiet" disabled={busy||!!working} onClick={()=>{setMessage('');setRemoval({id:newRecordId(),requestId:selectedRequestId,sharedVersion:thread.sharedVersion,contentVersion:thread.contentVersion});}}>Remove current plan</button>}
-      <ChatVenueCards key={selectedRequestId} comparison={selected} thread={thread} client={client} requestId={selectedRequestId} active={active}/></details>:
+      <ChatVenueCards demo={demo} key={selectedRequestId} comparison={selected} thread={thread} client={client} requestId={selectedRequestId} active={active}/></details>:
       hasShared&&<PlanCard thread={thread} summary={thread.sharedSummary} plan={applied} applied/>}
     {owner&&hasShared&&!selected&&appliedRequest&&<button className="quiet" disabled={busy||!!working} onClick={()=>setRemoval({id:newRecordId(),requestId:appliedRequest.id,sharedVersion:thread.sharedVersion,contentVersion:thread.contentVersion})}>Remove current plan</button>}
     {removal&&<RemovePlanDialog busy={busy} error={message} onCancel={()=>{if(!busy)setRemoval(null);}} onConfirm={()=>{
@@ -73,7 +73,7 @@ export default function ChatPlanPanel({revealRequestId,thread,client,proposal,on
     {current?.plan?.venues?.kind==='choose-time'&&<section className="chat-venue-compare oasis-empty-state"><h2 tabIndex={-1}>Choose a time</h2>
       <p>{current.plan.venues.message}</p>{current.plan.venues.availability&&<AvailabilityConflict items={current.plan.venues.availability} thread={thread} onPeople={onPeople} onChat={onChat}/>}{alternative&&onRefine&&<button onClick={()=>onRefine(undefined,alternative)}>Review {alternative.date} at {alternative.start}</button>}{onRefine&&<button onClick={()=>onRefine()} className={current.plan.venues.availability?.length?'quiet':'primary'}>Refine date and time</button>}
     </section>}
-    {current&&comparison?.kind==='venues'&&<ChatVenueCards key={current.id} comparison={comparison}
+    {current&&comparison?.kind==='venues'&&<ChatVenueCards demo={demo} key={current.id} comparison={comparison}
       thread={thread} client={client} requestId={current.id} active={active} newOptions={!!selected} onPeople={onPeople} onChat={onChat} onSearch={onRefine?()=>onRefine(comparison.query):undefined} onChoose={owner?id=>review(false,id):undefined}/>}
     {current?.plan&&!current.plan.venues&&<PlanCard thread={thread} summary={working?.requestId===current.id?working.summary:current.plan.summary} plan={current.plan}>
       {owner?(working?.requestId!==current.id&&<button className="primary" onClick={()=>review()}>{current.plan.proposal?'Review suggestion':'Review facts'}</button>):<p>Waiting for organizer review</p>}

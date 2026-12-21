@@ -1,5 +1,5 @@
 import { normalizeChatImage } from './images.js';
-import { firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure, overMaximum, providerAdmissionSource, routeConflicts, venueEvidence, venueRouteTargets } from './venues.js';
+import { firmVenueActivityConflict, firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure, overMaximum, providerAdmissionSource, routeConflicts, venueEvidence, venueRouteTargets } from './venues.js';
 import type { ChatRoutes } from './venues.js';
 import { loadPlaceContext } from '../places/store.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -583,7 +583,7 @@ export class ChatStore {
       const check = assessPlaces([option.candidate], venues.area, venues.query, checking, latestContext.privateSpending,
         latestContext.memories, latestContext.visitHistory, latestContext.participation, latestContext.travel).ranked?.[0];
       const people = t.members.filter(member => this.active(member));
-      if (!check || check.status === 'does-not-fit' || firmBudgetConflict(option.candidate, checking) || firmStartConflict(venues.query, checking) || knownVenueClosure(option.candidate,venues.query,this.now()) ||
+      if (!check || check.status === 'does-not-fit' || firmBudgetConflict(option.candidate, checking) || firmVenueActivityConflict(option.candidate,checking,!!venueEvidence(option.candidate,this.now())?.historyMuseum) || firmStartConflict(venues.query, checking) || knownVenueClosure(option.candidate,venues.query,this.now()) ||
         latestContext.privateSpending.some(limit=>limit.state==='known'&&overMaximum(option.candidate,limit)) ||
         routeConflicts(option.candidate.id, checking, liveRoutes(receipt,this.now()), people) ||
         routeConflicts(option.candidate.id, result.plan.summary, liveRoutes(receipt,this.now()), people)) {

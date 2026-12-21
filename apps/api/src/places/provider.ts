@@ -1,10 +1,33 @@
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
-import { candidateSchema, placeSourceIdentitySchema, osmIdentitySchema, unknownHours, unknownPrice, normalizePlaceName, parseUsArea, usState, zoneSchema, straightLineKm } from '@fuzl/planning';
+import { candidateSchema, placeSourceIdentitySchema, osmIdentitySchema, unknownHours, unknownPrice, normalizePlaceName, parseUsArea, usState, zoneSchema, straightLineKm, sourceLinkSchema, venueListingSchema } from '@fuzl/planning';
 import type { AreaChoice, ChatTravelMode, PlaceCandidate, PlaceQuery, PlaceDiscovery, RouteOrigin, PhotoIdentity } from '@fuzl/planning';
 import { ExtractionError } from '../extraction/errors.js';
 export interface VenueProvider { search(query: Pick<PlaceQuery, 'area' | 'radiusKm' | 'category' | 'resolutionId'>, signal: AbortSignal): Promise<PlaceDiscovery> }
-const categories = { any: 'leisure.park,entertainment.museum,catering.restaurant,catering.cafe,entertainment.bowling_alley', park: 'leisure.park', museum: 'entertainment.museum', restaurant: 'catering.restaurant', cafe: 'catering.cafe', bowling: 'entertainment.bowling_alley' };
+const categories = {
+  park:'leisure.park', museum:'entertainment.museum', restaurant:'catering.restaurant', cafe:'catering.cafe',
+  bowling:'entertainment.bowling_alley', gallery:'entertainment.culture.gallery', 'arts-centre':'entertainment.culture.arts_centre',
+  cinema:'entertainment.cinema', arcade:'entertainment.amusement_arcade', 'escape-room':'entertainment.escape_game',
+  aquarium:'entertainment.aquarium', planetarium:'entertainment.planetarium', climbing:'entertainment.activity_park.climbing',
+} satisfies Record<Exclude<PlaceQuery['category'],'any'>,string>;
+type Activity=keyof typeof categories;
+const families:Activity[][]=[['museum','gallery','arts-centre','aquarium','planetarium'],['bowling','arcade','escape-room','climbing'],['cinema','park'],['cafe','restaurant']];
+// Reserve separate result slots for activity families, so a dense cluster of
+// nearby restaurants cannot crowd out every attraction. At most 4 calls / 20 rows.
+export function discoveryBatches(query:Pick<PlaceQuery,'category'>,ideas:readonly Activity[],focus:readonly Activity[]=[]){
+  if(query.category!=='any')return [{types:[query.category],limit:20}];
+  const allowed=[...new Set(ideas.length?ideas:Object.keys(categories) as Activity[])];
+  if(!ideas.length)return [{types:allowed,limit:20}]; // legacy Places entry point
+  const preferred=allowed.filter(type=>focus.includes(type));
+  const remainder=allowed.filter(type=>!preferred.includes(type));
+  let groups=families.map(family=>remainder.filter(type=>family.includes(type))).filter(group=>group.length);
+  if(preferred.length){
+    if(groups.length===4)groups=[...groups.slice(0,2),[...groups[2],...groups[3]]];
+    groups=[preferred,...groups];
+  }
+  return groups.map((types,index)=>({types,limit:Math.floor(20/groups.length)+(index<20%groups.length?1:0)}));
+}
+
 const upstream = () => new ExtractionError(502, 'places_invalid_response', 'The venue provider returned unsupported location or place data. No demo results were substituted.');
 const placeProperties = z.object({ datasource:z.unknown().optional(),wiki_and_media:z.unknown().optional(), place_id: z.string().min(1).max(300), name: z.string().min(1).max(160), formatted: z.string().max(300).nullish(), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), categories: z.array(z.string()).optional(), city: z.string().max(100).nullish(), town: z.string().max(100).nullish(), village: z.string().max(100).nullish(), municipality: z.string().max(100).nullish(), state: z.string().max(100).nullish(), state_code: z.string().max(100).nullish(), timezone: z.object({ name: z.string() }).nullish() });
 const geoResult = z.object({ formatted: z.string().min(1).max(300), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), country_code: z.literal('us'), result_type: z.enum(['unknown', 'amenity', 'building', 'street', 'suburb', 'district', 'postcode', 'city', 'county', 'state', 'country']), place_id: z.string().max(300).optional(), city: z.string().nullish(), town: z.string().nullish(), village: z.string().nullish(), municipality: z.string().nullish(), suburb: z.string().nullish(), district: z.string().nullish(), name: z.string().nullish(), state: z.string().nullish(), state_code: z.string().nullish(), postcode: z.string().nullish(), timezone: z.object({ name: z.string() }).nullish() });
@@ -80,9 +103,10 @@ export class GeoapifyProvider implements VenueProvider {
     const area = { label: selected.label, lat: selected.lat, lon: selected.lon, city: selected.city, state: selected.state, postcode: selected.postcode, timeZone: selected.timeZone };
     return { area };
   }
-  async photoIdentity(candidate:PlaceCandidate,signal:AbortSignal):Promise<PhotoIdentity|null>{
+  private detailResults=new Map<string,{expires:number;value:Promise<z.infer<typeof placeProperties>|null>}>();
+  private detailKey(candidate:PlaceCandidate){return JSON.stringify([candidate.id,candidate.name,candidate.address,candidate.lat,candidate.lon,candidate.providerIdentity?.type,candidate.providerIdentity?.id]);}
+  private async matchedDetails(candidate:PlaceCandidate,signal:AbortSignal){
     if(candidate.source!=='geoapify'||!candidate.address||candidate.lat===null||candidate.lon===null)return null;
-    if(candidate.providerIdentity?.wikidata)return osmIdentitySchema.parse(candidate.providerIdentity);
     const url=new URL('https://api.geoapify.com/v2/place-details');
     url.searchParams.set('apiKey',this.key);url.searchParams.set('features','details');
     const original=candidate.providerIdentity;
@@ -94,12 +118,53 @@ export class GeoapifyProvider implements VenueProvider {
       const p=placeProperties.extend({feature_type:z.literal('details')}).safeParse(feature.properties);
       if(!p.success)return [];
       const identity=sourceIdentity(p.data);
-      if(!identity?.wikidata||(original?identity.id!==original.id||identity.type!==original.type:p.data.place_id!==candidate.id)||
+      if(!identity||(original?identity.id!==original.id||identity.type!==original.type:p.data.place_id!==candidate.id)||
         normalizePlaceName(p.data.name)!==normalizePlaceName(candidate.name)||normalizePlaceName(p.data.formatted??'')!==normalizePlaceName(candidate.address!)||
         Math.abs(p.data.lat-candidate.lat!)>.0002||Math.abs(p.data.lon-candidate.lon!)>.0002)return [];
-      return [osmIdentitySchema.parse(identity)];
+      return [p.data];
     });
     return matches.length===1?matches[0]:null;
+  }
+  async enrichListing(candidate:PlaceCandidate,signal:AbortSignal):Promise<PlaceCandidate>{
+    const key=this.detailKey(candidate),cached=this.detailResults.get(key);
+    const value=cached&&cached.expires>this.now()?cached.value:this.matchedDetails(candidate,signal).catch(()=>null);
+    if(this.detailResults.size>=20)this.detailResults.delete(this.detailResults.keys().next().value!);
+    this.detailResults.set(key,{expires:this.now()+120000,value});
+    const details=await value;
+    if(!details||signal.aborted)return candidate;
+    const identity=sourceIdentity(details);
+    const tags=z.object({sourcename:z.literal('openstreetmap'),raw:z.record(z.string(),z.unknown())}).safeParse(details.datasource);
+    if(!identity||!tags.success)return candidate;
+    const raw=tags.data.raw,extra=readListingDetails(raw),listing={...candidate.listing};
+    const conflicts=new Set<string>(candidate.listing?.conflicts??[]);
+    for(const [name,value] of Object.entries(extra??{})){
+      if(name==='conflicts')continue;
+      const old=listing[name as keyof typeof listing];
+      if(old!==undefined&&old!==value){conflicts.add(name);delete listing[name as keyof typeof listing];}
+      else if(!conflicts.has(name))Object.assign(listing,{[name]:value});
+    }
+    let price=candidate.price,hours=candidate.hours;
+    const admission=!['any','cafe','restaurant'].includes(candidate.category)?readAdmission(raw):null;
+    if(admission){
+      if(price.amount!==null&&(price.amount!==admission.amount||price.currency!==admission.currency)){conflicts.add('price');price=unknownPrice;}
+      else if(!conflicts.has('price')&&price.amount===null)price={...admission,basis:'per-person',coverage:'admission-only'};
+    }else if(price.amount!==null&&(raw.fee!==undefined||raw.charge!==undefined)){conflicts.add('price');price=unknownPrice;}
+    if(typeof raw.opening_hours==='string'&&raw.opening_hours.trim()&&raw.opening_hours.length<=300&&candidate.timeZone){
+      if(hours.text&&hours.text!==raw.opening_hours){conflicts.add('hours');hours=unknownHours;}
+      else if(!conflicts.has('hours')&&hours.kind==='unknown')hours={...unknownHours,kind:'regular',text:raw.opening_hours,timeZone:candidate.timeZone};
+    }
+    const sourceUrl=`https://www.openstreetmap.org/${({n:'node',w:'way',r:'relation'} as const)[identity.type]}/${identity.id}`;
+    const result=candidateSchema.parse({...candidate,providerIdentity:identity,sourceUrl,price,hours,listing:{...listing,...(conflicts.size?{conflicts:[...conflicts]}:{})}});
+    this.detailResults.set(this.detailKey(result),{expires:this.now()+120000,value});
+    return result;
+  }
+  async photoIdentity(candidate:PlaceCandidate,signal:AbortSignal):Promise<PhotoIdentity|null>{
+    if(candidate.source!=='geoapify'||!candidate.address||candidate.lat===null||candidate.lon===null)return null;
+    if(candidate.providerIdentity?.wikidata)return osmIdentitySchema.parse(candidate.providerIdentity);
+    const cached=this.detailResults.get(this.detailKey(candidate));
+    const p=cached&&cached.expires>this.now()?await cached.value:await this.matchedDetails(candidate,signal);
+    const identity=p&&sourceIdentity(p);
+    return identity?.wikidata?osmIdentitySchema.parse(identity):null;
   }
   async driveTimes(zip: string, targets: { lat: number; lon: number }[], signal: AbortSignal, mode:ChatTravelMode='drive'): Promise<(number | null)[]> {
     if (!/^\d{5}$/.test(zip) || targets.length < 1 || targets.length > 3) throw new ExtractionError(400, 'route_input', 'Enter a five-digit starting ZIP for up to three venues.');
@@ -158,32 +223,66 @@ export class GeoapifyProvider implements VenueProvider {
     if ('choices' in resolved) return resolved;
     return this.searchResolved(resolved.area,query,signal);
   }
-  async searchResolved(area: import('@fuzl/planning').PlaceArea, query: Pick<PlaceQuery,'radiusKm'|'category'>, signal: AbortSignal, ideas:readonly Exclude<PlaceQuery['category'],'any'>[] = []) {
+  async searchResolved(area: import('@fuzl/planning').PlaceArea, query: Pick<PlaceQuery,'radiusKm'|'category'>, signal: AbortSignal, ideas:readonly Activity[] = [],focus:readonly Activity[]=[]):Promise<Extract<PlaceDiscovery,{area:unknown}>>{
+    const batches=discoveryBatches(query,ideas,focus);
+    const results=await Promise.allSettled(batches.map(batch=>this.searchBatch(area,query.radiusKm,batch,signal)));
+    const successes=results.flatMap(result=>result.status==='fulfilled'?[result.value]:[]);
+    if(!successes.length)throw (results.find(result=>result.status==='rejected') as PromiseRejectedResult).reason;
+    const candidates=new Map<string,PlaceCandidate>();
+    for(const candidate of successes.flat())if(!candidates.has(candidate.id))candidates.set(candidate.id,candidate);
+    return {area,candidates:[...candidates.values()],partial:successes.length!==batches.length,
+      discoveryCounts:batches.map((batch,i)=>({categories:batch.types,limit:batch.limit,returned:results[i].status==='fulfilled'?results[i].value.length:null}))};
+  }
+  private async searchBatch(area:import('@fuzl/planning').PlaceArea,radiusKm:number,batch:{types:Activity[];limit:number},signal:AbortSignal){
     const url = new URL('https://api.geoapify.com/v2/places');
-    const types=query.category==='any'&&ideas.length?ideas.map(type=>categories[type]).join(','):categories[query.category];
-    url.searchParams.set('apiKey', this.key); url.searchParams.set('categories', types); url.searchParams.set('limit', '20'); url.searchParams.set('filter', `circle:${area.lon},${area.lat},${query.radiusKm * 1000}|countrycode:us`); url.searchParams.set('bias', `proximity:${area.lon},${area.lat}`);
-    const data = z.object({ features: z.array(z.object({ properties: z.unknown() })).max(20) }).safeParse(await this.json(url, signal));
+    url.searchParams.set('apiKey', this.key);url.searchParams.set('categories',batch.types.map(type=>categories[type]).join(','));url.searchParams.set('limit',String(batch.limit));url.searchParams.set('filter', `circle:${area.lon},${area.lat},${radiusKm * 1000}|countrycode:us`);url.searchParams.set('bias', `proximity:${area.lon},${area.lat}`);
+    const data = z.object({ features: z.array(z.object({ properties: z.unknown() })).max(batch.limit) }).safeParse(await this.json(url, signal));
     if (!data.success) throw upstream();
     const retrievedAt = new Date(this.now()).toISOString();
     const candidates: PlaceCandidate[] = [];
     for (const feature of data.data.features) {
-      // Unnamed POIs are not useful cards; malformed named records fail the search.
       if (typeof feature.properties === 'object' && feature.properties !== null && (!('name' in feature.properties) || feature.properties.name === null || feature.properties.name === '')) continue;
       const parsed = placeProperties.safeParse(feature.properties);
       if (!parsed.success) throw upstream();
       const p = parsed.data;
-      const category = (Object.keys(categories) as (keyof typeof categories)[]).find(k => k !== 'any' && p.categories?.some(c => c === categories[k] || c.startsWith(categories[k] + '.'))) ?? 'any';
+      // Prefer the requested exact activity when a POI carries several tags.
+      const matching=(Object.keys(categories) as Activity[]).filter(k=>p.categories?.some(c=>c===categories[k]||c.startsWith(categories[k]+'.')));
+      const category:PlaceCandidate['category']=batch.types.find(type=>matching.includes(type))??matching.at(0)??'any';
       const identity=sourceIdentity(p);
       const tags=z.object({sourcename:z.literal('openstreetmap'),raw:z.record(z.string(),z.unknown())}).safeParse(p.datasource);
-      const raw=tags.success?tags.data.raw:null;
-      // A free-entry tag on the exact attraction is admission evidence only.
-      // It never establishes meal, equipment, parking, ticket or total costs.
-      const freeEntry=!!identity&&['museum','park'].includes(category)&&raw?.fee==='no'&&
-        !Object.keys(raw).some(key=>key==='charge'||key.startsWith('fee:')||key.startsWith('charge:'));
-      const price=freeEntry?{amount:0,currency:'USD',basis:'per-person' as const,coverage:'admission-only' as const}:unknownPrice;
+      const raw=identity&&tags.success?tags.data.raw:null;
       const itemUrl=identity&&`https://www.openstreetmap.org/${({n:'node',w:'way',r:'relation'} as const)[identity.type]}/${identity.id}`;
-      candidates.push(candidateSchema.parse({ ...(identity?{providerIdentity:identity}:{}),id: p.place_id, name: p.name, address: p.formatted ?? null, lat: p.lat, lon: p.lon, category, source: 'geoapify', sourceUrl: freeEntry&&itemUrl?itemUrl:`https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`, retrievedAt, price, hours: unknownHours, city: p.city ?? p.town ?? p.village ?? p.municipality ?? null, state: p.state_code ?? p.state ?? null, timeZone: zoneSchema.safeParse(p.timezone?.name).success ? p.timezone!.name : null }));
+      const timeZone=zoneSchema.safeParse(p.timezone?.name).success?p.timezone!.name:null;
+      const listing=raw?readListingDetails(raw):undefined;
+      // Conditional charges, group/time units, ambiguous fees and food prices
+      // are never converted to per-person admission. No listing proves total.
+      const admission=raw&&category!=='any'&&!['cafe','restaurant'].includes(category)?readAdmission(raw):null;
+      const price=admission===null?unknownPrice:{amount:admission.amount,currency:admission.currency,basis:'per-person' as const,coverage:'admission-only' as const};
+      const hours=raw&&typeof raw.opening_hours==='string'&&raw.opening_hours.trim()&&raw.opening_hours.length<=300&&timeZone?
+        {...unknownHours,kind:'regular' as const,text:raw.opening_hours,timeZone}:unknownHours;
+      candidates.push(candidateSchema.parse({ ...(identity?{providerIdentity:identity}:{}),...(listing?{listing}:{}),id: p.place_id, name: p.name, address: p.formatted ?? null, lat: p.lat, lon: p.lon, category, source: 'geoapify', sourceUrl:itemUrl||`https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`, retrievedAt, price, hours, city: p.city ?? p.town ?? p.village ?? p.municipality ?? null, state: p.state_code ?? p.state ?? null, timeZone }));
     }
-    return { area, candidates };
+    return candidates;
   }
+}
+function readAdmission(raw:Record<string,unknown>){
+  if(Object.keys(raw).some(key=>key.startsWith('fee:')||key.startsWith('charge:')))return null;
+  if(raw.fee==='no'&&raw.charge===undefined)return {amount:0,currency:'USD'};
+  if(raw.fee!=='yes'||typeof raw.charge!=='string')return null;
+  const match=raw.charge.match(/^(\d{1,5}(?:\.\d{1,2})?) ([A-Z]{3})\/person$/);
+  return match?{amount:Number(match[1]),currency:match[2]}:null;
+}
+function readListingDetails(raw:Record<string,unknown>){
+  let website:string|undefined;
+  if(typeof raw.website==='string'&&sourceLinkSchema.safeParse(raw.website).success){
+    const url=new URL(raw.website);
+    if(url.protocol==='https:'&&!url.search&&!url.hash&&url.hostname.includes('.')&&!/^(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/i.test(url.hostname))website=url.toString();
+  }
+  const age=typeof raw.min_age==='number'&&Number.isInteger(raw.min_age)&&raw.min_age>=0?raw.min_age:typeof raw.min_age==='string'&&/^\d{1,3}$/.test(raw.min_age)?Number(raw.min_age):undefined;
+  const parsed=venueListingSchema.safeParse({...(raw.indoor==='yes'||raw.indoor==='no'?{indoor:raw.indoor==='yes'}:{}),
+    ...(raw.museum==='history'?{historyMuseum:true}:{}),...(age!==undefined&&age<=120?{minimumAge:age}:{}),
+    ...(['required','recommended','yes','no'].includes(String(raw.reservation))?{reservation:raw.reservation}:{}),
+    ...(website?{website}:{}),...(typeof raw.brand==='string'&&raw.brand.trim()&&raw.brand.length<=160?{brand:raw.brand}:{}),
+  });
+  return parsed.success&&Object.keys(parsed.data).length?parsed.data:undefined;
 }

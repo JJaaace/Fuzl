@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   assessPlaces, initialEvidence, localDateSchema, localInstant, localParts, normalizePlaceName, budgetCheck, budgetMeaning,
-  clockSchema, current, participantForFact, placeEvidence, sourceLinkSchema, venuePhotoSchema, zoneSchema, venueActivityIntent, venueActivityMatch, selectRelevantVenues,
+  clockSchema, current, participantForFact, placeEvidence, sourceLinkSchema, venuePhotoSchema, zoneSchema, venueActivityIntent, venueActivityMatch, selectRelevantVenues, venuePreferenceScore, venueEvidenceScore, isHistoryMuseum, proposalFactUsable, rankDiscovery,
 } from '@fuzl/planning';
 import type { ChatTravelMode, ChatVenueSearch, ChatVenueResults, PlaceArea, PlaceCandidate, PlanningSummary, PlaceDiscovery } from '@fuzl/planning';
 import { GeoapifyProvider } from '../places/provider.js';
@@ -27,6 +27,7 @@ export interface ChatVenueProvider extends VenueProvider {
   driveTimes: GeoapifyProvider['driveTimes'];
   personalRoutes?:GeoapifyProvider['personalRoutes'];
   photoIdentity?:GeoapifyProvider['photoIdentity'];
+  enrichListing?:GeoapifyProvider['enrichListing'];
 }
 export function chatVenueProvider(): ChatVenueProvider {
   if (process.env.VENUE_SEARCH_ENABLED !== 'true' || !process.env.GEOAPIFY_API_KEY) {
@@ -49,7 +50,7 @@ const evidenceRegistry = z.array(z.strictObject({
   price: datedSource.extend({ amount: z.number().finite().min(0).max(1000000), currency: z.string().regex(/^[A-Z]{3}$/), coverage:z.enum(['total','admission-only']).default('total') }).optional(),
   visitor: datedSource.extend({address:z.string().min(1).max(300)}).optional(),
   historyMuseum: datedSource.optional(),
-  hours: datedSource.extend({timeZone:zoneSchema,closedWeekdays:z.array(z.number().int().min(0).max(6)).max(7),start:clockSchema.optional(),end:clockSchema.optional()})
+  hours: datedSource.extend({timeZone:zoneSchema,closedWeekdays:z.array(z.number().int().min(0).max(6)).max(7),date:localDateSchema.optional(),closed:z.boolean().optional(),start:clockSchema.optional(),end:clockSchema.optional()})
     .refine(value=>!value.start&&!value.end||!!value.start&&!!value.end&&value.start<value.end).optional(),
 })).max(100);
 
@@ -73,7 +74,7 @@ export function venueEvidence(candidate: PlaceCandidate, now: number, configured
 // attraction. Keep listing evidence distinct from reviewed official pricing.
 export function providerAdmissionSource(candidate:PlaceCandidate){
   const identity=candidate.providerIdentity,price=candidate.price;
-  if(candidate.source!=='geoapify'||!identity||!['museum','park'].includes(candidate.category)||price.amount!==0||price.currency!=='USD'||price.basis!=='per-person'||price.coverage!=='admission-only')return null;
+  if(candidate.source!=='geoapify'||!identity||['any','cafe','restaurant'].includes(candidate.category)||price.amount===null||!price.currency||price.basis!=='per-person'||price.coverage!=='admission-only')return null;
   const url=`https://www.openstreetmap.org/${({n:'node',w:'way',r:'relation'} as const)[identity.type]}/${identity.id}`;
   return candidate.sourceUrl===url?url:null;
 }
@@ -83,10 +84,35 @@ export function knownVenueClosure(candidate:PlaceCandidate, query:ChatVenueSearc
   if(!hours||typeof at!=='number')return false;
   const local=localParts(at,hours.timeZone),end=query.timeZone&&query.end?localInstant(query.date,query.end,query.timeZone):null;
   const until=end===null?null:localParts(end,hours.timeZone);
+  if(hours.date&&hours.date!==local.date)return false;
+  if(hours.date&&hours.closed)return true;
   return hours.closedWeekdays.includes(new Date(local.date+'T12:00:00Z').getUTCDay())||
     !!(hours.start&&hours.end&&(local.time<hours.start||local.time>=hours.end||until&&(until.date!==local.date||until.time>hours.end)));
 }
 
+// Only parse a narrow, unambiguous weekly opening-hours form for weak ranking
+// evidence. Complex holiday/seasonal rules are displayed without interpretation.
+function regularHoursSupport(candidate:PlaceCandidate,query:ChatVenueSearch){
+  const hours=candidate.hours;
+  if(hours.kind!=='regular'||!hours.text||!hours.timeZone||!query.timeZone)return false;
+  const start=localInstant(query.date,query.start,query.timeZone),end=query.end?localInstant(query.date,query.end,query.timeZone):null;
+  if(start===null||end===null)return false;
+  const local=localParts(start,hours.timeZone),until=localParts(end,hours.timeZone);
+  if(local.date!==until.date)return false;
+  if(hours.text==='24/7')return true;
+  const days=['Su','Mo','Tu','We','Th','Fr','Sa'];
+  const match=hours.text.match(/^(Su|Mo|Tu|We|Th|Fr|Sa)(?:-(Su|Mo|Tu|We|Th|Fr|Sa))? (\d{2}:\d{2})-(\d{2}:\d{2})$/);
+  if(!match||!clockSchema.safeParse(match[3]).success||!clockSchema.safeParse(match[4]).success||match[3]>=match[4])return false;
+  const first=days.indexOf(match[1]),last=days.indexOf(match[2]??match[1]),day=new Date(local.date+'T12:00:00Z').getUTCDay();
+  return (first<=last?day>=first&&day<=last:day>=first||day<=last)&&local.time>=match[3]&&until.time<=match[4];
+}
+export function firmVenueActivityConflict(candidate:PlaceCandidate,summary:PlanningSummary,historyEvidence=false){
+  const intent=venueActivityIntent(summary,true);
+  return venueActivityMatch(candidate,{...intent,preferred:[],discouraged:[],alternatives:false,indoor:intent.indoor==='firm'?'firm':null},historyEvidence)==='excluded';
+}
+const activityReasons:Record<PlaceCandidate['category'],string>={
+  any:'Outing idea',museum:'Explore museum exhibits',gallery:'Browse art exhibitions','arts-centre':'Explore an arts centre',bowling:'Play a round of bowling',arcade:'Play arcade games','escape-room':'Try an escape game',cinema:'Catch a film',aquarium:'Explore aquarium exhibits',planetarium:'Explore a planetarium',climbing:'Try climbing',park:'Spend time outdoors',cafe:'Meet over coffee or dessert',restaurant:'Share a meal',
+};
 export function futureWindow(query: ChatVenueSearch, zone: string, now: number) {
   const start = localInstant(query.date, query.start, zone);
   if (start === null || start <= now || query.end && localInstant(query.date, query.end, zone) === null) {
@@ -98,6 +124,23 @@ export type ChatRoutes = { memberId: string; shared: boolean; minutes: Record<st
   id?:string;originKind?:'zip'|'area'|'address'|'location';approximate?:boolean;accuracy?:number;checkedAt?:string;expiresAt?:string;meters?:Record<string,number|null> }[];
 const routeMode = {drive:/^(drive|driving|car)$/i,walk:/^(walk|walking|on foot)$/i,bicycle:/^(bike|biking|cycling|bicycle)$/i};
 export function preferredVenueCategories(summary:PlanningSummary) { return venueActivityIntent(summary).categories; }
+// A common per-person ticket/activity price cannot satisfy contradictory
+// explicit bounds in the same currency. Public claims only; private limits
+// continue to be checked individually without exposing their existence.
+export function conflictingPublicBudgets(summary:PlanningSummary){
+  const bounds=new Map<string,{min:number;max:number}>();
+  for(const fact of summary.facts){
+    if(fact.kind!=='budget'||fact.guest||fact.strength!=='firm'||!proposalFactUsable(fact,summary))continue;
+    const limit=budgetMeaning(fact,summary);
+    if(limit.amount===null||!limit.currency||limit.basis!=='per-person'||limit.comparison==='unknown')continue;
+    const current=bounds.get(limit.currency)??{min:0,max:Infinity};
+    if(limit.comparison==='minimum'||limit.comparison==='exact')current.min=Math.max(current.min,limit.amount);
+    if(limit.comparison==='maximum'||limit.comparison==='exact')current.max=Math.min(current.max,limit.amount);
+    bounds.set(limit.currency,current);
+  }
+  return [...bounds.values()].some(bound=>bound.min>bound.max);
+}
+
 export function routeConflicts(optionId: string, summary: PlanningSummary, routes: ChatRoutes, active: { id: string; planningParticipantId: string | null }[]) {
   return summary.facts.some(fact => {
     if (!current(fact) || fact.kind !== 'travel' || fact.strength !== 'firm' || fact.maxMinutes === null ||
@@ -119,6 +162,7 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
   if (!zone) throw new ExtractionError(422, 'venue_zone', 'The listing area has no reliable time zone. Choose a local time zone and search again.');
   futureWindow(query, zone, now);
   const scopedQuery = { ...query, timeZone: zone };
+  if(conflictingPublicBudgets(publicSummary))return {kind:'venues',area,query:scopedQuery,timeZone:zone,options:[],found:candidates.length,review:'budget',message:'The group’s stated per-person spending requirements do not overlap. Review the limits in People before choosing.'};
   const byAddress = new Set<string>();
   const listings = candidates.filter(candidate => {
     if (candidate.source !== 'geoapify' || !candidate.address || candidate.lat === null || candidate.lon === null || !candidate.sourceUrl) return false;
@@ -129,32 +173,44 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
   });
   const evidence = new Map(listings.map(candidate => [candidate.id, venueEvidence(candidate, now, registry)]));
   const enriched = listings.map(candidate => {
-    const price = evidence.get(candidate.id)?.price;
-    if (!price || evidence.get(candidate.id)?.visitor) return candidate;
+    const details=evidence.get(candidate.id);
+    const price=details?.price,hours=details?.hours;
+    const dated=hours?.date&&((hours.start&&hours.end)||hours.closed)?{kind:'date-specific' as const,text:null,date:hours.date,start:hours.start??null,end:hours.end??null,timeZone:hours.timeZone,closed:!!hours.closed}:null;
+    if ((!price&&!dated) || details?.visitor) return candidate;
     const supporting = initialEvidence(candidate);
-    const source = { kind: 'organizer' as const, url: price.url, checkedOn: price.checkedOn, verifiedForVenue: true };
+    const source = { kind: 'official-page' as const, url: (price??hours)!.url, checkedOn: (price??hours)!.checkedOn, verifiedForVenue: true };
     const address = supporting.claims.find(claim => claim.field === 'address');
     if (!address) return candidate;
-    const priceValue = { amount: price.amount, currency: price.currency, basis: 'per-person' as const, coverage:price.coverage };
+    const priceClaim=price?{ id:'checked-price',field:'price' as const,value:{amount:price.amount,currency:price.currency,basis:'per-person' as const,coverage:price.coverage},addressId:address.id,source:{...source,url:price.url,checkedOn:price.checkedOn}}:null;
+    const hoursClaim=dated&&hours?{id:'checked-hours',field:'hours' as const,value:dated,addressId:address.id,source:{...source,url:hours.url,checkedOn:hours.checkedOn}}:null;
     return { ...candidate, evidence: {
       ...supporting,
-      claims: [{ ...address, source }, { id: 'checked-price', field: 'price' as const, value: priceValue, addressId: address.id, source }],
-      selected: { ...supporting.selected, price: 'checked-price' },
+      claims:[{...address,source},...(priceClaim?[priceClaim]:supporting.claims.filter(claim=>claim.field==='price')),...(hoursClaim?[hoursClaim]:supporting.claims.filter(claim=>claim.field==='hours'))],
+      selected:{...supporting.selected,price:priceClaim?.id??null,hours:hoursClaim?.id??null},
     } };
   });
   const checking = context.checkingSummary ?? summary;
   const intent = venueActivityIntent(publicSummary);
-  const privateIntent = venueActivityIntent(checking,true);
   const historyIds = new Set(listings.filter(candidate => evidence.get(candidate.id)?.historyMuseum).map(candidate => candidate.id));
   const result = assessPlaces(enriched, { ...area, timeZone: zone }, scopedQuery, checking, context.privateSpending, context.memories, context.visitHistory, context.participation, context.travel);
-  const eligible = (result.ranked ?? []).filter(item => item.status !== 'does-not-fit' && !knownVenueClosure(item.candidate,scopedQuery,now,registry))
+  const ordered=rankDiscovery(result.ranked??[],intent.novelty?'new':'balanced').ordered;
+  const eligible = ordered.filter(item => item.status !== 'does-not-fit' && !knownVenueClosure(item.candidate,scopedQuery,now,registry))
     .map(item => {
       const details = evidence.get(item.candidate.id);
       const price=details?.price;
       const candidate=price?{...item.candidate,price:{amount:price.amount,currency:price.currency,basis:'per-person' as const,coverage:price.coverage}}:item.candidate;
-      const status=item.status==='fits'&&item.checks.some(check=>check.kind==='travel'&&check.status!=='fits')?'needs-checking' as const:item.status;
+      const checks=item.checks.filter(check=>check.kind!=='private-budget');
+      if(candidate.listing?.conflicts?.includes('price'))checks.push({kind:'budget',status:'needs-checking',detail:'Listing price sources disagree. Confirm the current amount.'});
+      if(candidate.listing?.conflicts?.length)checks.push({kind:'constraint',status:'needs-checking',detail:'Venue listing details disagree; confirm the conflicting information.',blocking:true});
+      if(intent.indoor&&candidate.listing?.indoor!==true)checks.push({kind:'constraint',status:'needs-checking',detail:'Indoor activity and access need checking.',blocking:intent.indoor==='firm'});
+      if(intent.youngestAge!==null&&candidate.listing?.minimumAge===undefined)checks.push({kind:'constraint',status:'needs-checking',detail:'Age restrictions need checking.'});
+      if(candidate.listing?.reservation==='required')checks.push({kind:'booking',status:'needs-checking',detail:'Listing says a reservation is required; availability is unknown.'});
+      // Native unreviewed travel facts may be represented as general constraints
+      // by the shared checker. Retain an explicit travel unknown for the cards.
+      if(!checks.some(check=>check.kind==='travel'))checks.push({kind:'travel',status:'needs-checking',detail:'Personal route estimates are needed to check travel limits.'});
+      const status=item.status==='fits'&&checks.some(check=>check.status!=='fits'&&check.blocking!==false)?'needs-checking' as const:item.status;
       return {
-        ...item, candidate, status, checks: item.checks.filter(check => check.kind !== 'private-budget'), ranking: [], memory: undefined, discovery: undefined, travelBalance: undefined,
+        ...item, candidate, status, checks, regularHoursSupported:regularHoursSupport(candidate,scopedQuery), datedHoursSupported:item.checks.some(check=>check.kind==='timing'&&check.status==='fits'&&check.detail.startsWith('Compared the chosen window')), ranking: [], memory: undefined, discovery: undefined, travelBalance: undefined,
         nextStep: 'Review the remaining checks and confirm venue availability.',
         reason: status === 'fits' ? 'Meets the checked group constraints.' :
           price ? (price.coverage==='total'?'The venue publishes a per-person price.':'Adult admission is published. Check other costs before deciding.') :
@@ -162,25 +218,39 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
         ...(details?.photo ? { photo: {...details.photo,match:{venue:{id:candidate.id,name:candidate.name,address:candidate.address!,lat:candidate.lat!,lon:candidate.lon!},method:'reviewed-registry' as const,resolvedAt:new Date(now).toISOString()}} } : {}),
         ...(details?.price ? { priceSource: details.price.url } : providerAdmissionSource(candidate) ? {priceSource:providerAdmissionSource(candidate)!}:{}),
         ...(details?.visitor ? { visitor: details.visitor } : {}),
-        ...(details?.hours?.start&&details.hours.end?{postedHours:{start:details.hours.start,end:details.hours.end,timeZone:details.hours.timeZone,url:details.hours.url}}:{}),
+        ...(details?.hours?.start&&details.hours.end?{postedHours:{start:details.hours.start,end:details.hours.end,timeZone:details.hours.timeZone,url:details.hours.url,checkedOn:details.hours.checkedOn,...(details.hours.date?{date:details.hours.date}:{})}}:{}),
         ...(details?.historyMuseum?{activitySource:details.historyMuseum.url}:{}),
       };
     }).filter(item=>!firmBudgetConflict(item.candidate,checking)&&!firmStartConflict(scopedQuery,checking)&&
       !context.privateSpending.some(limit=>limit.state==='known'&&overMaximum(item.candidate,limit))&&
-      venueActivityMatch(item.candidate,{...privateIntent,preferred:[],alternatives:false},historyIds.has(item.candidate.id))!=='excluded');
-  const options=selectRelevantVenues(eligible,intent,historyIds).map(item=>({...item,
-    reason: item.alternativeTo ? `Optional alternative to ${item.alternativeTo}; it is a different activity.` :
-      intent.label ? `Matches the requested ${intent.label}; remaining checks are below.` :
-      intent.calm ? 'An activity to consider for a low-key outing; quietness still needs checking.' : item.reason,
-  }));
+      !firmVenueActivityConflict(item.candidate,checking,historyIds.has(item.candidate.id)));
+  const selected=selectRelevantVenues(eligible,intent,historyIds);
+  const primary=selected.filter(item=>!item.alternativeTo);
+  const leader=primary[0],runnerUp=primary[1];
+  const score=(item:typeof leader)=>venuePreferenceScore(item.candidate,intent,historyIds.has(item.candidate.id))+venueEvidenceScore(item);
+  // A pick needs a meaningful, public evidence advantage. Equal unknowns and
+  // optional alternatives deliberately have no automatic winner.
+  const betterFit=leader?.status==='fits'&&runnerUp?.status!=='fits';
+  const betterEvidence=!!leader&&venueEvidenceScore(leader)>(runnerUp?venueEvidenceScore(runnerUp):0)&&(!runnerUp||score(leader)>score(runnerUp));
+  const recommendedId=leader&&(betterFit||betterEvidence)?leader.candidate.id:undefined;
+  const options=selected.map(({regularHoursSupported,datedHoursSupported,...item})=>{
+    const candidate=item.candidate;
+    const activity=isHistoryMuseum(candidate,historyIds.has(candidate.id))?'Explore local history':activityReasons[candidate.category];
+    const reason=item.alternativeTo?`${activity}. Optional alternative to ${item.alternativeTo}.`:
+      intent.nonFood?`${activity} for an outing beyond food.`:
+      intent.creative&&['gallery','arts-centre'].includes(candidate.category)?`${activity} — a creative activity to consider.`:
+      intent.label?`${activity}; matches the requested ${intent.label}.`:`${activity}.`;
+    const advantage=item.candidate.id===recommendedId?(item.priceSource?item.candidate.price.coverage==='total'?' Published total price.':' Listed admission; other costs unknown.':datedHoursSupported?' Date-specific hours support the window.':regularHoursSupported?' Regular hours suggest a match; confirm the date.':candidate.listing?.indoor===true?' Listed as indoors.':' Stronger activity match.') : '';
+    return {...item,reason:reason+advantage};
+  });
   const activityAvailable=listings.some(candidate=>venueActivityMatch(candidate,intent,historyIds.has(candidate.id))==='match');
-  const message=!options.some(item=>!item.alternativeTo) ? intent.required.length&&!intent.categories.length ?
+  const message=!options.some(item=>!item.alternativeTo) ? intent.nonFood&&options.length?'Only food-based alternatives were found. Widen the radius to look for activities beyond food.':intent.required.length&&!intent.categories.length ?
     'The firm activity requirements have no common supported category. Review the activity requirements in Plan before searching again.' :
     !candidates.length ? 'No venues were listed. Try a wider radius in Refine.' : intent.label&&!activityAvailable ?
     `No listed ${intent.label} matched this search. Try a wider radius in Refine; your requirements stay in place.` :
     'No returned venue clears the current firm checks. Review the constraints or widen the radius in Refine without changing your limits.' : undefined;
   const searchNote=intent.calm||intent.novelty?'Listing categories do not verify quietness, popularity or novelty. Check those details before deciding.':undefined;
-  return {kind:'venues',area,query:scopedQuery,timeZone:zone,options,found:candidates.length,...(timing?{timing}:{}),message,searchNote,
+  return {kind:'venues',area,query:scopedQuery,timeZone:zone,options,found:candidates.length,...(recommendedId?{recommendedId}:{}),...(intent.required.length&&!intent.categories.length?{review:'activity' as const}:{}),...(timing?{timing}:{}),message,searchNote,
     evidenceLimited:options.some(item=>!item.priceSource||!item.photo||item.status!=='fits')};
 }
 

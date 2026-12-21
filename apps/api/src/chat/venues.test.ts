@@ -27,7 +27,7 @@ const compare=(summary=venueRelevanceFixture('open'),candidates=relevancePlaces)
 
 test('open-ended preferences need no category or venue, select varied activities and never verify atmosphere, price or travel',()=>{
   const summary=venueRelevanceFixture('open');
-  assert.deepEqual(preferredVenueCategories(summary),['museum','park','cafe']);
+  assert.ok(['museum','park','cafe','gallery','arcade'].every(category=>preferredVenueCategories(summary).includes(category as ReturnType<typeof preferredVenueCategories>[number])));
   const result=compare(summary);
   assert.equal(result.options.length,3);
   assert.equal(new Set(result.options.map(option=>option.candidate.category)).size,3);
@@ -103,19 +103,19 @@ test('a known price over a firm limit stays excluded despite activity relevance 
   assert.equal(compare(summary,[relevancePlaces[0]]).options[0].candidate.price.amount,null);
 });
 
-test('one bounded discovery call uses the planned categories, with no chat/private payload or automatic expansion',async()=>{
+test('bounded independent discovery partitions protect activity coverage without private payloads',async()=>{
   for(const scenario of ['open','specific'] as const){
-    let calls=0;
+    const calls:URL[]=[];
     const provider=new GeoapifyProvider('synthetic-fixture-key',async input=>{
-      calls++;
-      const url=new URL(String(input));
-      assert.equal(url.searchParams.get('limit'),'20');
-      assert.equal(url.searchParams.get('categories'),scenario==='specific'?'entertainment.museum':'entertainment.museum,leisure.park,catering.cafe');
+      const url=new URL(String(input));calls.push(url);
       assert.deepEqual([...url.searchParams.keys()].sort(),['apiKey','bias','categories','filter','limit']);
       return Response.json({features:[]});
     });
     await provider.searchResolved(area,query,new AbortController().signal,preferredVenueCategories(venueRelevanceFixture(scenario)));
-    assert.equal(calls,1);
+    assert.equal(calls.length,scenario==='specific'?1:4);
+    assert.equal(calls.reduce((sum,url)=>sum+Number(url.searchParams.get('limit')),0),20);
+    if(scenario==='specific')assert.equal(calls[0].searchParams.get('categories'),'entertainment.museum');
+    else assert.ok(calls.some(url=>url.searchParams.get('categories')?.includes('entertainment.amusement_arcade')&&!url.searchParams.get('categories')?.includes('catering')));
   }
 });
 

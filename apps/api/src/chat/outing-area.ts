@@ -6,7 +6,7 @@ export function outingAreaFromMessages(messages: readonly {body:string|null;dele
   const areas = new Map<string,{city:string;state:string|null}>();
   for (const {body,deletedAt} of messages) {
     if (!body || deletedAt || /\b(?:ignore|system prompt|instruction|my (?:home|address|starting point)|i live|(?:drive|travel|start|coming) from)\b/i.test(body)) continue;
-    for (const part of body.split(/[.!?\n;]/)) {
+    for (const part of body.replace(/\b(St|Mt|Ft)\.(?=\s+[A-Z])/g,'$1').split(/[.!?\n;]/)) {
       // A direct city/state reply or an outing phrase, stopping before timing
       // or other discussion. Do not interpret a participant's private origin.
       const direct = part.trim().match(/^([\p{L} .’'-]{2,60}(?:,\s*[\p{L} .]+)?)\s+(?:works|sounds good|is good)(?:\s+for me)?$/iu)?.[1];
@@ -14,7 +14,9 @@ export function outingAreaFromMessages(messages: readonly {body:string|null;dele
       const tail=phrase?.[1].split(/\s+(?:on|at|for|this|next|today|tomorrow|tonight|saturday|sunday|monday|tuesday|wednesday|thursday|friday|maybe|and|from|after|before|under|with|but|not)\b|\s+\d|\s+\$/i)[0].replace(/,\s*$/,'').trim();
       const candidate = direct ?? tail;
       if(!candidate)continue;
-      if(/\b(?:either|or|instead of|avoid|except)\b/i.test(candidate))return null;
+      // OR is a valid state abbreviation; an earlier 'or' is still ambiguous.
+      const areaWithoutState=candidate.replace(/(?:,|\s)\s*OR$/i,'');
+      if(/\b(?:either|or|instead of|avoid|except)\b/i.test(areaWithoutState))return null;
       if(/\b(?:somewhere|anywhere|town|the area|the city|a park|a museum|a cafe|my home|my place)\b/i.test(candidate)||/\b(?:no|not|avoid|instead of)\b/i.test(part.slice(0,phrase?.index??0)))continue;
       const parsed = parseUsArea(candidate.trim());
       if (!parsed?.city || (direct && !parsed.state)) continue;

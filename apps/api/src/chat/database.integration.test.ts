@@ -647,8 +647,11 @@ test('Weekend split-message planning reaches venue search with the shared 2–4 
     const url=new URL(String(input));
     if(url.pathname.includes('geocode')){resolutions++;assert.equal(url.searchParams.get('city'),'Columbus');assert.equal(url.searchParams.get('state'),'OH');
       return Response.json({results:[0,1].map(index=>({place_id:'city-'+index,formatted:index?'Columbus, OH':'Columbus, OH, Franklin County',city:'Columbus',state_code:'OH',lat:39.96+index*.002,lon:-83.0,country_code:'us',result_type:'city',timezone:{name:'America/New_York'}}))});}
-    searches++;assert.ok(!url.searchParams.get('categories')?.includes('leisure.park'));
-    return Response.json({features:[['museum','entertainment.museum','no'],['cafe','catering.cafe',null],['bowling','entertainment.bowling_alley',null],['park','leisure.park','no']].map(([name,category,fee],index)=>({properties:{place_id:'fixture-'+index,name:'Synthetic Columbus '+name,formatted:'Synthetic branch '+index+', Columbus OH',lat:39.96+index*.001,lon:-83,categories:[category],city:'Columbus',state_code:'OH',timezone:{name:'America/New_York'},datasource:{sourcename:'openstreetmap',raw:{osm_type:'n',osm_id:index+1,...(fee?{fee}:{})}}}}))});
+    if(url.pathname.includes('place-details'))return Response.json({features:[]});
+    searches++;const requested=url.searchParams.get('categories')!;
+    assert.ok(!requested.includes('leisure.park'));
+    const rows=[['museum','entertainment.museum','no'],['cafe','catering.cafe',null],['bowling','entertainment.bowling_alley',null],['gallery','entertainment.culture.gallery','no'],['arcade','entertainment.amusement_arcade',null],['cinema','entertainment.cinema',null],['restaurant','catering.restaurant',null],['expensive','entertainment.museum','yes']];
+    return Response.json({features:rows.map(([name,category,fee],index)=>({properties:{place_id:'fixture-'+index,name:'Synthetic Columbus '+name,formatted:'Synthetic branch '+index+', Columbus OH',lat:39.96+index*.001,lon:-83,categories:[category],city:'Columbus',state_code:'OH',timezone:{name:'America/New_York'},datasource:{sourcename:'openstreetmap',raw:{osm_type:'n',osm_id:index+1,indoor:'yes',...(fee?{fee}:{}),...(name==='expensive'?{charge:'30 USD/person'}:{})}}}})).filter(row=>requested.split(',').includes(String(row.properties.categories[0])))});
   },()=>weekendNow);
   const planner=new ChatPlanner(store,(input,signal)=>extractWithGemini(input,signal,'synthetic-unused-key'),()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),()=>weekendNow,undefined,geo,async comparison=>comparison);
   const input={requestId:crypto.randomUUID(),kind:'plan' as const,contentVersion:before.contentVersion,sharedVersion:before.sharedVersion,venueIntent:query};
@@ -667,19 +670,27 @@ test('Weekend split-message planning reaches venue search with the shared 2–4 
   assert.equal((await owners.getSession(owner.subject,session.id)).payload.summary.facts[0].id,'private-canary');
   await planner.run(owner,id,input,new AbortController().signal);
   assert.equal(extractions,1);
-  assert.equal(searches,1);assert.equal(resolutions,1);
-  assert.ok(result.plan.venues.options.every(option=>option.candidate.category!=='park'&&option.status==='needs-checking'));
+  assert.equal(searches,4);assert.equal(resolutions,1);
+  assert.ok(result.plan.venues.options.every(option=>!['park','cafe','restaurant'].includes(option.candidate.category)&&option.status==='needs-checking'));
   assert.ok(result.plan.venues.options.some(option=>option.candidate.price.amount===0&&option.candidate.price.coverage==='admission-only'&&option.priceSource?.includes('openstreetmap.org/node/')));
   const fresh=await planner.run(owner,id,{...input,requestId:crypto.randomUUID()},new AbortController().signal);
-  assert.equal(fresh.plan?.extractionReused,true);assert.equal(extractions,1);assert.equal(resolutions,1);assert.equal(searches,2);
+  assert.equal(fresh.plan?.extractionReused,true);assert.equal(extractions,1);assert.equal(resolutions,1);assert.equal(searches,8);
   // Even a non-cooperative optional photo source cannot delay receipt publication.
   let photoSignal:AbortSignal|undefined;
   const stalledPhotos=new ChatPlanner(store,async()=>assert.fail('Unchanged native extraction must be reused'),()=>({provider:'gemini',model:GEMINI_MODEL,apiKey:'synthetic-unused-key'}),()=>weekendNow,undefined,geo,async(_comparison,_lookup,signal)=>{photoSignal=signal;return new Promise(()=>{});});
   const start=performance.now();const bounded=await stalledPhotos.run(owner,id,{...input,requestId:crypto.randomUUID()},new AbortController().signal);
-  assert.equal(bounded.state,'ready');assert.ok(photoSignal?.aborted);assert.ok(performance.now()-start<4500);assert.equal(extractions,1);assert.equal(searches,3);
+  assert.equal(bounded.state,'ready');assert.ok(photoSignal?.aborted);assert.ok(performance.now()-start<4500);assert.equal(extractions,1);assert.equal(searches,12);
+  assert.ok(bounded.plan?.venues?.kind==='venues');
+  const option=bounded.plan.venues.options[0];
+  await store.apply(owner,id,bounded.id,{contentVersion:before.contentVersion,sharedVersion:before.sharedVersion,summary:bounded.plan.summary,venueId:option.candidate.id,approved:true});
+  const applied=await store.thread(owner,id);
+  assert.equal(applied.confirmedVenue?.comparison.kind,'venues');
+  const rerun=await planner.run(owner,id,{...input,requestId:crypto.randomUUID(),contentVersion:applied.contentVersion,sharedVersion:applied.sharedVersion},new AbortController().signal);
+  assert.equal(rerun.plan?.extractionReused,true);assert.equal(extractions,1);assert.equal(searches,16);
+  assert.equal((await store.thread(friend,id)).confirmedVenue?.requestId,applied.confirmedVenue?.requestId);
   await store.send(owner,id,{submissionId:crypto.randomUUID(),text:'Still happy to try something indoors.'});
   const changed=await store.thread(owner,id);failProvider=true;
   const failedId=crypto.randomUUID();
-  await assert.rejects(planner.run(owner,id,{...input,requestId:failedId,contentVersion:changed.contentVersion},new AbortController().signal),(e:unknown)=>e instanceof ExtractionError&&e.serverFailure?.upstreamStatus===503);
-  const failed=await store.receipt(owner,id,failedId);assert.equal(failed.state,'failed');assert.equal(failed.failure?.stage,'extraction');assert.equal(extractions,2);assert.equal(searches,3);
+  await assert.rejects(planner.run(owner,id,{...input,requestId:failedId,contentVersion:changed.contentVersion,sharedVersion:changed.sharedVersion},new AbortController().signal),(e:unknown)=>e instanceof ExtractionError&&e.serverFailure?.upstreamStatus===503);
+  const failed=await store.receipt(owner,id,failedId);assert.equal(failed.state,'failed');assert.equal(failed.failure?.stage,'extraction');assert.equal(extractions,2);assert.equal(searches,16);
 });

@@ -12,9 +12,9 @@ import VenuePhoto,{PhotoEvidence} from './VenuePhoto';
 import {activityLabels,costLabel,fitReason,shortAddress,visibleChecks,whenLabel,sharedWhenLabel} from './venue-presentation';
 
 const modeLabel = {drive:'driving',walk:'walking',bicycle:'cycling'};
-export default function ChatVenueCards({ comparison, thread, client, requestId, active = true, onChoose, onSearch, newOptions = false, onPeople, onChat }: {
+export default function ChatVenueCards({ comparison, thread, client, requestId, active = true, onChoose, onSearch, newOptions = false, demo = false, onPeople, onChat }: {
   comparison: ChatVenueResults; thread: ChatThread; client: ChatClient; requestId: string; active?: boolean;
-  onPeople?:()=>void;onChat?:()=>void;onChoose?: (id: string) => void; onSearch?: () => void; newOptions?: boolean;
+  demo?:boolean;onPeople?:()=>void;onChat?:()=>void;onChoose?: (id: string) => void; onSearch?: () => void; newOptions?: boolean;
 }) {
   const [status, setStatus] = useState<ReturnType<typeof chatVenueResponseSchema.parse>>();
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [reload, setReload] = useState(0);
@@ -57,8 +57,8 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
       if (pending.current === controller) { pending.current = null; setBusy(false); }
     }
   }
-  const pick = comparison.selected || status?.timingIssue ? undefined : options.find(item => !item.alternativeTo && item.status!=='does-not-fit' && !status?.blocked.includes(item.candidate.id) && !status?.personalBlocked.includes(item.candidate.id))?.candidate.id;
-  const fixture=options.some(item=>item.candidate.source==='demo');
+  const pick = comparison.selected || status?.timingIssue ? undefined : options.find(item => item.candidate.id===comparison.recommendedId && !item.alternativeTo && item.status!=='does-not-fit' && !status?.blocked.includes(item.candidate.id) && !status?.personalBlocked.includes(item.candidate.id))?.candidate.id;
+  const fixture=demo||options.some(item=>item.candidate.source==='demo');
   const title=comparison.selected?'Shared plan':newOptions?'New options':'Pick your next move.';
   const commonChecks=options.length>1?visibleChecks(options[0]).filter(detail=>options.every(item=>visibleChecks(item).includes(detail)&&!item.checks.some(check=>check.status==='does-not-fit'||check.blocking))):[];
   const sharedTime=sharedWhenLabel(comparison);
@@ -72,13 +72,13 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
       {!comparison.selected&&onSearch&&<button type="button" className="quiet" onClick={onSearch} aria-label="Change proposed date and time">Change</button>}</div>}</header>
     {newOptions&&<p className="note chat-current-notice">Your current plan stays until the organizer confirms a replacement.</p>}
     {!!options.length&&comparison.message&&<p role="status">{comparison.message}</p>}
+    {comparison.partialDiscovery&&<p className="note" role="status">Some activity searches were unavailable. These are the options returned so far.</p>}
     {status?.timingIssue&&<p role="alert" className="error">This comparison’s time needs review. {status.timingIssue} Voting and confirmation are paused; the confirmed plan is unchanged.</p>}
     {status?.availability&&<AvailabilityConflict items={status.availability} thread={thread} onPeople={onPeople} onChat={onChat}/>}
-    {options.length === 0 ? <div className="chat-empty"><h3>{comparison.found ? 'No listed venue clears the current checks.' : 'No venues were listed in this area.'}</h3>
-      {comparison.message&&<p>{comparison.message}</p>}
-      {onSearch && <button className="primary" onClick={onSearch}>Refine the search</button>}</div> :
+    {options.length === 0 ? <div className="chat-empty"><h3>{comparison.message??(comparison.found?'No listed venue clears the current checks.':'No venues were listed in this area.')}</h3>
+      {comparison.review&&onPeople?<button className="primary" onClick={onPeople}>Review {comparison.review==='budget'?'spending limits':'group requirements'}</button>:onSearch&&<button className="primary" onClick={onSearch}>Refine the search</button>}</div> :
       [options.filter(item=>!item.alternativeTo),options.filter(item=>!!item.alternativeTo)].map((group,index)=>!group.length?null:<Fragment key={index}>
-        {index===1&&!comparison.selected&&<div className="chat-venue-alternatives"><h3>Optional alternatives</h3><p className="note">Different from the requested {group[0].alternativeTo}. Included because the group is open to other ideas.</p></div>}
+        {index===1&&!comparison.selected&&<div className="chat-venue-alternatives"><h3>Optional alternatives</h3><p className="note">These differ from the main preference. Consider them if the group wants an alternative.</p></div>}
         <div className="chat-venue-grid" data-count={group.length}>{group.map(item => {
         const candidate = item.candidate, id = candidate.id;
         const ownRoute=routeDirty?undefined:status?.routes.find(route => route.memberId===thread.me.id);
@@ -119,8 +119,14 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
               <PhotoEvidence photo={item.photo}/>
               {candidate.sourceUrl && <a href={candidate.sourceUrl} target="_blank" rel="noreferrer">View listed venue on the map</a>}
               {item.visitor&&<p><a href={item.visitor.url} target="_blank" rel="noreferrer">Official visitor directions</a> · {item.visitor.address}. Listing address: {candidate.address}.</p>}
-              {item.postedHours&&<p><a href={item.postedHours.url} target="_blank" rel="noreferrer">Published regular hours</a> · {localClock(item.postedHours.start)}–{localClock(item.postedHours.end)} {zoneName(item.postedHours.timeZone)}. Confirm the outing date.</p>}
+              {item.postedHours&&<p><a href={item.postedHours.url} target="_blank" rel="noreferrer">{item.postedHours.date?`Published hours for ${item.postedHours.date}`:'Published regular hours'}</a> · {localClock(item.postedHours.start)}–{localClock(item.postedHours.end)} {zoneName(item.postedHours.timeZone)}. {item.postedHours.date?'Booking remains separate.':'Confirm the outing date, including holiday exceptions.'}</p>}
+              {candidate.listing?.website&&<p><a href={candidate.listing.website} target="_blank" rel="noreferrer">Website listed for this venue</a> · Confirm the branch and current details.</p>}
+              {candidate.hours.kind==='regular'&&candidate.hours.text&&<p><a href={candidate.sourceUrl??undefined} target="_blank" rel="noreferrer">Provider-listed regular hours</a> · {candidate.hours.text}. Confirm this date, including holiday exceptions.</p>}
+              {candidate.listing?.indoor!==undefined&&<p>Listing describes {candidate.listing.indoor?'indoor':'outdoor'} access. Confirm activity-specific access.</p>}
+              {candidate.listing?.minimumAge!==undefined&&<p>Listed minimum age: {candidate.listing.minimumAge}. Check current admission requirements.</p>}
+              {candidate.listing?.reservation&&<p>Reservation listing: {candidate.listing.reservation}. Confirm availability.</p>}
               {item.priceSource && <p><a href={item.priceSource} target="_blank" rel="noreferrer">{item.priceSource.startsWith('https://www.openstreetmap.org/')?'Provider-listed admission fee':'Price source'}</a></p>}
+              {candidate.source==='geoapify'&&<p className="note">Listing retrieved {candidate.retrievedAt.slice(0,10)}. Confirm current details with the venue.</p>}
               {item.activitySource&&<p><a href={item.activitySource} target="_blank" rel="noreferrer">Activity source</a></p>}
               <h4>Group travel</h4><ul>{voters.map(member=>{
                 const route=member.id===thread.me.id&&routeDirty?undefined:status?.routes.find(value=>value.memberId===member.id),minutes=route?.minutes[id];

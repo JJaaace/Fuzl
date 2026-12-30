@@ -56,8 +56,9 @@ For persistent features, follow the database/TLS guide before running `npm run d
 
 ## Architecture and data
 
-- **Frontend:** React 19, TypeScript and Vite 8 in `apps/web`. Temporary workspace state, review/edit screens, native conversations and credential-scoped public pages share planning contracts. Development demos load separately from the production entry; guest entry screens load on demand.
-- **API:** Express 5 in `apps/api`. Provider adapters, validation, request bounds and server-side fit checks sit behind the relevant local-origin, identity, membership and ownership checks.
+- **Frontend:** React 19, TypeScript and Vite 8 in `apps/web`. Home is `/`, the temporary planner is `/planner`, and conversations and saved groups live in `/chat` (including the legacy `/?view=groups` redirect). Planner stage links use `?stage=plan`, `?stage=transcript` or `?stage=scratch` and can reopen built-in samples offline with `sample`. `src/main.tsx` captures URL credentials before render for `/auth/callback` and the scoped guest entry points `/guest`, `/vote` and `/plan`.
+- **UI and recovery:** `apps/web/src/ui` contains brand, motion, navigation and recovery components. `DevelopmentPreview` loads `DesignDemos` only in development. Preserve mounted workspace and chat state across primary navigation, Plan/root recovery boundaries, loading UI inside recovery boundaries and the secure `newRecordId` fallback for HTTP LAN. Keep its regression coverage and use cryptographic randomness for IDs.
+- **API:** Express 5 in `apps/api`. `src/server.ts` starts the server and `src/app.ts` builds the API. Provider adapters, validation, request bounds and server-side fit checks sit behind the relevant local-origin, identity, membership and ownership checks.
 - **Contracts:** `packages/planning` holds Zod schemas, source checks, uncertainty/status rules, fit/ranking and privacy projections. Firm constraints take precedence over preferences or approved memory.
 - **Persistence:** Supabase email magic-link Auth and PostgreSQL, accessed by Prisma 7 on the backend. Guest credentials grant scoped access; a matching display name grants no permissions.
 - **Providers:** One selected OpenAI/Gemini extraction adapter; Gemini for the implemented screenshot/native planning actions; Geoapify for area/place discovery; Ticketmaster for scheduled event listings. Results are proposals or provider evidence, not confirmed reservations.
@@ -70,19 +71,37 @@ Keys and database connections remain backend-only. Keep `.env`, tokens and priva
 
 ## Development and verification
 
+For a focused change, run the affected test files against the planning source. This keeps the shared build output and API watcher untouched.
+
 ```sh
-npm test             # Offline API/unit/DOM fixtures; database-only cases skip
+npm run test:files -- apps/api/src/chat/recommendation-quality.test.ts
+npm run test:files -- 'apps/web/src/chat/*.test.tsx'
+```
+
+For a database change, select an integration file with `npm run test:db -- apps/api/src/chat/database.integration.test.ts`. The runner still creates its own database, applies migrations twice, and cleans up.
+
+```sh
+npm test             # All offline API/unit/DOM fixtures using the built planning package
 npm run test:db      # Owned disposable PostgreSQL; needs initdb, pg_ctl, psql
 npm run typecheck
 npm run lint
 npm run build
+npm run verify:release  # Full local release gate with the five checks above
 ```
 
-`npm run dev:web` and `npm run dev:api` start services separately. Installation/build generates Prisma without connecting to a database. Production builds go into workspace `dist` directories; `npm run start:api` starts the compiled API. Hosting and production routing are not configured by these commands.
+`verify:release` builds planning and generates Prisma once, then overlaps the offline suite, the serial disposable database suite, and lint/build/entry-point type checks. It waits for the independent checks to finish even if one fails. Database-only cases run in the disposable suite. Review browser or hosted acceptance separately as appropriate for the release.
+
+Reuse healthy local services. Check the Home page and `http://127.0.0.1:3001/api/health` before restarting. `npm run dev:web` serves planning source directly, while `npm run dev:api` prepares the built planning package. `npm ci` prepares planning and generates Prisma without a database connection. Production builds go into workspace `dist` directories. `npm run start:api` starts the compiled API.
 
 [Browser setup](docs/BROWSER_SETUP.md) documents the project **fuzl_playwright** MCP connection, isolated Chrome, screenshots and console/network inspection. Keep test evidence under ignored `artifacts/`. [Repository guidance](AGENTS.md) maps entry points and development safeguards.
 
 Useful development-only previews: `?design=chat`, `places`, `ballots`, `plans`, `outings`, `history`, `ideas`, `discovery`, `participation`, `travel`, `backups`, `adjustments`, `people`, `signin`, `logos`, and `health`. These preserve synthetic fixtures and design/diagnostic tools; production does not enable these fixture routes.
+
+### Cleanup and generated assets
+
+Before removing code or assets, trace dynamic imports and classes, CSS URLs, preview parameters, generators and public or implicit fallback URLs. Keep useful fixtures, tests and the root lockfile. Avoid incidental dependency changes.
+
+`node scripts/make-brand-assets.mjs` regenerates transparent favicons and marks. `node scripts/make-journey-art.mjs` regenerates scenery. Preserve the **Fuzl** title, native scrolling, reduced-motion support, exactly three fuse dots and the current favicon geometry.
 
 ## Current status
 

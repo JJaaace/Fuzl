@@ -1,0 +1,8 @@
+{
+  "extends": "../apps/web/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@fuzl/planning": ["../packages/planning/src/index.ts"]
+    }
+  }
+}

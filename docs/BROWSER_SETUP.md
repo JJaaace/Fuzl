@@ -60,10 +60,12 @@ Supporting local files: `browser-runtime.json`, `configured-server.json`, `verif
 
 ## Use in future Codex sessions
 
-1. Keep Node/npm and Chrome installed. Start Fuzl with `npm run dev` if the existing services are stopped; Vite uses **127.0.0.1:5173**, proxying `/api` to **127.0.0.1:3001**.
-2. Open a new Codex conversation in this trusted checkout. Project `.codex/config.toml` registers **fuzl_playwright** automatically. Existing conversations may retain their original tool catalog; start a new conversation or reload the Codex client if the server is absent.
-3. Check configuration with `codex mcp get fuzl_playwright` or `codex mcp list` from the repository. Do not copy private global configuration into a report.
-4. Ask: **“Use fuzl_playwright to open http://127.0.0.1:5173 and inspect the sample Plan flow.”** Use its snapshots/click/type/resize/screenshot/console/network tools. Capture into the existing artifact location. The temporary SDK bridge from this task is not required in a fresh native Codex MCP session.
-5. Keep test data synthetic and email unsent unless a later task explicitly authorizes sending. An isolated context starts signed out; membership/account/AI access restrictions still apply. Close the browser when finished.
+Reuse healthy dev services or start them with `npm run dev`. Open **http://127.0.0.1:5173**, where Vite proxies `/api` to **127.0.0.1:3001**. Use loopback for AI and private local endpoints.
+
+The trusted checkout's `.codex/config.toml` registers the pinned **fuzl_playwright** server with isolated Chrome. If the checkout moves, update its `cwd`. Use `codex mcp get fuzl_playwright` to check registration. Start a fresh session if an open conversation has an older tool catalog.
+
+Reserve rendered checks for changes that can affect the UI or browser integration. Collect console, page errors and failed requests as you exercise the affected states. Reuse one isolated browser session for related checks, with fresh contexts where account isolation or cold startup matters. For a broad navigation change, cover an offline sample, Plan, Back/Forward, the `?design=chat` fixture and the sign-in view without sending email. Use synthetic data and keep captures under ignored `artifacts/`, excluding tokens, callback URLs and private account data.
+
+Report DOM or mocked results, rendered browser results, disposable database checks, live provider calls and hosted observations as separate evidence. A narrow viewport establishes layout evidence at that size. Physical phones and real Safari require their own observations.
 
 No browser-setup blocker remains for the demonstrated MCP connection. Automatic exposure as native tools in a **new** Codex conversation was not separately observed; the configuration was parsed by Codex and the configured server was exercised via MCP in this session. Safari, real mobile devices/software keyboards, live Gemini, hosted sign-in/callback and saved-group/guest workflows remain separately unverified. These screenshots do not verify the entire previous native-chat milestone or motion quality. Section 12B remains untouched.

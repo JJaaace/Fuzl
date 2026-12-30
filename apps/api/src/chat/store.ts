@@ -1,5 +1,5 @@
 import { normalizeChatImage } from './images.js';
-import { firmVenueActivityConflict, firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure, overMaximum, providerAdmissionSource, routeConflicts, venueEvidence, venueRouteTargets } from './venues.js';
+import { firmVenueActivityConflict, firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure, overMaximum, providerAdmissionSource, hasUnsupportedListingPrice, reviewListingPrices, routeConflicts, venueEvidence, venueRouteTargets } from './venues.js';
 import type { ChatRoutes } from './venues.js';
 import { loadPlaceContext } from '../places/store.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -104,7 +104,7 @@ export class ChatStore {
     const friendly=(value:unknown):unknown=>typeof value==='string'?nativeNames(value,t.members):Array.isArray(value)?value.map(friendly):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,friendly(v)])):value;
     const expired=r.state==='pending'&&this.now()-r.createdAt.getTime()>60000;
     const changed=r.contentVersion!==t.contentVersion||r.sharedVersion!==t.sharedVersion;
-    return chatRequestResultSchema.parse({id:r.id,memberId:r.memberId,kind:r.kind,state:expired?'failed':r.state==='ready'&&changed?'stale':r.state,contentVersion:r.contentVersion,sharedVersion:r.sharedVersion,plan:result?.plan?{...result.plan,summary,suggestions:friendly(result.plan.suggestions),followUp:summary?.questions.find(q=>!q.resolution)?.text??nativeNames(result.plan.followUp,t.members),...(result.plan.proposal?{proposal:friendly(result.plan.proposal)}:{})}:null,answer:friendly(result?.answer??null),...(result?.image?{image:friendly(result.image)}:{}),sourceMessages:r.sourceMap,...(includeFailure&&result?.failure?{failure:chatFailureSchema.parse(result.failure)}:{}),message:expired?'The request stopped reporting progress. Check the current Plan before starting another request.':r.state==='ready'&&changed?'New discussion or planning changes since this response. Review a new proposal before applying.':r.state==='failed'&&(!includeFailure||!result?.failure)?'This request ended without a result. The existing plan is safe.':nativeNames(r.message,t.members),createdAt:r.createdAt.toISOString()});
+    return chatRequestResultSchema.parse({id:r.id,memberId:r.memberId,kind:r.kind,state:expired?'failed':r.state==='ready'&&changed?'stale':r.state,contentVersion:r.contentVersion,sharedVersion:r.sharedVersion,plan:result?.plan?{...result.plan,...(r.state!=='applied'&&result.plan.venues?.kind==='venues'?{venues:reviewListingPrices(result.plan.venues)}:{}),summary,suggestions:friendly(result.plan.suggestions),followUp:summary?.questions.find(q=>!q.resolution)?.text??nativeNames(result.plan.followUp,t.members),...(result.plan.proposal?{proposal:friendly(result.plan.proposal)}:{})}:null,answer:friendly(result?.answer??null),...(result?.image?{image:friendly(result.image)}:{}),sourceMessages:r.sourceMap,...(includeFailure&&result?.failure?{failure:chatFailureSchema.parse(result.failure)}:{}),message:expired?'The request stopped reporting progress. Check the current Plan before starting another request.':r.state==='ready'&&changed?'New discussion or planning changes since this response. Review a new proposal before applying.':r.state==='failed'&&(!includeFailure||!result?.failure)?'This request ended without a result. The existing plan is safe.':nativeNames(r.message,t.members),createdAt:r.createdAt.toISOString()});
   }
   async page(actor:ChatActor,id:string,input:{before?:number;changesAfter?:number}={}){return this.locked(id,actor,async(tx,t)=>{
     const changes=input.changesAfter!==undefined;
@@ -568,6 +568,7 @@ export class ChatStore {
       await this.currentVenues(tx, t, job, venues);
       const option = venues.options.find(option => option.candidate.id === input.venueId);
       if (!option) throw new ExtractionError(422, 'venue_choice_required', 'Choose a venue from these results before confirming the shared plan.');
+      if(hasUnsupportedListingPrice(option))throw new ExtractionError(409,'chat_stale','This earlier price listing did not establish the activity cost. Refresh the comparison before confirming this venue. The current plan is unchanged.');
       if (option.priceSource&&option.priceSource===providerAdmissionSource(option.candidate)) {
         // Listing fee evidence expires; it never represents a total price.
         const retrieved=Date.parse(option.candidate.retrievedAt);

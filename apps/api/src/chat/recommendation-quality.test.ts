@@ -7,7 +7,7 @@ import {GeoapifyProvider} from '../places/provider.js';
 import {bindNativeSummary,nativeContext} from './planning.js';
 import {reconcileNativeSchedules} from './schedule-corrections.js';
 import {outingAreaFromMessages} from './outing-area.js';
-import {compareVenues,knownVenueClosure,routeConflicts} from './venues.js';
+import {compareVenues,knownVenueClosure,routeConflicts,providerAdmissionSource,reviewListingPrices} from './venues.js';
 import {pool,qualityCases,tags} from './recommendation-quality-fixtures.js';
 import type {QualityCase} from './recommendation-quality-fixtures.js';
 import type {ChatSnapshot} from './store.js';
@@ -127,4 +127,33 @@ test('matched listing detail enrichment retains exact POI evidence, conflicts an
   const conflict=await next.enrichListing(enriched,signal);assert.equal(conflict.price.amount,null);assert.ok(conflict.listing?.conflicts?.includes('price'));
   address='A different branch';const mismatch=new GeoapifyProvider('synthetic',async()=>Response.json({features:[{properties:{feature_type:'details',place_id:candidate.id,name:candidate.name,formatted:address,lat:candidate.lat,lon:candidate.lon,datasource:{sourcename:'openstreetmap',raw:responseRaw}}}]}));
   assert.deepEqual(await mismatch.enrichListing(candidate,signal),candidate);
+});
+
+
+test('free facility entry cannot become a free paid activity through search, details or old receipt review',async()=>{
+  const signal=new AbortController().signal;
+  const area={label:'Fixture City, OH',city:'Fixture City',state:'OH',lat:39.96,lon:-83,timeZone:'America/New_York'};
+  for(const category of ['escape-room','arcade','bowling','cinema','climbing','arts-centre','gallery'] as const){
+    for(const raw of [{fee:'no'},{fee:'yes',charge:'0 USD/person'},{fee:'yes',charge:'12 USD/person'}]){
+      const properties={place_id:'fixture',name:'Fixture venue',formatted:'One Fixture Street',lat:area.lat,lon:area.lon,categories:[tags[category]],timezone:{name:area.timeZone},datasource:{sourcename:'openstreetmap',raw:{osm_type:'n',osm_id:123,...raw}}};
+      const provider=new GeoapifyProvider('synthetic',async input=>Response.json({features:[{properties:{...properties,...(String(input).includes('place-details')?{feature_type:'details'}:{})}}]}),()=>now);
+      const discovered=await provider.searchResolved(area,{category,radiusKm:8},signal);
+      const candidate=discovered.candidates[0],expected=raw.charge==='12 USD/person'?12:category==='gallery'?0:null;
+      assert.equal(candidate.price.amount,expected);
+      assert.equal((await provider.enrichListing({...candidate,price:{amount:null,currency:null,basis:'unknown',coverage:'unknown'}},signal)).price.amount,expected);
+      const old={...candidate,price:{amount:0,currency:'USD',basis:'per-person' as const,coverage:'admission-only' as const}};
+      assert.equal(providerAdmissionSource(old),category==='gallery'?candidate.sourceUrl:null);
+      const {summary}=fixture({id:'legacy-fee',city:'Columbus, OH',preferences:[]});
+      const comparison=compareVenues(area,[candidate],{area:'Columbus, OH',category,date:'2026-12-26',start:'14:00',end:'16:00',radiusKm:8,timeZone:area.timeZone},{version:'fixture',privateSpending:[]},summary,now);
+      const legacy={...comparison,recommendedId:candidate.id,options:comparison.options.map(option=>({...option,candidate:old,priceSource:candidate.sourceUrl!,reason:'Listed admission; other costs unknown.'}))};
+      assert.equal(legacy.options.length,1);
+      const reviewed=reviewListingPrices(legacy);
+      assert.equal(legacy.options[0].candidate.price.amount,0);
+      assert.equal(reviewed.options[0].candidate.price.amount,category==='gallery'?0:null);
+      assert.equal(reviewed.recommendedId,category==='gallery'?candidate.id:undefined);
+      assert.ok(chatVenueComparisonSchema.safeParse(reviewed).success);
+      const confirmed={...legacy,selected:candidate.id};
+      assert.equal(reviewListingPrices(confirmed),confirmed);
+    }
+  }
 });

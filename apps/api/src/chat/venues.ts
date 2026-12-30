@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import {
   assessPlaces, initialEvidence, localDateSchema, localInstant, localParts, normalizePlaceName, budgetCheck, budgetMeaning,
-  clockSchema, current, participantForFact, placeEvidence, sourceLinkSchema, venuePhotoSchema, zoneSchema, venueActivityIntent, venueActivityMatch, selectRelevantVenues, venuePreferenceScore, venueEvidenceScore, isHistoryMuseum, proposalFactUsable, rankDiscovery,
+  clockSchema, current, participantForFact, placeEvidence, sourceLinkSchema, venuePhotoSchema, zoneSchema, venueActivityIntent, venueActivityMatch, selectRelevantVenues, venuePreferenceScore, venueEvidenceScore, isHistoryMuseum, proposalFactUsable, rankDiscovery, unknownPrice,
 } from '@fuzl/planning';
 import type { ChatTravelMode, ChatVenueSearch, ChatVenueResults, PlaceArea, PlaceCandidate, PlanningSummary, PlaceDiscovery } from '@fuzl/planning';
-import { GeoapifyProvider } from '../places/provider.js';
+import { GeoapifyProvider, listingAdmissionAllowed } from '../places/provider.js';
 import type { VenueProvider } from '../places/provider.js';
 import type { SearchContext } from '../places/store.js';
 import { ExtractionError } from '../extraction/errors.js';
@@ -74,9 +74,34 @@ export function venueEvidence(candidate: PlaceCandidate, now: number, configured
 // attraction. Keep listing evidence distinct from reviewed official pricing.
 export function providerAdmissionSource(candidate:PlaceCandidate){
   const identity=candidate.providerIdentity,price=candidate.price;
-  if(candidate.source!=='geoapify'||!identity||['any','cafe','restaurant'].includes(candidate.category)||price.amount===null||!price.currency||price.basis!=='per-person'||price.coverage!=='admission-only')return null;
+  if(candidate.source!=='geoapify'||!identity||price.amount===null||!listingAdmissionAllowed(candidate.category,price.amount)||!price.currency||price.basis!=='per-person'||price.coverage!=='admission-only')return null;
   const url=`https://www.openstreetmap.org/${({n:'node',w:'way',r:'relation'} as const)[identity.type]}/${identity.id}`;
   return candidate.sourceUrl===url?url:null;
+}
+// Old receipts are immutable. Project unsupported free-activity quotes as
+// unresolved for review, while retaining their original evidence in storage.
+const freeActivityPriceWarning='Free entry does not establish the price of this activity. Check the current activity price.';
+export function hasUnsupportedListingPrice(option:ChatVenueResults['options'][number]){
+  const {candidate,priceSource}=option;
+  return candidate.source==='geoapify'&&candidate.price.amount===0&&
+    candidate.price.coverage==='admission-only'&&!!priceSource&&priceSource===candidate.sourceUrl&&
+    priceSource.startsWith('https://www.openstreetmap.org/')&&!listingAdmissionAllowed(candidate.category,0);
+}
+export function reviewListingPrices(comparison:ChatVenueResults):ChatVenueResults{
+  if(comparison.selected||!comparison.options.some(hasUnsupportedListingPrice))return comparison;
+  return {...comparison,recommendedId:undefined,evidenceLimited:true,
+    message:'Some listed fees do not establish activity prices. Review current prices before choosing.',
+    options:comparison.options.map(option=>{
+      if(!hasUnsupportedListingPrice(option))return option;
+      const evidence=option.candidate.evidence;
+      return {...option,priceSource:undefined,candidate:{...option.candidate,price:unknownPrice,...(evidence?{evidence:{...evidence,
+        claims:evidence.claims.filter(claim=>claim.field!=='price'||claim.source.url!==option.priceSource),
+        selected:{...evidence.selected,price:null}}}:{})},
+        status:option.status==='fits'?'needs-checking':option.status,
+        reason:`${activityReasons[option.candidate.category]}. Activity price needs checking.`,
+        checks:[...option.checks.filter(check=>check.kind!=='budget'||check.status==='does-not-fit'),{kind:'budget',status:'needs-checking',detail:freeActivityPriceWarning}],
+        nextStep:'Confirm the activity price before choosing.'};
+    })};
 }
 export function knownVenueClosure(candidate:PlaceCandidate, query:ChatVenueSearch, now:number, registry?:string){
   const hours=venueEvidence(candidate,now,registry)?.hours;

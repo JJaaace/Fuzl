@@ -681,6 +681,11 @@ test('Weekend split-message planning reaches venue search with the shared 2–4 
   const start=performance.now();const bounded=await stalledPhotos.run(owner,id,{...input,requestId:crypto.randomUUID()},new AbortController().signal);
   assert.equal(bounded.state,'ready');assert.ok(photoSignal?.aborted);assert.ok(performance.now()-start<4500);assert.equal(extractions,1);assert.equal(searches,12);
   assert.ok(bounded.plan?.venues?.kind==='venues');
+  // PostgreSQL assigns receipt creation time independently of the injected
+  // fixture clock. Keep replayed timing and receipt ordering deterministic.
+  for(const [index,receipt] of [result,fresh,bounded].entries()){
+    await db.chatRequest.update({where:{id:receipt.id},data:{createdAt:new Date(weekendNow-3000+index*1000)}});
+  }
   const option=bounded.plan.venues.options[0];
   await store.apply(owner,id,bounded.id,{contentVersion:before.contentVersion,sharedVersion:before.sharedVersion,summary:bounded.plan.summary,venueId:option.candidate.id,approved:true});
   const applied=await store.thread(owner,id);
@@ -688,6 +693,22 @@ test('Weekend split-message planning reaches venue search with the shared 2–4 
   const rerun=await planner.run(owner,id,{...input,requestId:crypto.randomUUID(),contentVersion:applied.contentVersion,sharedVersion:applied.sharedVersion},new AbortController().signal);
   assert.equal(rerun.plan?.extractionReused,true);assert.equal(extractions,1);assert.equal(searches,16);
   assert.equal((await store.thread(friend,id)).confirmedVenue?.requestId,applied.confirmedVenue?.requestId);
+  // Simulate an earlier receipt whose facility fee was misinterpreted as a game price.
+  const raw=await db.chatRequest.findUniqueOrThrow({where:{id:rerun.id}});
+  const legacy=JSON.parse(JSON.stringify(raw.result));
+  const first=legacy.plan.venues.options[0];
+  first.candidate.category='escape-room';first.candidate.price={amount:0,currency:'USD',basis:'per-person',coverage:'admission-only'};
+  first.priceSource=first.candidate.sourceUrl;legacy.plan.venues.recommendedId=first.candidate.id;
+  await db.chatRequest.update({where:{id:rerun.id},data:{result:legacy,createdAt:new Date(weekendNow)}});
+  const reviewed=(await store.thread(friend,id)).requests.find(request=>request.id===rerun.id);
+  assert.ok(reviewed?.plan?.venues?.kind==='venues');assert.equal(reviewed.plan.venues.options[0].candidate.price.amount,null);
+  assert.equal(reviewed.plan.venues.recommendedId,undefined);
+  assert.ok(reviewed.plan.venues.options[0].checks.some(check=>check.detail.includes('Free entry')));
+  await store.voteVenue(friend,id,rerun.id,first.candidate.id);
+  await assert.rejects(store.apply(owner,id,rerun.id,{contentVersion:applied.contentVersion,sharedVersion:applied.sharedVersion,summary:rerun.plan!.summary,venueId:first.candidate.id,approved:true}),{code:'chat_stale',message:/did not establish the activity cost/});
+  assert.deepEqual((await store.thread(friend,id)).confirmedVenue,applied.confirmedVenue);
+  const afterVote=await db.chatRequest.findUniqueOrThrow({where:{id:rerun.id}});
+  assert.deepEqual((afterVote.result as {plan:unknown}).plan,legacy.plan);
   await store.send(owner,id,{submissionId:crypto.randomUUID(),text:'Still happy to try something indoors.'});
   const changed=await store.thread(owner,id);failProvider=true;
   const failedId=crypto.randomUUID();

@@ -144,7 +144,7 @@ export class GeoapifyProvider implements VenueProvider {
       else if(!conflicts.has(name))Object.assign(listing,{[name]:value});
     }
     let price=candidate.price,hours=candidate.hours;
-    const admission=!['any','cafe','restaurant'].includes(candidate.category)?readAdmission(raw):null;
+    const admission=readAdmission(raw,candidate.category);
     if(admission){
       if(price.amount!==null&&(price.amount!==admission.amount||price.currency!==admission.currency)){conflicts.add('price');price=unknownPrice;}
       else if(!conflicts.has('price')&&price.amount===null)price={...admission,basis:'per-person',coverage:'admission-only'};
@@ -256,7 +256,7 @@ export class GeoapifyProvider implements VenueProvider {
       const listing=raw?readListingDetails(raw):undefined;
       // Conditional charges, group/time units, ambiguous fees and food prices
       // are never converted to per-person admission. No listing proves total.
-      const admission=raw&&category!=='any'&&!['cafe','restaurant'].includes(category)?readAdmission(raw):null;
+      const admission=raw?readAdmission(raw,category):null;
       const price=admission===null?unknownPrice:{amount:admission.amount,currency:admission.currency,basis:'per-person' as const,coverage:'admission-only' as const};
       const hours=raw&&typeof raw.opening_hours==='string'&&raw.opening_hours.trim()&&raw.opening_hours.length<=300&&timeZone?
         {...unknownHours,kind:'regular' as const,text:raw.opening_hours,timeZone}:unknownHours;
@@ -265,12 +265,19 @@ export class GeoapifyProvider implements VenueProvider {
     return candidates;
   }
 }
-function readAdmission(raw:Record<string,unknown>){
+// Free entry to a facility does not establish the cost of a game, film,
+// climbing session or class. Only visitor attractions can supply a zero
+// admission claim from a general listing; even those have unknown extras.
+export function listingAdmissionAllowed(category:PlaceCandidate['category'],amount:number){
+  return !['any','cafe','restaurant'].includes(category)&&
+    (amount>0||['museum','gallery','park','aquarium','planetarium'].includes(category));
+}
+function readAdmission(raw:Record<string,unknown>,category:PlaceCandidate['category']){
   if(Object.keys(raw).some(key=>key.startsWith('fee:')||key.startsWith('charge:')))return null;
-  if(raw.fee==='no'&&raw.charge===undefined)return {amount:0,currency:'USD'};
+  if(raw.fee==='no'&&raw.charge===undefined)return listingAdmissionAllowed(category,0)?{amount:0,currency:'USD'}:null;
   if(raw.fee!=='yes'||typeof raw.charge!=='string')return null;
   const match=raw.charge.match(/^(\d{1,5}(?:\.\d{1,2})?) ([A-Z]{3})\/person$/);
-  return match?{amount:Number(match[1]),currency:match[2]}:null;
+  return match&&listingAdmissionAllowed(category,Number(match[1]))?{amount:Number(match[1]),currency:match[2]}:null;
 }
 function readListingDetails(raw:Record<string,unknown>){
   let website:string|undefined;

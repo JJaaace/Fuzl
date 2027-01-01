@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {chatVenueIntentSchema,chatVenueComparisonSchema,parseUsArea,sharedBudgetCeiling,suggestVenueTime,venueActivityIntent,summaryReferencesValid} from '@fuzl/planning';
-import type {AnalysisRequest,PlanningFact,PlaceCandidate} from '@fuzl/planning';
+import {chatVenueIntentSchema,chatVenueComparisonSchema,emptyAccountPreferenceValues,parseUsArea,sharedBudgetCeiling,suggestVenueTime,unknownPrice,venueActivityIntent,summaryReferencesValid,workKey} from '@fuzl/planning';
+import type {AccountPreferenceValues,AnalysisRequest,PlanningFact,PlanningSummary,PlaceCandidate,TravelContext} from '@fuzl/planning';
 import {validateExtraction} from '../extraction/validate.js';
 import {GeoapifyProvider} from '../places/provider.js';
 import {bindNativeSummary,nativeContext} from './planning.js';
@@ -11,6 +11,7 @@ import {compareVenues,knownVenueClosure,routeConflicts,providerAdmissionSource,r
 import {pool,qualityCases,tags} from './recommendation-quality-fixtures.js';
 import type {QualityCase} from './recommendation-quality-fixtures.js';
 import type {ChatSnapshot} from './store.js';
+import type {SearchContext} from '../places/store.js';
 
 type FactDetails={ [K in PlanningFact['kind']]:Omit<Extract<PlanningFact,{kind:K}>,'id'|'subject'|'sourceIds'|'status'|'strength'> }[PlanningFact['kind']];
 const now=Date.parse('2026-12-21T16:00:00Z');
@@ -82,6 +83,17 @@ for(const scenario of qualityCases)test(`quality: ${scenario.id}`,async()=>{
   assert.ok(urls.every(url=>!url.toString().includes('private')&&!url.toString().includes('Member_')));
   if(scenario.failure==='partial')assert.equal(discovered.partial,true);
   const result=compareVenues(discovered.area,discovered.candidates,timing.query,{version:'synthetic',privateSpending:[]},summary,now);
+  const personalized=compareVenues(discovered.area,discovered.candidates,timing.query,{version:'synthetic',privateSpending:[]},summary,now,undefined,undefined,summary,[
+    saved(0,{activities:['restaurant','park'],discovery:'new'}),saved(1,{activities:['gallery','museum'],discovery:'familiar'}),
+  ]);
+  assert.ok(chatVenueComparisonSchema.safeParse(personalized).success);
+  assert.ok(personalized.options.length>=(scenario.min??0)&&personalized.options.length<=(scenario.max??3));
+  const personalizedPrimary=personalized.options.filter(option=>!option.alternativeTo);
+  if(scenario.expected)assert.ok(personalizedPrimary.some(option=>option.candidate.category===scenario.expected), 'Saved defaults preserve the requested activity');
+  assert.ok(personalizedPrimary.every(option=>!scenario.forbid?.includes(option.candidate.category as never)));
+  assert.ok(personalized.options.every(option=>option.status==='needs-checking'&&option.candidate.price.coverage!=='total'));
+  assert.ok(personalized.options.every(option=>option.candidate.price.amount===null||option.candidate.price.amount<=Math.min(...scenario.caps??[25,20])));
+  if(scenario.noPick)assert.equal(personalized.recommendedId,undefined);
   assert.ok(chatVenueComparisonSchema.safeParse(result).success);
   assert.ok(result.options.length>=(scenario.min??0)&&result.options.length<=(scenario.max??3),JSON.stringify(result.options.map(option=>option.candidate.category)));
   const main=result.options.filter(option=>!option.alternativeTo);
@@ -118,6 +130,93 @@ for(const scenario of qualityCases)test(`quality: ${scenario.id}`,async()=>{
     assert.ok(main.every(option=>option.reason.includes('beyond food')));
   }
   if(process.env.FUZL_FLOW_MEASURE==='true')console.info(JSON.stringify({event:'recommendation_quality_fixture',case:scenario.id,ms:Math.round(performance.now()-started),calls:provider.httpRequests,candidateCount:discovered.candidates.length,primary:main.map(option=>option.candidate.category),alternatives:result.options.length-main.length,admission:result.options.filter(option=>option.priceSource).length}));
+});
+
+const saved=(person:number,values:Partial<AccountPreferenceValues>)=>({participantId:memberIds[person],values:{...emptyAccountPreferenceValues,...values}});
+const rankingArea={label:'Fixture City, OH',city:'Fixture City',state:'OH',lat:39.96,lon:-83,timeZone:'America/New_York'};
+const rankingQuery={area:rankingArea.label,category:'any' as const,date:'2026-12-26',start:'14:00',end:'16:00',radiusKm:8,timeZone:rankingArea.timeZone};
+const listing=(id:string,category:PlaceCandidate['category']):PlaceCandidate=>({id,category,name:`Fixture Venue ${id}`,address:`${id} Fixture St`,source:'geoapify',sourceUrl:`https://example.invalid/venue/${id}`,lat:rankingArea.lat,lon:rankingArea.lon,retrievedAt:new Date(now).toISOString(),price:unknownPrice,hours:{kind:'unknown',text:null,date:null,start:null,end:null,timeZone:null,closed:false}});
+const rankingContext:SearchContext={version:'fixture',privateSpending:[]};
+const order=(result:ReturnType<typeof compareVenues>)=>result.options.map(option=>option.candidate.id);
+
+test('equal-weight saved interests find common ground, and current outing choices override conflicting defaults',()=>{
+  const candidates=[listing('a','gallery'),listing('b','park'),listing('c','museum'),listing('d','cafe')];
+  const {summary}=fixture({id:'open-ranking',city:rankingArea.label,preferences:[]});
+  const compare=(profiles:ReturnType<typeof saved>[], facts=summary, query=rankingQuery)=>compareVenues(rankingArea,candidates,query,rankingContext,facts,now,undefined,undefined,facts,profiles);
+  const profiles=[saved(0,{activities:['gallery','museum']}),saved(1,{activities:['park','museum']})];
+  const personalized=compare(profiles);
+  assert.deepEqual(order(compare([])),['a','b','c']);
+  assert.deepEqual(order(personalized),['c','a','b']);
+  assert.deepEqual(compare([...profiles].reverse()),personalized);
+  assert.equal(personalized.recommendedId,undefined);
+  assert.equal(JSON.stringify(personalized).includes('travelLimitMinutes'),false);
+  const current=fixture({id:'one-off-activity',city:rankingArea.label,preferences:[{text:'Let’s go to a park this time.',activity:true}]}).summary;
+  assert.deepEqual(order(compare(profiles,current)),['b']);
+  const historical=fixture({id:'earlier-activity',city:rankingArea.label,preferences:[{text:'Let’s go to a park this time.',activity:true,historical:true}]}).summary;
+  assert.deepEqual(order(compare(profiles,historical)),order(personalized));
+  assert.deepEqual(order(compare([saved(0,{activities:'unknown',spending:'unknown'}),saved(1,{discovery:'balanced'})])),order(compare([])));
+});
+
+test('spending ranges are flexible and admission alone cannot prove affordability under a firm ceiling',()=>{
+  const candidates=[listing('a','gallery'),listing('b','museum'),listing('c','bowling'),listing('d','cafe'),listing('e','park'),listing('f','arcade')];
+  const {summary}=fixture({id:'budget-ranking',city:rankingArea.label,preferences:[]});
+  const registry=JSON.stringify(candidates.filter(candidate=>candidate.id!=='e').map((candidate,i)=>({id:candidate.id,name:candidate.name,address:candidate.address,lat:candidate.lat,lon:candidate.lon,
+    price:{amount:[12,18,24,17,26][i],currency:'USD',coverage:i===2||i===3?'admission-only':'total',checkedOn:'2026-12-21',url:candidate.sourceUrl}})));
+  const savedRange=[saved(0,{spending:{minimum:15,maximum:20,currency:'USD'}})];
+  const noCaps={...summary,facts:summary.facts.filter(fact=>fact.kind!=='budget')};
+  const compare=(facts:typeof summary,profiles:ReturnType<typeof saved>[] = savedRange, subset = candidates)=>compareVenues(rankingArea,subset,rankingQuery,rankingContext,facts,now,registry,undefined,facts,profiles);
+  assert.deepEqual(order(compare(noCaps,[],candidates.slice(0,2))),['a','b']);
+  assert.deepEqual(order(compare(noCaps,savedRange,candidates.slice(0,2))),['b','a']);
+  assert.ok(compare(noCaps,savedRange,candidates.slice(2,4)).options.some(option=>option.candidate.id==='c'), 'Usual limits do not exclude a known higher mandatory cost');
+  const firm=compare(summary);
+  assert.ok(!order(firm).includes('c'), 'Known mandatory admission alone exceeds the current firm ceiling');
+  assert.deepEqual(order(compare(summary,savedRange,candidates.slice(-1))),[], 'A known all-in cost over the ceiling is ineligible');
+  assert.deepEqual(order(compare(summary,savedRange,candidates.slice(0,2))),['a','b'], 'Current explicit caps replace usual spending guidance for this outing');
+  const partial=compare(summary,savedRange,candidates.slice(2));
+  assert.deepEqual(order(partial),['d','e']);
+  assert.equal(partial.options[0].candidate.price.coverage,'admission-only');
+  assert.equal(partial.options[1].candidate.price.amount,null);
+  assert.ok(partial.options.every(option=>option.status==='needs-checking'&&option.checks.some(check=>check.kind==='budget'&&check.status==='needs-checking')));
+  const oneOff=fixture({id:'one-off-budget',city:rankingArea.label,preferences:[],caps:[25,13]}).summary;
+  oneOff.facts=oneOff.facts.filter(fact=>fact.kind!=='budget'||fact.amount===13).map(fact=>fact.kind==='budget'?{...fact,strength:'flexible'}:fact);
+  assert.deepEqual(order(compare(oneOff,savedRange,candidates.slice(0,2))),['a','b'], 'A current explicit preference takes precedence even from an account with no saved profile');
+  const neutral=fixture({id:'unknown-saved-budget',city:rankingArea.label,preferences:[],minimum:17}).summary;
+  neutral.facts=neutral.facts.filter(fact=>fact.kind!=='budget'||fact.amount===17).map(fact=>fact.kind==='budget'?{...fact,strength:'flexible'}:fact);
+  assert.deepEqual(compare(neutral,[saved(0,{activities:'unknown',spending:'unknown'})],candidates.slice(0,2)),compare(neutral,[],candidates.slice(0,2)));
+});
+
+test('new and familiar use exact group history and a one-time discovery request takes precedence',()=>{
+  const candidates=[listing('a','gallery'),listing('b','museum'),listing('c','park')];
+  const {summary}=fixture({id:'discovery-ranking',city:rankingArea.label,preferences:[]});
+  const [first,last]=[candidates[0].sourceUrl!,candidates[2].sourceUrl!];
+  const context={...rankingContext,visitHistory:{sourceUrls:[first,last],uncertain:false},memories:[{sourceUrl:last,takeaway:'Synthetic approved feedback',sentiment:'positive' as const,date:'2026-12-10'}]};
+  const compare=(profiles:ReturnType<typeof saved>[], facts=summary, useContext=context)=>compareVenues(rankingArea,candidates,rankingQuery,useContext,facts,now,undefined,undefined,facts,profiles);
+  assert.equal(order(compare([saved(0,{discovery:'new'})]))[0],'b');
+  assert.equal(order(compare([saved(0,{discovery:'familiar'})]))[0],'c');
+  const uncertain={...context,visitHistory:{sourceUrls:[],uncertain:true},memories:[]};
+  assert.deepEqual(compare([saved(0,{discovery:'new'})],summary,uncertain),compare([],summary,uncertain));
+  const oneOff=fixture({id:'discovery-once',city:rankingArea.label,preferences:[{text:'Let’s pick somewhere new this time.'}]}).summary;
+  const defaultFamiliar=[saved(0,{discovery:'familiar'})];
+  assert.deepEqual(compare(defaultFamiliar,oneOff),compare([],oneOff));
+  assert.equal(order(compare(defaultFamiliar))[0],'c');
+  assert.ok(!JSON.stringify(compare(defaultFamiliar)).includes('Synthetic approved feedback'));
+});
+
+test('usual travel affects comparable reviewed routes only, with no estimate or preference disclosed',()=>{
+  const candidates=[listing('a','gallery'),listing('b','museum')];
+  const {summary}=fixture({id:'travel-ranking',city:rankingArea.label,preferences:[]});
+  const noTravel={...summary,facts:summary.facts.filter(fact=>fact.kind!=='travel')};
+  const window={date:rankingQuery.date,start:rankingQuery.start,end:rankingQuery.end,timeZone:rankingQuery.timeZone,allDay:false};
+  const scope:TravelContext['scope']={mode:'everyone',attendeeCount:2,roster:memberIds.map(id=>({id,name:'Synthetic participant',availability:'confirmed',selected:true,evidence:'opt-in'})),window,expiresAt:null,reviewed:true,key:'a'.repeat(64)};
+  const travel:TravelContext={scope,now,outings:[],setup:{mode:'walking',basis:'one-way',reviewed:true,mappings:[],estimates:candidates.map((candidate,i)=>({key:workKey(candidate),address:candidate.address!,window,checkedOn:'2026-12-21',sourceUrl:'https://example.invalid/private-route',minutes:memberIds.map((participantId,j)=>({participantId,minutes:j===0?[38,12][i]:16}))}))}};
+  const compare=(profiles:ReturnType<typeof saved>[], facts:PlanningSummary=noTravel, useTravel:TravelContext=travel)=>compareVenues(rankingArea,candidates,rankingQuery,{...rankingContext,travel:useTravel},facts,now,undefined,undefined,facts,profiles);
+  const walker=[saved(0,{travelMode:'walk',travelLimitMinutes:23})];
+  assert.deepEqual(order(compare(walker)),['b','a']);
+  assert.deepEqual(order(compare(walker,summary)),order(compare([],summary)), 'Current outing drive instruction overrides usual walking');
+  assert.deepEqual(order(compare(walker,noTravel,{...travel,now:now+8*86400000})),order(compare([])));
+  assert.deepEqual(order(compare([saved(0,{travelMode:'bicycle',travelLimitMinutes:23})])),order(compare([])));
+  const output=JSON.stringify(compare(walker));
+  assert.doesNotMatch(output,/private-route|travelLimitMinutes|account-settings/);
 });
 
 test('matched listing detail enrichment retains exact POI evidence, conflicts and a reusable photo identity',async()=>{

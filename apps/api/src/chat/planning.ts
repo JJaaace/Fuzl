@@ -263,16 +263,19 @@ export class ChatPlanner{
         const checking=reconcileNativeSchedules(mergeNativeSummary(privateSummary,bound.summary),evidence,snapshot.messages,referenceDate??localParts(time,'UTC').date);
         const owned=await privateStore.context(snapshot.thread.group.owner.authSubject,snapshot.thread.sessionId,
           {summary:checking,sessionRevision:snapshot.sessionRevision,query});
-        let comparison=compareVenues(discovery.area,discovery.candidates,query,owned,checking,this.now(),undefined,timing,shared);
+        const { area } = discovery;
+        const venueQuery = query;
+        let candidates = discovery.candidates;
+        let comparison=compareVenues(area,candidates,venueQuery,owned,checking,this.now(),undefined,timing,shared);
         const detailBudget=Math.min(1500,Math.max(0,42000-(performance.now()-began)));
         if(provider?.enrichListing&&detailBudget>100&&comparison.options.length){
           // Enrich only the initial top three, concurrently, then compare the
           // full pool again. An optional detail failure keeps the original.
           mark('listing_details');
           const detailSignal=AbortSignal.any([signal,AbortSignal.timeout(Math.round(detailBudget))]);
-          const candidates=comparison.options.filter(option=>!option.priceSource||option.candidate.hours.kind==='unknown'||!option.candidate.providerIdentity?.wikidata);
+          const detailOptions=comparison.options.filter(option=>!option.priceSource||option.candidate.hours.kind==='unknown'||!option.candidate.providerIdentity?.wikidata);
           const enriched=new Map<string,typeof discovery.candidates[number]>();
-          const work=Promise.allSettled(candidates.map(async option=>{
+          const work=Promise.allSettled(detailOptions.map(async option=>{
             detailCalls++;const original=discovery.candidates.find(candidate=>candidate.id===option.candidate.id)!;
             const candidate=await provider.enrichListing!(original,detailSignal);
             if(!detailSignal.aborted)enriched.set(candidate.id,candidate);
@@ -281,7 +284,10 @@ export class ChatPlanner{
           const deadline=new Promise<void>(resolve=>{stop=resolve;detailSignal.addEventListener('abort',stop,{once:true});if(detailSignal.aborted)stop();});
           await Promise.race([work,deadline]);detailSignal.removeEventListener('abort',stop);
           signal.throwIfAborted();
-          if(enriched.size)comparison=compareVenues(discovery.area,discovery.candidates.map(candidate=>enriched.get(candidate.id)??candidate),query,owned,checking,this.now(),undefined,timing,shared);
+          if (enriched.size) {
+            candidates = candidates.map(candidate => enriched.get(candidate.id) ?? candidate);
+            comparison = compareVenues(area,candidates,venueQuery,owned,checking,this.now(),undefined,timing,shared);
+          }
         }
         const compared={...comparison,...(timingNote?{timingNote}:{}),...(discovery.partial?{partialDiscovery:true}:{})};
         mark('enrichment_and_revision');
@@ -297,7 +303,16 @@ export class ChatPlanner{
         const plan=chatPlanResultSchema.parse({summary:shared,suggestions:[],usedMessages:context.lines.length,venues,...(extractionReused?{extractionReused:true}:{}),
           followUp:venues.options.length?'Compare these venues before choosing.':venues.message??'No listed venue meets the current checks. Review the constraints or refine your search.'});
         signal.throwIfAborted();
-        return await finish(actor,id,input.requestId,{plan,...(reusableExtraction?{extraction:reusableExtraction,extractionReferenceDate}:{})},evidence);
+        // Only the provider-independent comparison uses saved account data.
+        return await finish(actor,id,input.requestId,{plan,...(reusableExtraction?{extraction:reusableExtraction,extractionReferenceDate}:{})},evidence,(base,profiles) => {
+          signal.throwIfAborted();
+          const ranked = compareVenues(area,candidates,venueQuery,owned,checking,this.now(),undefined,timing,shared,profiles);
+          const photos = new Map(venues.options.map(option => [option.candidate.id, option.photo]));
+          return chatPlanResultSchema.parse({ ...base, venues: { ...ranked, ...(timingNote?{timingNote}:{}), ...(discovery.partial?{partialDiscovery:true}:{}), options: ranked.options.map(option => {
+            const photo = photos.get(option.candidate.id);
+            return photo ? { ...option, photo } : option;
+          }) }, followUp: ranked.options.length ? 'Compare these venues before choosing.' : ranked.message ?? base.followUp });
+        });
       }
       if(!response)throw new ExtractionError(422,'chat_messages_needed','Add an outing message or choose a planning area.');
       const ideas=ideaChoices(shared,undefined,0).map(({candidate})=>({

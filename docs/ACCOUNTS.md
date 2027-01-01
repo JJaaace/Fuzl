@@ -12,7 +12,9 @@ Implemented November 6, 2026. This is the Section 5 architecture and historical 
 
 Open **Account → Saved preferences** to view **What Fuzl remembers about me**. Save activity choices, a usual per-person spending range, travel mode and one-way limit, or a discovery preference. Unset clears a field and Unknown records uncertainty as an explicit choice. The settings show the last saved date and source. The pause setting retains the saved values. Forget all clears them and keeps the account revision so an earlier request cannot restore them.
 
-The owner-only `/api/chat/profile/preferences` read and write reuse the verified profile identity. An account member can save settings even without a display profile. The additive `202612310001_account_preferences` migration stores one revisioned row per verified subject, with RLS and browser-role access revoked. Preferences are absent from roster, thread, public plan, and provider responses. The settings do not feed extraction, travel, or recommendation ranking in Phase 1A. The development fixture is `/?design=preferences`. It uses synthetic data and resets on reload. The migration remains local for review.
+The owner-only `/api/chat/profile/preferences` read and write reuse the verified profile identity. An account member can save settings even without a display profile. The additive `202612310001_account_preferences` migration stores one revisioned row per verified subject, with RLS and browser-role access revoked. It was applied in the hosted Phase 1A release. The development fixture is `/?design=preferences`. It uses synthetic data and resets on reload.
+
+Phase 1B uses the same records for server-side ranking of newly requested native venue comparisons. A saved, unpaused record is eligible only for its active account membership in the outing. Individual preferences, scores and provenance stay out of group responses, saved plan receipts and provider requests. Pausing, forgetting or editing affects future comparisons. Existing shared options, votes and confirmed plans keep their stored order and revision.
 
 ## Provider and development limits
 

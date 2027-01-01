@@ -9,6 +9,8 @@ import type { VenueProvider } from '../places/provider.js';
 import type { SearchContext } from '../places/store.js';
 import { ExtractionError } from '../extraction/errors.js';
 import { reviewedVenueSources } from './venue-sources.js';
+import { accountPreferenceOrder, outingDiscoveryPreference } from './preference-ranking.js';
+import type { ParticipantPreferences } from './preference-ranking.js';
 
 // A corrected address never inherits the listing's old routing coordinates.
 export function venueRouteTargets(venues:ChatVenueResults){
@@ -182,7 +184,7 @@ export function routeConflicts(optionId: string, summary: PlanningSummary, route
 
 // Only sources selected for this comparison reach its public card DTO. The
 // private budget thresholds and detailed fit vectors remain server-side.
-export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], query: ChatVenueSearch, context: SearchContext, summary: PlanningSummary, now: number, registry = process.env.FUZL_VENUE_EVIDENCE_JSON, timing?:ChatVenueResults['timing'], publicSummary = summary): ChatVenueResults {
+export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], query: ChatVenueSearch, context: SearchContext, summary: PlanningSummary, now: number, registry = process.env.FUZL_VENUE_EVIDENCE_JSON, timing?:ChatVenueResults['timing'], publicSummary = summary, profiles: readonly ParticipantPreferences[] = []): ChatVenueResults {
   const zone = query.timeZone ?? area.timeZone;
   if (!zone) throw new ExtractionError(422, 'venue_zone', 'The listing area has no reliable time zone. Choose a local time zone and search again.');
   futureWindow(query, zone, now);
@@ -218,7 +220,8 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
   const intent = venueActivityIntent(publicSummary);
   const historyIds = new Set(listings.filter(candidate => evidence.get(candidate.id)?.historyMuseum).map(candidate => candidate.id));
   const result = assessPlaces(enriched, { ...area, timeZone: zone }, scopedQuery, checking, context.privateSpending, context.memories, context.visitHistory, context.participation, context.travel);
-  const ordered=rankDiscovery(result.ranked??[],intent.novelty?'new':'balanced').ordered;
+  const discovery = outingDiscoveryPreference(publicSummary, intent);
+  const ordered=rankDiscovery(result.ranked??[],discovery??'balanced').ordered;
   const eligible = ordered.filter(item => item.status !== 'does-not-fit' && !knownVenueClosure(item.candidate,scopedQuery,now,registry))
     .map(item => {
       const details = evidence.get(item.candidate.id);
@@ -235,7 +238,7 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
       if(!checks.some(check=>check.kind==='travel'))checks.push({kind:'travel',status:'needs-checking',detail:'Personal route estimates are needed to check travel limits.'});
       const status=item.status==='fits'&&checks.some(check=>check.status!=='fits'&&check.blocking!==false)?'needs-checking' as const:item.status;
       return {
-        ...item, candidate, status, checks, regularHoursSupported:regularHoursSupport(candidate,scopedQuery), datedHoursSupported:item.checks.some(check=>check.kind==='timing'&&check.status==='fits'&&check.detail.startsWith('Compared the chosen window')), ranking: [], memory: undefined, discovery: undefined, travelBalance: undefined,
+        ...item, candidate, status, checks, regularHoursSupported:regularHoursSupport(candidate,scopedQuery), datedHoursSupported:item.checks.some(check=>check.kind==='timing'&&check.status==='fits'&&check.detail.startsWith('Compared the chosen window')), ranking: [], memory: undefined, travelBalance: undefined,
         nextStep: 'Review the remaining checks and confirm venue availability.',
         reason: status === 'fits' ? 'Meets the checked group constraints.' :
           price ? (price.coverage==='total'?'The venue publishes a per-person price.':'Adult admission is published. Check other costs before deciding.') :
@@ -249,7 +252,9 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
     }).filter(item=>!firmBudgetConflict(item.candidate,checking)&&!firmStartConflict(scopedQuery,checking)&&
       !context.privateSpending.some(limit=>limit.state==='known'&&overMaximum(item.candidate,limit))&&
       !firmVenueActivityConflict(item.candidate,checking,historyIds.has(item.candidate.id)));
-  const selected=selectRelevantVenues(eligible,intent,historyIds);
+  const pertinent = eligible.filter(item => venueActivityMatch(item.candidate, intent, historyIds.has(item.candidate.id)) === 'match');
+  const personalOrder = profiles.length ? accountPreferenceOrder(pertinent, profiles, checking, scopedQuery, context, discovery) : undefined;
+  const selected=selectRelevantVenues(eligible,intent,historyIds,personalOrder);
   const primary=selected.filter(item=>!item.alternativeTo);
   const leader=primary[0],runnerUp=primary[1];
   const score=(item:typeof leader)=>venuePreferenceScore(item.candidate,intent,historyIds.has(item.candidate.id))+venueEvidenceScore(item);
@@ -266,7 +271,7 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
       intent.creative&&['gallery','arts-centre'].includes(candidate.category)?`${activity} — a creative activity to consider.`:
       intent.label?`${activity}; matches the ${intent.label==='requested activity'?'requested activity':`requested ${intent.label}`}.`:`${activity}.`;
     const advantage=item.candidate.id===recommendedId?(item.priceSource?item.candidate.price.coverage==='total'?' Published total price.':' Listed admission; other costs unknown.':datedHoursSupported?' Date-specific hours support the window.':regularHoursSupported?' Regular hours suggest a match; confirm the date.':candidate.listing?.indoor===true?' Listed as indoors.':' Stronger activity match.') : '';
-    return {...item,reason:reason+advantage};
+    return {...item,discovery:undefined,reason:reason+advantage};
   });
   const activityAvailable=listings.some(candidate=>venueActivityMatch(candidate,intent,historyIds.has(candidate.id))==='match');
   const message=!options.some(item=>!item.alternativeTo) ? intent.nonFood&&options.length?'Only food-based alternatives were found. Widen the radius to look for activities beyond food.':intent.required.length&&!intent.categories.length ?
@@ -287,7 +292,7 @@ export function firmBudgetConflict(candidate: PlaceCandidate, summary: PlanningS
 }
 export function overMaximum(candidate:PlaceCandidate,limit:{amount:number|null;currency:string|null;basis?:string;comparison?:string}){
   const price=candidate.price;
-  return price.coverage!=='unknown'&&price.basis==='per-person'&&(!limit.basis||limit.basis==='per-person')&&(!limit.comparison||limit.comparison==='maximum')&&
+  return price.coverage!=='unknown'&&price.basis==='per-person'&&(!limit.basis||limit.basis==='per-person')&&(!limit.comparison||limit.comparison==='maximum'||limit.comparison==='exact')&&
     !!price.currency&&price.currency===limit.currency&&price.amount!==null&&limit.amount!==null&&price.amount>limit.amount;
 }
 

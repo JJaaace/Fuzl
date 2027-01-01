@@ -1,5 +1,5 @@
-import { accountPreferencesSchema, emptyAccountPreferenceValues } from '@fuzl/planning';
-import type { AccountPreferenceChange, AccountPreferences } from '@fuzl/planning';
+import { accountPreferencesSchema, accountPreferenceValuesSchema, emptyAccountPreferenceValues } from '@fuzl/planning';
+import type { AccountPreferenceChange, AccountPreferences, AccountPreferenceValues } from '@fuzl/planning';
 import { Prisma } from '../generated/prisma/client.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { ExtractionError } from '../extraction/errors.js';
@@ -19,6 +19,22 @@ function snapshot(row: Row | null): AccountPreferences {
 
 export async function readAccountPreferences(db: PrismaClient, subject: string) {
   return snapshot(await db.accountPreferences.findUnique({ where: { authSubject: subject }, select: fields }));
+}
+
+// The caller supplies subjects from the locked, verified conversation roster.
+export async function readUsablePreferences(tx: Prisma.TransactionClient, subjects: string[]) {
+  const usable = new Map<string, AccountPreferenceValues>();
+  if (!subjects.length) return usable;
+  const rows = await tx.$queryRaw<{ authSubject: string; preferences: unknown }[]>`
+    SELECT "authSubject", preferences FROM fuzl.fuzl_account_preferences
+    WHERE "authSubject" IN (${Prisma.join(subjects.map(subject => Prisma.sql`${subject}::uuid`))})
+      AND NOT paused AND "savedAt" IS NOT NULL
+    ORDER BY "authSubject" FOR SHARE`;
+  for (const row of rows) {
+    const value = accountPreferenceValuesSchema.safeParse(row.preferences);
+    if (value.success) usable.set(row.authSubject, value.data);
+  }
+  return usable;
 }
 
 export async function changeAccountPreferences(db: PrismaClient, subject: string, change: AccountPreferenceChange, now: number) {

@@ -10,6 +10,8 @@ import type { PrismaClient } from '../generated/prisma/client.js';
 import { ExtractionError } from '../extraction/errors.js';
 import type {ServerFailure} from '../extraction/provider-diagnostics.js';
 import { mergeNativeSummary, removeNativeSources } from './summary.js';
+import { readUsablePreferences } from '../accounts/preferences.js';
+import type { ParticipantPreferences } from './preference-ranking.js';
 export const digest=(text:string)=>createHash('sha256').update(text).digest('hex');
 const json=(value:unknown)=>JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 interface VenueReceipt {
@@ -324,9 +326,18 @@ export class ChatStore {
       return this.requestDTO(row,thread);
     });
   }
-  async finish(actor:ChatActor,id:string,jobId:string,result:{plan?:ChatPlan;answer?:PlanAnswer;image?:ChatImageReply;extraction?:AnalysisResponse;extractionReferenceDate?:string|null},sourceMap:Record<string,string>={}){return this.locked(id,actor,async(tx,t,me)=>{
+  async finish(actor:ChatActor,id:string,jobId:string,result:{plan?:ChatPlan;answer?:PlanAnswer;image?:ChatImageReply;extraction?:AnalysisResponse;extractionReferenceDate?:string|null},sourceMap:Record<string,string>={},rankPlan?:(plan:ChatPlan,profiles:ParticipantPreferences[])=>ChatPlan){return this.locked(id,actor,async(tx,t,me)=>{
     const job=await tx.chatRequest.findFirst({where:{id:jobId,threadId:id,memberId:me.id}});if(!job)throw denied();if(job.state!=='pending')return this.requestDTO(job,t);
     const session=await tx.planningSession.findUniqueOrThrow({where:{id:t.sessionId}}),changed=t.contentVersion!==job.contentVersion||t.sharedVersion!==job.sharedVersion||session.revision!==job.sessionRevision;
+    if (!changed && rankPlan && result.plan) {
+      const members = t.members.filter(member => member.authSubject && this.active(member));
+      const usable = await readUsablePreferences(tx, members.map(member => member.authSubject!));
+      const profiles = members.flatMap(member => {
+        const values = usable.get(member.authSubject!);
+        return values ? [{ participantId: member.planningParticipantId ?? member.id, values }] : [];
+      });
+      if (profiles.length) result = { ...result, plan: rankPlan(result.plan, profiles) };
+    }
     const version=t.version+1,message=changed?'The discussion or plan changed during this request. Nothing was applied. Request a current proposal.':result.plan?'Proposed outing ideas · unreviewed. Review the Plan panel; nothing is booked.':result.image?'Image reading ready for review.':'Answer from the recorded shared plan. No facts were changed.';
     const next=await tx.chatRequest.update({where:{id:jobId},data:{state:changed?'stale':'ready',result:changed?undefined:json(result),sourceMap:json(sourceMap),message}});
     await tx.chatMessage.create({data:{threadId:id,submissionId:randomUUID(),submissionHash:digest(jobId),author:'Fuzl',kind:'fuzl',body:message,requestId:jobId,sequence:t.nextSequence+1,changeVersion:version}});

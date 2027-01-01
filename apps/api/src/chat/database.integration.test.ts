@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client.js';
 import { OrganizerStore } from '../accounts/store.js';
+import { changeAccountPreferences, readAccountPreferences } from '../accounts/preferences.js';
 import { ChatStore } from './store.js';
 import { ChatPlanner } from './planning.js';
 import { authoredChatExtraction, fixtureChoice } from './fixtures.js';
@@ -11,8 +12,9 @@ import { createApp } from '../app.js';
 import { httpFailure } from '../extraction/provider-diagnostics.js';
 import { ExtractionError } from '../extraction/errors.js';
 import { validateExtraction } from '../extraction/validate.js';
-import { accountPreferencesSchema, emptyAccountPreferenceValues, GEMINI_MODEL, chatRequestResultSchema, chatThreadSchema, emptySummary, savedSummarySchema } from '@fuzl/planning';
-import type { ChatActor } from '@fuzl/planning';
+import { accountPreferencesSchema, emptyAccountPreferenceValues, GEMINI_MODEL, chatRequestResultSchema, chatThreadSchema, emptySummary, savedSummarySchema, unknownPrice } from '@fuzl/planning';
+import type { AccountPreferenceValues, ChatActor, PlaceCandidate } from '@fuzl/planning';
+import type { ChatVenueProvider } from './venues.js';
 import type { ChatOptions } from './router.js';
 const enabled=process.env.FUZL_DISPOSABLE_DATABASE==='owned-by-test-runner'&&!!process.env.FUZL_TEST_DATABASE_URL;
 const key=()=>Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
@@ -118,6 +120,117 @@ test('account preferences stay private and revision-checked across saves, pause,
     }));
   }
 });
+test('venue ranking reads only current active account defaults and persists one shared comparison', { skip: !enabled }, async t => {
+  const url = process.env.FUZL_TEST_DATABASE_URL!;
+  assert.equal(new URL(url).hostname, '127.0.0.1');
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max: 2 }, { schema: 'fuzl' }) });
+  t.after(() => db.$disconnect());
+  let now = Date.parse('2030-01-10T16:00:00Z');
+  const store = new ChatStore(db, () => now);
+  const owner = { subject: crypto.randomUUID() }, member = { subject: crypto.randomUUID() }, outside = { subject: crypto.randomUUID() };
+  const group = await new OrganizerStore(db).createGroup(owner.subject, { name: 'Synthetic ranking group', aliases: [] });
+  const sameName = 'Synthetic same name';
+  const id = await store.create(owner.subject, { groupId: group.id, creationId: crypto.randomUUID(), title: 'Synthetic ranking outing', displayName: sameName });
+  const invitation = key(), guestInvite = key(), guest = { credential: key() };
+  const membership = await store.invite(owner, id, { id: crypto.randomUUID(), token: invitation, days: 7, allowAI: true });
+  await store.invite(owner, id, { id: crypto.randomUUID(), token: guestInvite, days: 7, allowAI: false });
+  const join = { displayName: sameName, acknowledgeHistory: true as const };
+  await store.join(invitation, member.subject, { ...join, joinId: crypto.randomUUID(), credential: key() });
+  await store.join(guestInvite, null, { ...join, joinId: crypto.randomUUID(), credential: guest.credential });
+  await store.send(owner, id, { submissionId: crypto.randomUUID(), text: 'Open to ideas for this outing.' });
+
+  const area = { label: 'Columbus, OH', city: 'Columbus', state: 'OH', lat: 39.96, lon: -83, timeZone: 'America/New_York' };
+  const candidates: PlaceCandidate[] = (['gallery', 'park', 'museum', 'arcade'] as const).map((category, i) => ({
+    id: `fixture-${i}`, category, name: `Synthetic Venue ${i}`, address: `${i} Fixture St`, source: 'geoapify',
+    sourceUrl: `https://example.invalid/poi/${i}`, lat: area.lat, lon: area.lon, retrievedAt: new Date(now).toISOString(), price: unknownPrice,
+    hours: { kind: 'unknown', text: null, date: null, start: null, end: null, timeZone: null, closed: false },
+  }));
+  const canary = '"CAD"|431.27|travelLimitMinutes|account-settings|"preferences"';
+  const ids = (comparison: { options: { candidate: { id: string } }[] }) => comparison.options.map(option => option.candidate.id);
+  const sentToDetails: string[] = [], sentToPhotos: string[][] = [];
+  const provider: ChatVenueProvider = {
+    search: async input => {
+      assert.doesNotMatch(JSON.stringify(input), new RegExp(canary));
+      return { area, candidates };
+    },
+    driveTimes: async () => assert.fail('Preferences must not initiate private routes'),
+    enrichListing: async candidate => { sentToDetails.push(candidate.id); return candidate; },
+  };
+  let beforeReceipt: (() => Promise<void>) | undefined;
+  const planner = new ChatPlanner(store, async input => {
+    assert.doesNotMatch(input.conversation, new RegExp(canary));
+    return authoredChatExtraction(input);
+  }, () => ({ provider: 'gemini', model: GEMINI_MODEL, apiKey: 'synthetic' }), () => now, undefined, provider, async comparison => {
+    sentToPhotos.push(ids(comparison));
+    await beforeReceipt?.();
+    return comparison;
+  });
+  const run = async (actor = owner) => {
+    now += 60001;
+    const current = await store.thread(actor, id);
+    const request = {
+      requestId: crypto.randomUUID(), kind: 'plan' as const, contentVersion: current.contentVersion, sharedVersion: current.sharedVersion,
+      venueSearch: { area: area.label, category: 'any' as const, radiusKm: 8, date: '2030-01-11', start: '14:00', end: '16:00', timeZone: area.timeZone },
+    };
+    const receipt = await planner.run(actor, id, request, new AbortController().signal);
+    assert.equal(receipt.state, 'ready');
+    const comparison = receipt.plan?.venues;
+    if (comparison?.kind !== 'venues') throw Error('Missing fixture venue comparison');
+    return { receipt, comparison, request };
+  };
+  const save = (subject: string, revision: number, values: Partial<AccountPreferenceValues>) => changeAccountPreferences(db, subject,
+    { action: 'save', revision, preferences: { ...emptyAccountPreferenceValues, ...values } }, now);
+  const change = (subject: string, input: Parameters<typeof changeAccountPreferences>[2]) => changeAccountPreferences(db, subject, input, now);
+
+  await save(outside.subject, 0, { activities: ['arcade'], spending: { minimum: 431.27, maximum: 500, currency: 'CAD' } });
+  const baseline = await run();
+  assert.deepEqual(ids(baseline.comparison), ['fixture-0','fixture-1','fixture-2']);
+  const ownerSave = await save(owner.subject, 0, { activities: ['gallery','museum'], spending: { minimum: 431.27, maximum: 500, currency: 'CAD' } });
+  const memberSave = await save(member.subject, 0, { activities: ['park','museum'] });
+  const ranked = await run(member);
+  assert.deepEqual(ids(ranked.comparison), ['fixture-2','fixture-0','fixture-1']);
+  assert.deepEqual(await store.thread(owner,id).then(thread=>thread.requests.find(request=>request.id===ranked.receipt.id)?.plan?.venues), ranked.comparison);
+  for (const actor of [owner, member, guest]) {
+    const shared = await store.thread(actor,id);
+    assert.doesNotMatch(JSON.stringify(shared), new RegExp(canary));
+  }
+  const raw = await db.chatRequest.findUniqueOrThrow({ where: { id: ranked.receipt.id }, select: { result: true } });
+  assert.doesNotMatch(JSON.stringify(raw), new RegExp(canary));
+  await assert.rejects(store.thread(outside,id), { code: 'chat_access_revoked' });
+
+  const corrected = await save(member.subject, memberSave.revision, { activities: ['arcade'] });
+  const paused = await change(owner.subject, { action: 'pause', revision: ownerSave.revision, paused: true });
+  const then = await run();
+  assert.equal(ids(then.comparison)[0], 'fixture-3');
+  const { contentVersion, sharedVersion } = then.request;
+  const selected = await store.apply(owner,id,then.receipt.id,{contentVersion,sharedVersion,summary:then.receipt.plan!.summary,approved:true,venueId:'fixture-3'});
+  assert.equal(selected.revision, 2);
+  let reached!: () => void, release!: () => void;
+  const waiting = new Promise<void>(resolve => { reached = resolve; });
+  const deferred = new Promise<void>(resolve => { release = resolve; });
+  beforeReceipt=()=>{reached();return deferred;};
+  const pending=run();
+  try {
+    await Promise.race([waiting,pending.then(()=>assert.fail('The planner must reach the delayed receipt'))]);
+    await change(member.subject,{action:'forget',revision:corrected.revision});
+  } finally { release(); }
+  const afterForget=await pending;
+  beforeReceipt=undefined;
+  assert.deepEqual(ids(afterForget.comparison),ids(baseline.comparison));
+  assert.equal((await readAccountPreferences(db,member.subject)).savedAt,null);
+  assert.equal((await readAccountPreferences(db,owner.subject)).revision,paused.revision);
+  await save(member.subject, corrected.revision + 1, { activities: ['arcade'] });
+  await store.revoke(owner,id,membership.id);
+  const afterRevoke=await run();
+  assert.deepEqual(ids(afterRevoke.comparison),ids(baseline.comparison));
+  const confirmed=(await store.thread(owner,id)).confirmedVenue;
+  assert.deepEqual((await store.thread(guest,id)).confirmedVenue,confirmed);
+  assert.ok(confirmed?.comparison.kind==='venues');
+  assert.equal(confirmed.comparison.selected,'fixture-3');
+  assert.deepEqual(sentToPhotos,Array.from({length:5},()=>ids(baseline.comparison)));
+  assert.deepEqual(sentToDetails,sentToPhotos.flat());
+});
+
 test('native conversations: actual PostgreSQL ownership, idempotency, ordering, credentials, SSE, AI receipts, approval and deletion',{skip:!enabled},async t=>{
   const url=process.env.FUZL_TEST_DATABASE_URL!;assert.equal(new URL(url).hostname,'127.0.0.1');const db=new PrismaClient({adapter:new PrismaPg({connectionString:url,max:1},{schema:'fuzl'}),log:[]});t.after(()=>db.$disconnect());
   let now=Date.now();const store=new ChatStore(db,()=>now),owners=new OrganizerStore(db),a=crypto.randomUUID(),b=crypto.randomUUID(),c=crypto.randomUUID();

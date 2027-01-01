@@ -25,6 +25,12 @@ export function discoveryEvidence(sourceUrl: string | null, memory: { boost: num
   return { visit, favorite, reason: `${saved ? 'Saved for later · ' : ''}${reason}` };
 }
 interface Ranked { status: 'fits' | 'needs-checking' | 'does-not-fit'; discovery?: DiscoveryEvidence }
+export function discoveryBoosts<T extends Ranked>(rows: readonly T[], preference: DiscoveryPreference) {
+  if (preference === 'balanced') return new Set<T>();
+  const matches = rows.filter(row => preference === 'familiar' ? row.discovery?.favorite : row.discovery?.visit === 'no-recorded-visit');
+  const comparable = preference === 'familiar' ? matches.length < rows.length : rows.some(row => row.discovery?.visit === 'recorded');
+  return new Set(comparable ? matches : []);
+}
 // A preference moves a candidate at most two places above its balanced position.
 // Equal adjusted positions retain the original order. Categories never mix.
 export function rankDiscovery<T extends Ranked>(baseline: readonly T[], preference: DiscoveryPreference) {
@@ -32,11 +38,10 @@ export function rankDiscovery<T extends Ranked>(baseline: readonly T[], preferen
   const ordered = (['fits', 'needs-checking', 'does-not-fit'] as const).flatMap(status => {
     const rows = baseline.filter(row => row.status === status);
     if (status === 'does-not-fit' || preference === 'balanced') return rows;
-    const boosted = (row: T) => preference === 'familiar' ? row.discovery?.favorite === true : row.discovery?.visit === 'no-recorded-visit';
-    const enough = preference === 'familiar' ? rows.some(boosted) && rows.some(row => !boosted(row)) : rows.some(row => row.discovery?.visit === 'recorded') && rows.some(boosted);
-    if (!enough) return rows;
+    const boosts = discoveryBoosts(rows, preference);
+    if (!boosts.size) return rows;
     evidence = true;
-    return rows.map((row, index) => ({ row, index, score: index - (boosted(row) ? 2 : 0) })).sort((a, b) => a.score - b.score || a.index - b.index).map(v => v.row);
+    return rows.map((row, index) => ({ row, index, score: index - (boosts.has(row) ? 2 : 0) })).sort((a, b) => a.score - b.score || a.index - b.index).map(v => v.row);
   });
   const changed = ordered.some((row, i) => row !== baseline[i]);
   const notice = preference === 'balanced' ? 'Balanced keeps the usual ranking. Firm constraints and selected shortlist options stay unchanged.'

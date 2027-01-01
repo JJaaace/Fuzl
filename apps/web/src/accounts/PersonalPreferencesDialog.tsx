@@ -141,7 +141,7 @@ function PreferencesEditor({ client, onClose }: { client: Pick<ChatClient, 'call
       <button className="quiet dialog-close" type="button" aria-label="Close saved preferences" disabled={saving} onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       <header className="preferences-heading">
         <h2 id={titleId}>What Fuzl remembers about me</h2>
-        <p className="note">Only you can see these account preferences.</p>
+        <p className="note">Only you can see your saved preferences. Fuzl can use them to rank relevant options for outings you join. Instructions for that outing come first.</p>
       </header>
       {working && !saved && <p role="status">Loading saved preferences…</p>}
       {saved && <>
@@ -149,7 +149,7 @@ function PreferencesEditor({ client, onClose }: { client: Pick<ChatClient, 'call
           <div>
             <strong>{saved.paused ? 'Preferences paused' : saved.savedAt ? 'Saved preferences' : 'No preferences saved'}</strong>
             {saved.savedAt && <p className="note">{saved.source === 'account-settings' && 'Saved by you in account settings · '}<time dateTime={saved.savedAt}>{new Date(saved.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time></p>}
-            {saved.paused && <p className="note">Your selections stay saved while paused.</p>}
+            {saved.paused && <p className="note">Your selections stay saved. Fuzl leaves them out of ranking while paused.</p>}
           </div>
           <button className="quiet" type="button" disabled={controlsDisabled} onClick={() => run({ action: 'pause', revision: saved.revision, paused: !saved.paused })}>{saved.paused ? 'Resume preferences' : 'Pause preferences'}</button>
         </div>

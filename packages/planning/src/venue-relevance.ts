@@ -126,12 +126,13 @@ export function venueEvidenceScore(item:RankableVenue){
   return (item.priceSource?(item.candidate.price.coverage==='total'?4:2):0)+
     Number(!!item.datedHoursSupported)*3+Number(!!item.regularHoursSupported)+Number(item.candidate.listing?.indoor===true);
 }
-export function selectRelevantVenues<T extends RankableVenue>(items: T[], intent: VenueActivityIntent, historyIds: ReadonlySet<string> = new Set()) {
+export function selectRelevantVenues<T extends RankableVenue>(items: T[], intent: VenueActivityIntent, historyIds: ReadonlySet<string> = new Set(), comparePreferences?: (a: T, b: T) => number) {
   const matching = items.map(item => ({item,match:venueActivityMatch(item.candidate,intent,historyIds.has(item.candidate.id))}))
     .filter(entry=>entry.match!=='excluded'&&entry.item.status!=='does-not-fit');
   const preference=(item:T)=>venuePreferenceScore(item.candidate,intent,historyIds.has(item.candidate.id));
   matching.sort((a,b)=>Number(a.match==='alternative')-Number(b.match==='alternative')||
-    Number(b.item.status==='fits')-Number(a.item.status==='fits')||preference(b.item)-preference(a.item)||venueEvidenceScore(b.item)-venueEvidenceScore(a.item));
+    Number(b.item.status==='fits')-Number(a.item.status==='fits')||preference(b.item)-preference(a.item)||venueEvidenceScore(b.item)-venueEvidenceScore(a.item)||
+    (a.match==='match'&&b.match==='match'?comparePreferences?.(a.item,b.item)??0:0));
   const selected:typeof matching=[];
   const brands=new Set<string>();
   for(const entry of matching){

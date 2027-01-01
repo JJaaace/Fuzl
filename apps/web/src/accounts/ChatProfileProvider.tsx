@@ -7,6 +7,7 @@ import { makeChatClient } from '../chat/client';
 import type { ChatClient } from '../chat/client';
 
 interface ProfileState {
+  identity: string;
   name: string;
   googlePhoto?: string;
   saved: ChatProfile | null | undefined;
@@ -53,7 +54,7 @@ function Profile({ identity, token, name, googlePhoto, children }: {
     return () => controller.abort();
   }, [client, identity, token, revision]);
   return <ProfileContext.Provider value={identity ? {
-    client, name: current?.saved?.name ?? name, googlePhoto: current?.saved === null ? googlePhoto : undefined, saved: current?.saved, error: !!current?.error,
+    identity, client, name: current?.saved?.name ?? name, googlePhoto: current?.saved === null ? googlePhoto : undefined, saved: current?.saved, error: !!current?.error,
     update: saved => { updateCount.current++; setResult({ identity, saved }); },
     retry: () => { setResult({identity}); setRevision(value => value + 1); },
   } : null}>{children}</ProfileContext.Provider>;

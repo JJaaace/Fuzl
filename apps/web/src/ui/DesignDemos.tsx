@@ -12,6 +12,7 @@ import LogoPreview from './LogoPreview';
 import ConnectionPreview from './ConnectionPreview';
 import PeopleDemo from '../planning/PeopleDemo';
 import SignInPreview from '../accounts/SignInPreview';
+import PersonalPreferencesDemo from '../accounts/PersonalPreferencesDemo';
 
 // Loaded only by DevelopmentPreview in Vite development mode. Retain the
 // existing demo components: their fixtures, ownership checks and test coverage
@@ -34,6 +35,7 @@ export default function DesignDemos({ name }: { name: string }) {
     case 'health': return <ConnectionPreview />;
     case 'people': return <PeopleDemo />;
     case 'signin': return <SignInPreview />;
+    case 'preferences': return <PersonalPreferencesDemo />;
     default: return <p>Unknown development preview. <a href="/">Open the workspace</a>.</p>;
   }
 }

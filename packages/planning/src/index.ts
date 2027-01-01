@@ -52,5 +52,6 @@ export * from './chat-media.js';
 export * from './listing-photo.js';
 
 export * from './chat-venues.js';
+export * from './account-preferences.js';
 
 export * from './venue-timing.js';

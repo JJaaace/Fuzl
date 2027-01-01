@@ -1,11 +1,13 @@
 import { Router, json } from 'express';
 import type { Request,Response } from 'express';
 import { z } from 'zod';
+import { accountPreferenceChangeSchema } from '@fuzl/planning';
 import { ROUTE_TTL_MS, personalRouteInputSchema, routeSharingSchema, routeClearSchema, encodedImage,chatRouteInputSchema,chatVenueIdSchema,chatCreateSchema,chatRenameSchema,chatInviteInput,chatJoinSchema,chatSendSchema,chatRequestInput,chatApplySchema,chatMappingSchema,chatOwnFactSchema,chatRemovePlanSchema,guestTokenSchema,recordId } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import { verifyOrganizer } from '../accounts/auth.js';
 import type { VerifyOrganizer } from '../accounts/auth.js';
 import { database } from '../accounts/database.js';
+import { changeAccountPreferences, readAccountPreferences } from '../accounts/preferences.js';
 import { ExtractionError } from '../extraction/errors.js';
 import { ensureAIConfigured } from '../extraction/configuration.js';
 import { ChatStore } from './store.js';
@@ -49,6 +51,17 @@ export function chatRouter(options:ChatOptions={}){
     res.type('image/webp').send(Buffer.from(data));
   }
   router.get('/profile',async(req,res)=>res.json(await store().profile(await profileSubject(req))));
+  router.get('/profile/preferences', async (req, res) => {
+    const subject = await profileSubject(req);
+    res.json(await readAccountPreferences(store().db, subject));
+  });
+  router.put('/profile/preferences', async (req, res) => {
+    const subject = await profileSubject(req);
+    const change = accountPreferenceChangeSchema.safeParse(req.body);
+    if (!change.success) throw new ExtractionError(400, 'account_preferences_input', 'Check your preference values before saving.');
+    const account = store();
+    res.json(await changeAccountPreferences(account.db, subject, change.data, account.now()));
+  });
   router.put('/profile',async(req,res)=>{
     const subject=await profileSubject(req);
     const input=parse(z.strictObject({name:z.string().trim().min(1).max(60),image:encodedImage.nullable().optional()}),req.body);

@@ -11,11 +11,113 @@ import { createApp } from '../app.js';
 import { httpFailure } from '../extraction/provider-diagnostics.js';
 import { ExtractionError } from '../extraction/errors.js';
 import { validateExtraction } from '../extraction/validate.js';
-import { GEMINI_MODEL, chatRequestResultSchema, chatThreadSchema, emptySummary, savedSummarySchema } from '@fuzl/planning';
+import { accountPreferencesSchema, emptyAccountPreferenceValues, GEMINI_MODEL, chatRequestResultSchema, chatThreadSchema, emptySummary, savedSummarySchema } from '@fuzl/planning';
 import type { ChatActor } from '@fuzl/planning';
 import type { ChatOptions } from './router.js';
 const enabled=process.env.FUZL_DISPOSABLE_DATABASE==='owned-by-test-runner'&&!!process.env.FUZL_TEST_DATABASE_URL;
 const key=()=>Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+
+test('account preferences stay private and revision-checked across saves, pause, and forget', { skip: !enabled }, async t => {
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.FUZL_TEST_DATABASE_URL! }, { schema: 'fuzl' }) });
+  t.after(() => db.$disconnect());
+  const owner = crypto.randomUUID(), member = crypto.randomUUID();
+  const tokens = new Map([['synthetic-preference-owner', owner], ['synthetic-preference-member', member]]);
+  let now = Date.parse('2026-12-31T20:00:00Z');
+  const store = new ChatStore(db, () => now);
+  const group = await new OrganizerStore(db).createGroup(owner, { name: 'Synthetic preferences group', aliases: [] });
+  const sameName = 'Same display name';
+  const thread = await store.create(owner, { groupId: group.id, title: 'Synthetic preferences outing', displayName: sameName, creationId: crypto.randomUUID() });
+  const invite = key(), guest = key();
+  await store.invite({ subject: owner }, thread, { id: crypto.randomUUID(), token: invite, days: 7, allowAI: false });
+  await store.join(invite, member, { joinId: crypto.randomUUID(), credential: key(), displayName: sameName, acknowledgeHistory: true });
+  await store.join(invite, null, { joinId: crypto.randomUUID(), credential: guest, displayName: sameName, acknowledgeHistory: true });
+  await store.saveProfile(owner, sameName, undefined);
+  assert.equal(await store.profile(member), null, 'an account member need not have a display profile');
+
+  const server = createApp({ chat: { store: () => store, verify: async token => {
+    const subject = tokens.get(token);
+    if (!subject) throw new ExtractionError(401, 'session_expired', 'Session expired.');
+    return subject;
+  } } }).listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/chat`;
+  const endpoint = '/profile/preferences';
+  const asOwner = { Authorization: 'Bearer synthetic-preference-owner' };
+  const asMember = { Authorization: 'Bearer synthetic-preference-member' };
+  const asGuest = { 'X-Chat-Credential': guest };
+  const read = (headers: Record<string, string>, path = endpoint) => fetch(base + path, { headers });
+  const write = (headers: Record<string, string>, body: unknown) => fetch(base + endpoint, {
+    method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const parse = async (response: Response) => {
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+    return accountPreferencesSchema.parse(await response.json());
+  };
+
+  const unauthorized: Record<string, string>[] = [{}, { Authorization: 'Bearer synthetic-expired-token' }, asGuest];
+  for (const headers of unauthorized) {
+    assert.equal((await read(headers)).status, 401);
+    assert.equal((await write(headers, { action: 'forget', revision: 0 })).status, 401);
+  }
+  assert.equal((await read({ ...asOwner, ...asGuest })).status, 400);
+  const blank = await parse(await read(asOwner));
+  assert.deepEqual(blank, { revision: 0, paused: false, preferences: emptyAccountPreferenceValues, source: null, savedAt: null });
+  assert.equal(await db.accountPreferences.count(), 0, 'reading does not create preferences');
+
+  const preferences = accountPreferencesSchema.shape.preferences.parse({
+    activities: ['aquarium', 'gallery'], spending: { minimum: 0, maximum: 23.5, currency: 'CAD' },
+    travelMode: 'bicycle', travelLimitMinutes: 0, discovery: 'familiar',
+  });
+  const save = { action: 'save', revision: 0, preferences };
+  assert.equal((await write(asMember, { ...save, authSubject: owner })).status, 400);
+  assert.equal((await write(asOwner, { ...save, preferences: { ...preferences, origin: '123 Synthetic Street' } })).status, 400);
+  assert.equal((await write(asOwner, { ...save, preferences: { ...preferences, spending: { minimum: 24, maximum: 23, currency: 'CAD' } } })).status, 400);
+  const races = await Promise.all([write(asOwner, save), write(asOwner, save)]);
+  assert.deepEqual(races.map(response => response.status).sort(), [200, 409]);
+  const ownerSaved = await parse(await read(asOwner));
+  assert.deepEqual(ownerSaved, { revision: 1, paused: false, preferences, savedAt: new Date(now).toISOString(), source: 'account-settings' });
+
+  assert.deepEqual(await parse(await read(asMember, `${endpoint}?authSubject=${owner}`)), blank);
+  const memberValues = { ...emptyAccountPreferenceValues, activities: 'unknown', spending: 'unknown', travelMode: 'unknown', discovery: 'balanced' };
+  const memberSaved = await parse(await write(asMember, { action: 'save', revision: 0, preferences: memberValues }));
+  assert.deepEqual(memberSaved.preferences, memberValues);
+  assert.equal(await store.profile(member), null, 'saving preferences does not create a display profile');
+  assert.deepEqual(await parse(await read(asOwner)), ownerSaved);
+
+  for (const headers of [asOwner, asMember, asGuest]) {
+    const response = await read(headers, `/threads/${thread}`);
+    assert.equal(response.status, 200);
+    const json = await response.json();
+    assert.equal(chatThreadSchema.parse(json).members.filter(person => person.name === sameName).length, 3);
+    assert.doesNotMatch(JSON.stringify(json), /"preferences"|"travelLimitMinutes"|"account-settings"|"CAD"/);
+  }
+  const display = await read(asOwner, '/profile');
+  assert.deepEqual(await display.json(), { name: sameName, avatar: null });
+
+  now += 60000;
+  const paused = await parse(await write(asOwner, { action: 'pause', revision: 1, paused: true }));
+  assert.deepEqual(paused, { ...ownerSaved, revision: 2, paused: true });
+  assert.equal((await write(asOwner, { action: 'pause', revision: 1, paused: false })).status, 409);
+  const forgotten = await parse(await write(asOwner, { action: 'forget', revision: 2 }));
+  assert.deepEqual(forgotten, { ...blank, revision: 3, paused: true });
+  assert.equal((await db.accountPreferences.findUniqueOrThrow({ where: { authSubject: owner } })).preferences, null);
+  for (const revision of [0, 1, 2]) assert.equal((await write(asOwner, { ...save, revision })).status, 409);
+  assert.deepEqual(await parse(await read(asOwner)), forgotten);
+  const resumed = await parse(await write(asOwner, { action: 'pause', revision: 3, paused: false }));
+  assert.deepEqual(resumed, { ...blank, revision: 4 });
+  assert.deepEqual(await parse(await read(asMember)), memberSaved);
+
+  const [protection] = await db.$queryRaw<{ relrowsecurity: boolean }[]>`SELECT relrowsecurity FROM pg_class WHERE oid = 'fuzl.fuzl_account_preferences'::regclass`;
+  assert.equal(protection.relrowsecurity, true);
+  for (const role of ['anon', 'authenticated']) {
+    await assert.rejects(db.$transaction(async tx => {
+      await tx.$executeRawUnsafe(`SET LOCAL ROLE ${role}`);
+      return tx.$queryRaw`SELECT preferences FROM fuzl.fuzl_account_preferences`;
+    }));
+  }
+});
 test('native conversations: actual PostgreSQL ownership, idempotency, ordering, credentials, SSE, AI receipts, approval and deletion',{skip:!enabled},async t=>{
   const url=process.env.FUZL_TEST_DATABASE_URL!;assert.equal(new URL(url).hostname,'127.0.0.1');const db=new PrismaClient({adapter:new PrismaPg({connectionString:url,max:1},{schema:'fuzl'}),log:[]});t.after(()=>db.$disconnect());
   let now=Date.now();const store=new ChatStore(db,()=>now),owners=new OrganizerStore(db),a=crypto.randomUUID(),b=crypto.randomUUID(),c=crypto.randomUUID();

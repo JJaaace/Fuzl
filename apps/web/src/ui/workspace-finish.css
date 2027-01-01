@@ -153,6 +153,47 @@ button.primary.fuse-action:not(:disabled) {
 }
 .profile-dialog .field input { width: 100%; min-height: 44px; }
 
+.preferences-dialog { width: min(760px, 100vw - 24px); scroll-padding-bottom: 72px; }
+.preferences-heading { display: grid; gap: 8px; }
+.preferences-source, .preferences-forget {
+  border: 1px solid var(--warm-stroke); border-radius: var(--radius); padding: 12px;
+  background: var(--accent-wash);
+}
+.preferences-source { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; }
+.preferences-source button, .preferences-activities label { min-height: 44px; }
+.preferences-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
+.preferences-fields fieldset {
+  min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--warm-stroke);
+  border-radius: var(--radius); background: #ffffff05;
+}
+.preferences-fields fieldset:first-child, .preferences-fields fieldset:last-child { grid-column: 1 / -1; }
+.preferences-fields legend { padding: 0 5px; font-weight: 650; }
+.preferences-fields label.field { margin: 0; }
+.preferences-fields label.field + label.field { margin-top: 8px; }
+.preferences-fields select, .preferences-fields input:not([type='checkbox']) { width: 100%; min-width: 0; min-height: 44px; }
+.preferences-activities { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 8px; margin-top: 8px; }
+.preferences-activities label { display: flex; gap: 6px; align-items: center; padding: 4px 6px; border: 1px solid var(--warm-stroke); border-radius: 8px; font-size: .9rem; }
+.preferences-activities label:has(:checked) { border-color: var(--spark-amber); background: var(--accent-wash); }
+.preferences-activities input { flex: none; margin: 0; }
+.preferences-range { display: grid; grid-template-columns: 1fr 1fr .8fr; gap: 8px; margin-top: 8px; }
+.preferences-range label.field + label.field { margin: 0; }
+.preferences-forget { display: grid; gap: 8px; }
+.preferences-forget-trigger { margin-right: auto; }
+.preferences-footer {
+  position: sticky; bottom: 0; z-index: 1;
+  margin: 0 calc(-1 * clamp(18px, 3vw, 28px)) calc(-1 * clamp(18px, 3vw, 28px));
+  padding: 9px clamp(18px, 3vw, 28px);
+  border-top: 1px solid var(--warm-stroke); background: var(--warm-panel);
+}
+.preferences-footer button { padding-inline: 12px; }
+@media (min-width: 690px) {
+  .preferences-activities { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .preferences-fields { grid-template-columns: minmax(0, 1fr); }
+  .preferences-activities { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .chat-welcome.welcome-garden {
   position: relative; isolation: isolate; margin: 0; padding: clamp(22px, 4vw, 60px) 18px;
   min-height: 100%; max-width: none; display: grid; align-content: center; justify-items: center; text-align: center;

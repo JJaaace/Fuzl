@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { avatarBytes, chatProfileSchema } from '@fuzl/planning';
 import { useChatProfile } from '../accounts/ChatProfileProvider';
+import PersonalPreferencesDialog from '../accounts/PersonalPreferencesDialog';
 import { imageData } from './ChatImages';
 import Avatar from '../ui/Avatar';
 import Icon from '../ui/Icon';
@@ -18,6 +19,7 @@ export default function ChatAccount({ logout, onSave }: { logout: () => void; on
   const [replacement, setReplacement] = useState<{ data: string; type: string } | null>();
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
+  const [preferencesFor, setPreferencesFor] = useState<string>();
   const [error, setError] = useState('');
   useEffect(() => () => lifetime.current?.abort(), []);
   useEffect(() => {
@@ -68,8 +70,10 @@ export default function ChatAccount({ logout, onSave }: { logout: () => void; on
     }}>
       <summary aria-label="Account"><Avatar name={profileName} client={profile?.client} path={protectedPhoto} version={picture ?? undefined} image={profile?.googlePhoto}/><Icon name="chevron"/></summary>
       <div>{profileName && <strong>{profileName}</strong>}<button type="button" className="quiet" onClick={edit}>Edit profile</button>
+        {profile && <button type="button" className="quiet" onClick={() => { closeMenu(); setPreferencesFor(profile.identity); }}>Saved preferences</button>}
         <button type="button" className="quiet" onClick={() => { closeMenu(); logout(); }}>Sign out</button></div>
     </details>
+    <PersonalPreferencesDialog identity={profile?.identity} openFor={preferencesFor} client={profile?.client} onClose={() => { setPreferencesFor(undefined); closeMenu(); }} />
     <dialog ref={dialog} className="fuzl-dialog profile-dialog" aria-labelledby={title}
       onCancel={event => { if (locked.current) event.preventDefault(); }}
       onClose={() => { lifetime.current?.abort(); setOpen(false); closeMenu(); }}>

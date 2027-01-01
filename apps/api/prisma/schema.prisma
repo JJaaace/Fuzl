@@ -481,6 +481,16 @@ model ChatProfile {
   @@map("fuzl_chat_profiles")
 }
 
+model AccountPreferences {
+  authSubject String @id @db.Uuid
+  revision Int
+  paused Boolean @default(false)
+  preferences Json?
+  savedAt DateTime?
+  @@schema("fuzl")
+  @@map("fuzl_account_preferences")
+}
+
 // Durable revision barrier: old receipts remain history, never an active plan.
 model ChatPlanRemoval {
   id String @id @db.Uuid

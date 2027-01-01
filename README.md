@@ -95,7 +95,7 @@ Reuse healthy local services. Check the Home page and `http://127.0.0.1:3001/api
 
 [Browser setup](docs/BROWSER_SETUP.md) documents the project **fuzl_playwright** MCP connection, isolated Chrome, screenshots and console/network inspection. Keep test evidence under ignored `artifacts/`. [Repository guidance](AGENTS.md) maps entry points and development safeguards.
 
-Useful development-only previews: `?design=chat`, `places`, `ballots`, `plans`, `outings`, `history`, `ideas`, `discovery`, `participation`, `travel`, `backups`, `adjustments`, `people`, `signin`, `logos`, and `health`. These preserve synthetic fixtures and design/diagnostic tools; production does not enable these fixture routes.
+Useful development-only previews: `?design=chat`, `places`, `ballots`, `plans`, `outings`, `history`, `ideas`, `discovery`, `participation`, `travel`, `backups`, `adjustments`, `people`, `signin`, `preferences`, `logos`, and `health`. These preserve synthetic fixtures and design/diagnostic tools; production does not enable these fixture routes.
 
 ### Cleanup and generated assets
 

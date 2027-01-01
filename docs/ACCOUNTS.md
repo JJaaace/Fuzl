@@ -8,6 +8,12 @@
 
 Implemented November 6, 2026. This is the Section 5 architecture and historical verification record. Section 6 now adds account-free guest answers in [GUESTS.md](GUESTS.md); its new migration has been tested only on a disposable database and has not been applied to the configured hosted project. Sections 7A/7B add organizer-only place search in [PLACES.md](PLACES.md), with no new schema; stop after Section 7B. No deployment, paid resources, voting, recommendations or group memory.
 
+## Explicit saved preferences, Phase 1A
+
+Open **Account → Saved preferences** to view **What Fuzl remembers about me**. Save activity choices, a usual per-person spending range, travel mode and one-way limit, or a discovery preference. Unset clears a field and Unknown records uncertainty as an explicit choice. The settings show the last saved date and source. The pause setting retains the saved values. Forget all clears them and keeps the account revision so an earlier request cannot restore them.
+
+The owner-only `/api/chat/profile/preferences` read and write reuse the verified profile identity. An account member can save settings even without a display profile. The additive `202612310001_account_preferences` migration stores one revisioned row per verified subject, with RLS and browser-role access revoked. Preferences are absent from roster, thread, public plan, and provider responses. The settings do not feed extraction, travel, or recommendation ranking in Phase 1A. The development fixture is `/?design=preferences`. It uses synthetic data and resets on reload. The migration remains local for review.
+
 ## Provider and development limits
 
 Fuzl uses **Supabase Auth + Supabase PostgreSQL**, with Prisma **7.10.1** migrations/driver adapter and supabase-js **2.119.0**. Supabase combines managed authentication and PostgreSQL in one project, works with the existing React/Vite + Express architecture, and avoids app password storage or custom authentication cryptography. Sign-in uses the **default email magic link**, with provider-managed account creation on first verified sign-in. No template editing, custom SMTP, password or OAuth implementation is required. Prisma 7 is pinned rather than adopting the current Prisma 8 release candidate.

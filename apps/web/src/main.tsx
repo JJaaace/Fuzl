@@ -44,7 +44,7 @@ function screen() {
   const demo = () => <DevelopmentPreview name={preview!} />;
   if (preview === 'chat' && !chat && !guest && !voting && !sharedPlan) return demo();
   if (chat) return <AccountProvider magicLink={magicLink} invitationReturn={authenticating&&!!chatInvite}><SiteWorkspace inviteToken={chatInvite} invalidInvite={invalidChatInvite} /></AccountProvider>;
-  if (!sharedPlan && !guest && !voting && ['history', 'backups', 'travel', 'participation', 'discovery'].includes(preview ?? '')) return demo();
+  if (!sharedPlan && !guest && !voting && ['history', 'backups', 'travel', 'participation', 'discovery', 'preferences'].includes(preview ?? '')) return demo();
   if (sharedPlan) return <GuestPlan inviteToken={planToken} />;
   if (['ideas', 'adjustments', 'outings', 'plans', 'ballots'].includes(preview ?? '')) return demo();
   if (voting) return <GuestBallot inviteToken={votingToken} />;

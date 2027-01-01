@@ -264,7 +264,7 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
     const reason=item.alternativeTo?`${activity}. Optional alternative to ${item.alternativeTo}.`:
       intent.nonFood?`${activity} for an outing beyond food.`:
       intent.creative&&['gallery','arts-centre'].includes(candidate.category)?`${activity} — a creative activity to consider.`:
-      intent.label?`${activity}; matches the requested ${intent.label}.`:`${activity}.`;
+      intent.label?`${activity}; matches the ${intent.label==='requested activity'?'requested activity':`requested ${intent.label}`}.`:`${activity}.`;
     const advantage=item.candidate.id===recommendedId?(item.priceSource?item.candidate.price.coverage==='total'?' Published total price.':' Listed admission; other costs unknown.':datedHoursSupported?' Date-specific hours support the window.':regularHoursSupported?' Regular hours suggest a match; confirm the date.':candidate.listing?.indoor===true?' Listed as indoors.':' Stronger activity match.') : '';
     return {...item,reason:reason+advantage};
   });

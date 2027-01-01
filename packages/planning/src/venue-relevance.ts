@@ -5,7 +5,7 @@ import { proposalFactUsable } from './plan-proposals.js';
 
 const signals = {
   museum: /\bmuseums?\b/i,
-  gallery: /\b(?:art galler(?:y|ies)|galler(?:y|ies))\b/i,
+  gallery: /\b(?:galler(?:y|ies)|art exhibit(?:ion)?s?)\b/i,
   'arts-centre': /\b(?:arts? cent(?:er|re)s?|art studios?|craft workshops?|pottery)\b/i,
   bowling: /\bbowl(?:ing)?\b/i,
   arcade: /\barcades?\b/i,
@@ -30,7 +30,7 @@ const food: VenueActivity[] = ['cafe','restaurant'];
 const creativeTypes: VenueActivity[] = ['gallery','arts-centre'];
 const calmer: VenueActivity[] = ['museum','gallery','arts-centre','aquarium','planetarium','park','cafe'];
 const open = /\b(?:open to|anything|other ideas|other activities|alternatives|not required)\b/i;
-const foodOnly = /\b(?:not\s+(?:just|only)|(?:different|other|more)\s+(?:from|than)|besides|instead of|away from)\s+(?:just\s+)?(?:getting\s+|going\s+(?:out\s+)?(?:for|to)\s+)?(?:food|eat(?:ing)?|dinner|lunch|coffee|restaurants?)\b/i;
+const foodOnly = /\b(?:not\s+(?:just|only)|(?:different|other|more)\s+(?:from|than)|beyond|besides|instead of|away from)\s+(?:just\s+)?(?:getting\s+|going\s+(?:out\s+)?(?:for|to)\s+)?(?:food|eat(?:ing)?|dinner|lunch|coffee|restaurants?)\b/i;
 const negativePrefix = /\b(?:no|avoid|skip|not|never|don't want|do not want)\s+(?:a |an |any |the )?$/i;
 const indoorPattern=/\b(?:indoors?|inside)\b/i;
 

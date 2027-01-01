@@ -91,11 +91,18 @@ for(const scenario of qualityCases)test(`quality: ${scenario.id}`,async()=>{
   assert.ok(result.options.every(option=>option.candidate.price.amount===null||option.candidate.price.amount<=Math.min(...scenario.caps??[25,20])));
   assert.ok(result.options.every(option=>!/verified quiet|hidden gem|a listed venue within/i.test(option.reason)));
   assert.ok(result.options.every(option=>option.checks.some(check=>check.kind==='travel'&&check.status==='needs-checking')));
+  if(activity.nonFood)assert.ok(result.options.filter(option=>['cafe','restaurant'].includes(option.candidate.category)).every(option=>option.alternativeTo==='an activity beyond food'));
   if(scenario.noPick)assert.equal(result.recommendedId,undefined);
   if(scenario.verify==='alternatives'){assert.equal(main.length,0);assert.ok(result.options.every(option=>option.alternativeTo==='an activity beyond food'));}
   if(scenario.verify==='history'){assert.equal(main[0]?.activityLabel,'History museum');assert.ok(main.every(option=>option.activityLabel==='History museum'));}
   if(scenario.verify==='admission')assert.ok(main.some(option=>option.candidate.price.coverage==='admission-only'&&option.priceSource));
   if(scenario.verify==='unknown-price')assert.ok(main.every(option=>option.candidate.price.amount===null));
+  if(scenario.id==='indoor-art-or-museum'){
+    assert.equal(activity.nonFood,true);
+    assert.ok(activity.preferred.every(request=>!request.categories.includes('restaurant')));
+    assert.ok(main.some(option=>option.candidate.category==='museum'));
+  }
+  if(scenario.id==='art-exhibit-and-dinner')assert.ok(main.some(option=>option.candidate.category==='restaurant'));
   if(scenario.verify==='holiday'){
     assert.ok(main.every(option=>option.checks.some(check=>check.kind==='timing'&&check.status==='needs-checking')));
     const candidate=main[0].candidate;

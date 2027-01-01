@@ -23,6 +23,12 @@ const pref=(text:string,firm=false,activity=false):Preference=>({text,firm,activ
 // never exact real-world venue names. Each case exercises the same adapters.
 export const qualityCases:QualityCase[]=[
   {id:'weekend-indoor-nonfood',city:'Columbus, OH',preferences:[pref('Something indoors is a must.',true),pref('Maybe something different from just getting food.',false,true)],forbid:['park','cafe','restaurant'],min:3,verify:'admission'},
+  {id:'indoor-art-or-museum',city:'Columbus, OH',preferences:[
+    {...pref('Indoor activity beyond just food, such as an art exhibition or a hands-on museum.',false,true),person:0},
+    pref('Indoor art exhibit or interactive museum.',false,true),
+  ],only:['history','gallery','food'],expected:'gallery',forbid:['cafe','restaurant'],min:2},
+  {id:'beyond-dinner-creative',city:'Portland, OR',preferences:[pref('Something beyond getting dinner, like visiting art exhibitions.',false,true)],only:['gallery','food'],expected:'gallery',forbid:['restaurant'],min:2},
+  {id:'art-exhibit-and-dinner',city:'Chicago, IL',preferences:[pref('An art exhibit or dinner both sound good.',false,true)],only:['gallery','food'],expected:'gallery',min:2},
   {id:'food-only-alternatives',city:'Boston, MA',preferences:[pref('Not just food.')],only:['cafe','cafe2','food'],min:2,max:2,noPick:true,verify:'alternatives'},
   {id:'firm-food-exclusion',city:'Chicago, IL',preferences:[pref('Not just food, please.',true)],only:['cafe','food'],max:0},
   {id:'open-ended',city:'Austin, TX',preferences:[pref('Something fun, under the limit, open to ideas.')],min:3},

@@ -1,5 +1,5 @@
-// Public branch evidence from the hosted Boston acceptance receipt. Keep new
-// rows tied to provider identity, listing geometry and the exact venue source.
+// Public branch evidence from hosted acceptance. Keep rows tied to provider
+// identity, listing geometry and the exact venue source.
 const checkedOn = '2026-12-16';
 const directions = 'https://revolutionaryspaces.org/visit/directions-and-parking/';
 const admission = { amount: 18, currency: 'USD', coverage: 'admission-only', checkedOn, url: 'https://revolutionaryspaces.org/visit/museum-admission/' };
@@ -39,5 +39,20 @@ export const reviewedVenueSources = [
     address: 'Ancient and Honorable Artillery Company Museum, 1 Faneuil Hall Square, Boston, MA 02109, United States of America',
     lat: 42.3601131, lon: -71.0561189,
     hours: { closedWeekdays: [0, 6], timeZone: 'America/New_York', checkedOn, url: 'https://www.ahac.us.com/' },
+  },
+  {
+    id: '51e9e977a007c054c05924b5d34e33fb4340f00102f901bd6238240000000092030b54696d20486f72746f6e73',
+    name: 'Tim Hortons', address: 'Tim Hortons, 2 East Broad Street, Columbus, OH 43215, United States of America',
+    lat: 39.9624921, lon: -83.0004614,
+    // Local closure reporting is corroborated by the current occupant at the exact address.
+    operating: { status: 'closed', checkedOn: '2027-01-01', reviewOn: '2027-04-01', url: 'https://columbusunderground.com/tim-hortons-closes-at-broad-high-sp1/' },
+  },
+  {
+    id: '5112834d5d12c054c059bdbb391520fb4340f00102f9018e9acd240000000092030543696e636f',
+    name: 'Cinco', address: 'Cinco, 1 South High Street, Columbus, OH 43215, United States of America',
+    lat: 39.9619205, lon: -83.0011153,
+    // The operator and independent reporting both describe the move. The old
+    // listing does not inherit the replacement's name, coordinates or details.
+    operating: { status: 'relocated', checkedOn: '2027-01-01', reviewOn: '2027-04-01', url: 'https://www.cinco-mas.com/our-story' },
   },
 ];

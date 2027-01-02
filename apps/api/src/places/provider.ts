@@ -29,7 +29,27 @@ export function discoveryBatches(query:Pick<PlaceQuery,'category'>,ideas:readonl
 }
 
 const upstream = () => new ExtractionError(502, 'places_invalid_response', 'The venue provider returned unsupported location or place data. No demo results were substituted.');
-const placeProperties = z.object({ datasource:z.unknown().optional(),wiki_and_media:z.unknown().optional(), place_id: z.string().min(1).max(300), name: z.string().min(1).max(160), formatted: z.string().max(300).nullish(), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), categories: z.array(z.string()).optional(), city: z.string().max(100).nullish(), town: z.string().max(100).nullish(), village: z.string().max(100).nullish(), municipality: z.string().max(100).nullish(), state: z.string().max(100).nullish(), state_code: z.string().max(100).nullish(), timezone: z.object({ name: z.string() }).nullish() });
+const placeProperties = z.object({ datasource:z.unknown().optional(),wiki_and_media:z.unknown().optional(), opening_hours:z.unknown().optional(), website:z.unknown().optional(), place_id: z.string().min(1).max(300), name: z.string().min(1).max(160), formatted: z.string().max(300).nullish(), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), categories: z.array(z.string()).optional(), city: z.string().max(100).nullish(), town: z.string().max(100).nullish(), village: z.string().max(100).nullish(), municipality: z.string().max(100).nullish(), state: z.string().max(100).nullish(), state_code: z.string().max(100).nullish(), timezone: z.object({ name: z.string() }).nullish() });
+type Properties = z.infer<typeof placeProperties>;
+type Listing = NonNullable<PlaceCandidate['listing']>;
+type DetailMatch = Properties | 'branch-conflict' | null;
+type BranchPoint = Pick<PlaceCandidate, 'name' | 'address' | 'lat' | 'lon'>;
+const addressWords: Record<string, string> = { north:'n', south:'s', east:'e', west:'w', street:'st', avenue:'ave', road:'rd', boulevard:'blvd', drive:'dr', lane:'ln', court:'ct', place:'pl', highway:'hwy' };
+function numberedStreet({ address, name }: BranchPoint) {
+  const label = normalizePlaceName(name);
+  const line = address?.split(',').map(normalizePlaceName).find(part => part !== label && /^\d{1,7}[a-z]?\s+\p{L}/iu.test(part));
+  return line?.replace(/\s+(?:suite|ste|unit|apt|floor)\s+[\w-]+$/i, '').replace(/\p{L}+/gu, word => Object.hasOwn(addressWords, word) ? addressWords[word] : word);
+}
+// Identity continuity allows detection of a disagreement. Transferring fields
+// still requires the original strict address and geometry match.
+function branchDisagrees(a: BranchPoint, b: BranchPoint) {
+  const first = numberedStreet(a), second = numberedStreet(b);
+  return !!first && !!second && first !== second ||
+    a.lat !== null && a.lon !== null && (straightLineKm({ label: '', lat: a.lat, lon: a.lon, timeZone: null }, b) ?? 0) > 0.15;
+}
+function withListingIssue(candidate: PlaceCandidate, issue: NonNullable<Listing['issue']>): PlaceCandidate {
+  return { ...candidate, listing: { issue, ...(candidate.listing?.brand ? { brand: candidate.listing.brand } : {}) }, price: unknownPrice, hours: unknownHours };
+}
 const geoResult = z.object({ formatted: z.string().min(1).max(300), lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180), country_code: z.literal('us'), result_type: z.enum(['unknown', 'amenity', 'building', 'street', 'suburb', 'district', 'postcode', 'city', 'county', 'state', 'country']), place_id: z.string().max(300).optional(), city: z.string().nullish(), town: z.string().nullish(), village: z.string().nullish(), municipality: z.string().nullish(), suburb: z.string().nullish(), district: z.string().nullish(), name: z.string().nullish(), state: z.string().nullish(), state_code: z.string().nullish(), postcode: z.string().nullish(), timezone: z.object({ name: z.string() }).nullish() });
 // Only the POI's own wikidata tag is eligible; brand/operator links are ignored.
 function sourceIdentity(input:{datasource?:unknown;wiki_and_media?:unknown}){
@@ -103,9 +123,9 @@ export class GeoapifyProvider implements VenueProvider {
     const area = { label: selected.label, lat: selected.lat, lon: selected.lon, city: selected.city, state: selected.state, postcode: selected.postcode, timeZone: selected.timeZone };
     return { area };
   }
-  private detailResults=new Map<string,{expires:number;value:Promise<z.infer<typeof placeProperties>|null>}>();
+  private detailResults=new Map<string,{expires:number;value:Promise<DetailMatch>}>();
   private detailKey(candidate:PlaceCandidate){return JSON.stringify([candidate.id,candidate.name,candidate.address,candidate.lat,candidate.lon,candidate.providerIdentity?.type,candidate.providerIdentity?.id]);}
-  private async matchedDetails(candidate:PlaceCandidate,signal:AbortSignal){
+  private async matchedDetails(candidate:PlaceCandidate,signal:AbortSignal):Promise<DetailMatch>{
     if(candidate.source!=='geoapify'||!candidate.address||candidate.lat===null||candidate.lon===null)return null;
     const url=new URL('https://api.geoapify.com/v2/place-details');
     url.searchParams.set('apiKey',this.key);url.searchParams.set('features','details');
@@ -114,44 +134,52 @@ export class GeoapifyProvider implements VenueProvider {
     else url.searchParams.set('id',candidate.id);
     const reply=z.object({features:z.array(z.object({properties:z.unknown()})).max(10)}).safeParse(await this.json(url,signal));
     if(!reply.success)return null;
-    const matches=reply.data.features.flatMap(feature=>{
+    const associated=reply.data.features.flatMap(feature=>{
       const p=placeProperties.extend({feature_type:z.literal('details')}).safeParse(feature.properties);
       if(!p.success)return [];
       const identity=sourceIdentity(p.data);
-      if(!identity||(original?identity.id!==original.id||identity.type!==original.type:p.data.place_id!==candidate.id)||
-        normalizePlaceName(p.data.name)!==normalizePlaceName(candidate.name)||normalizePlaceName(p.data.formatted??'')!==normalizePlaceName(candidate.address!)||
-        Math.abs(p.data.lat-candidate.lat!)>.0002||Math.abs(p.data.lon-candidate.lon!)>.0002)return [];
+      if(!identity||(original?identity.id!==original.id||identity.type!==original.type:p.data.place_id!==candidate.id))return [];
       return [p.data];
     });
-    return matches.length===1?matches[0]:null;
+    if (associated.some(row => branchDisagrees(candidate, { name: row.name, address: row.formatted ?? null, lat: row.lat, lon: row.lon }))) return 'branch-conflict';
+    if (associated.length !== 1) return null;
+    const [match] = associated;
+    return normalizePlaceName(match.name)===normalizePlaceName(candidate.name)&&normalizePlaceName(match.formatted??'')===normalizePlaceName(candidate.address)&&
+      Math.abs(match.lat-candidate.lat)<=.0002&&Math.abs(match.lon-candidate.lon)<=.0002 ? match : null;
   }
   async enrichListing(candidate:PlaceCandidate,signal:AbortSignal):Promise<PlaceCandidate>{
+    if (candidate.listing?.issue) return candidate;
     const key=this.detailKey(candidate),cached=this.detailResults.get(key);
     const value=cached&&cached.expires>this.now()?cached.value:this.matchedDetails(candidate,signal).catch(()=>null);
     if(this.detailResults.size>=20)this.detailResults.delete(this.detailResults.keys().next().value!);
     this.detailResults.set(key,{expires:this.now()+120000,value});
     const details=await value;
     if(!details||signal.aborted)return candidate;
+    if (details === 'branch-conflict') return withListingIssue(candidate, details);
     const identity=sourceIdentity(details);
     const tags=z.object({sourcename:z.literal('openstreetmap'),raw:z.record(z.string(),z.unknown())}).safeParse(details.datasource);
     if(!identity||!tags.success)return candidate;
-    const raw=tags.data.raw,extra=readListingDetails(raw),listing={...candidate.listing};
-    const conflicts=new Set<string>(candidate.listing?.conflicts??[]);
+    const raw=tags.data.raw,{ listing: extra, openingHours }=readListingDetails(details,raw),listing={...candidate.listing};
+    if (extra?.issue) return withListingIssue(candidate, extra.issue);
+    const conflicts=new Set<string>([...(candidate.listing?.conflicts??[]), ...(extra?.conflicts??[])]);
     for(const [name,value] of Object.entries(extra??{})){
       if(name==='conflicts')continue;
       const old=listing[name as keyof typeof listing];
       if(old!==undefined&&old!==value){conflicts.add(name);delete listing[name as keyof typeof listing];}
       else if(!conflicts.has(name))Object.assign(listing,{[name]:value});
     }
+    if (conflicts.has('website')) delete listing.website;
     let price=candidate.price,hours=candidate.hours;
     const admission=readAdmission(raw,candidate.category);
     if(admission){
       if(price.amount!==null&&(price.amount!==admission.amount||price.currency!==admission.currency)){conflicts.add('price');price=unknownPrice;}
       else if(!conflicts.has('price')&&price.amount===null)price={...admission,basis:'per-person',coverage:'admission-only'};
     }else if(price.amount!==null&&(raw.fee!==undefined||raw.charge!==undefined)){conflicts.add('price');price=unknownPrice;}
-    if(typeof raw.opening_hours==='string'&&raw.opening_hours.trim()&&raw.opening_hours.length<=300&&candidate.timeZone){
-      if(hours.text&&hours.text!==raw.opening_hours){conflicts.add('hours');hours=unknownHours;}
-      else if(!conflicts.has('hours')&&hours.kind==='unknown')hours={...unknownHours,kind:'regular',text:raw.opening_hours,timeZone:candidate.timeZone};
+    if (conflicts.has('hours') || openingHours && hours.text && hours.text !== openingHours) {
+      conflicts.add('hours');
+      hours=unknownHours;
+    } else if(openingHours&&candidate.timeZone&&hours.kind==='unknown') {
+      hours={...unknownHours,kind:'regular',text:openingHours,timeZone:candidate.timeZone};
     }
     const sourceUrl=`https://www.openstreetmap.org/${({n:'node',w:'way',r:'relation'} as const)[identity.type]}/${identity.id}`;
     const result=candidateSchema.parse({...candidate,providerIdentity:identity,sourceUrl,price,hours,listing:{...listing,...(conflicts.size?{conflicts:[...conflicts]}:{})}});
@@ -159,11 +187,11 @@ export class GeoapifyProvider implements VenueProvider {
     return result;
   }
   async photoIdentity(candidate:PlaceCandidate,signal:AbortSignal):Promise<PhotoIdentity|null>{
-    if(candidate.source!=='geoapify'||!candidate.address||candidate.lat===null||candidate.lon===null)return null;
+    if(candidate.source!=='geoapify'||candidate.listing?.issue||!candidate.address||candidate.lat===null||candidate.lon===null)return null;
     if(candidate.providerIdentity?.wikidata)return osmIdentitySchema.parse(candidate.providerIdentity);
     const cached=this.detailResults.get(this.detailKey(candidate));
     const p=cached&&cached.expires>this.now()?await cached.value:await this.matchedDetails(candidate,signal);
-    const identity=p&&sourceIdentity(p);
+    const identity=p&&p!=='branch-conflict'?sourceIdentity(p):undefined;
     return identity?.wikidata?osmIdentitySchema.parse(identity):null;
   }
   async driveTimes(zip: string, targets: { lat: number; lon: number }[], signal: AbortSignal, mode:ChatTravelMode='drive'): Promise<(number | null)[]> {
@@ -229,7 +257,20 @@ export class GeoapifyProvider implements VenueProvider {
     const successes=results.flatMap(result=>result.status==='fulfilled'?[result.value]:[]);
     if(!successes.length)throw (results.find(result=>result.status==='rejected') as PromiseRejectedResult).reason;
     const candidates=new Map<string,PlaceCandidate>();
-    for(const candidate of successes.flat())if(!candidates.has(candidate.id))candidates.set(candidate.id,candidate);
+    const byOsm = new Map<string,string>();
+    const osmKey = ({ providerIdentity }: PlaceCandidate) => providerIdentity && `${providerIdentity.type}:${providerIdentity.id}`;
+    for (const candidate of successes.flat()) {
+      const key = osmKey(candidate);
+      const previous = candidates.get(candidate.id) ?? (key ? candidates.get(byOsm.get(key) ?? '') : undefined);
+      if (!previous) candidates.set(candidate.id, candidate);
+      else {
+        const priorKey = osmKey(previous);
+        const issue = branchDisagrees(previous, candidate) || key && priorKey && key !== priorKey ? 'branch-conflict'
+          : previous.listing?.issue ?? candidate.listing?.issue;
+        if (issue) candidates.set(previous.id, withListingIssue(previous, issue));
+      }
+      if (key) byOsm.set(key, previous?.id ?? candidate.id);
+    }
     return {area,candidates:[...candidates.values()],partial:successes.length!==batches.length,
       discoveryCounts:batches.map((batch,i)=>({categories:batch.types,limit:batch.limit,returned:results[i].status==='fulfilled'?results[i].value.length:null}))};
   }
@@ -253,14 +294,16 @@ export class GeoapifyProvider implements VenueProvider {
       const raw=identity&&tags.success?tags.data.raw:null;
       const itemUrl=identity&&`https://www.openstreetmap.org/${({n:'node',w:'way',r:'relation'} as const)[identity.type]}/${identity.id}`;
       const timeZone=zoneSchema.safeParse(p.timezone?.name).success?p.timezone!.name:null;
-      const listing=raw?readListingDetails(raw):undefined;
+      const metadata=raw?readListingDetails(p,raw):null;
+      const listing=metadata?.listing;
       // Conditional charges, group/time units, ambiguous fees and food prices
       // are never converted to per-person admission. No listing proves total.
       const admission=raw?readAdmission(raw,category):null;
       const price=admission===null?unknownPrice:{amount:admission.amount,currency:admission.currency,basis:'per-person' as const,coverage:'admission-only' as const};
-      const hours=raw&&typeof raw.opening_hours==='string'&&raw.opening_hours.trim()&&raw.opening_hours.length<=300&&timeZone?
-        {...unknownHours,kind:'regular' as const,text:raw.opening_hours,timeZone}:unknownHours;
-      candidates.push(candidateSchema.parse({ ...(identity?{providerIdentity:identity}:{}),...(listing?{listing}:{}),id: p.place_id, name: p.name, address: p.formatted ?? null, lat: p.lat, lon: p.lon, category, source: 'geoapify', sourceUrl:itemUrl||`https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`, retrievedAt, price, hours, city: p.city ?? p.town ?? p.village ?? p.municipality ?? null, state: p.state_code ?? p.state ?? null, timeZone }));
+      const hours=metadata?.openingHours&&timeZone?
+        {...unknownHours,kind:'regular' as const,text:metadata.openingHours,timeZone}:unknownHours;
+      const candidate=candidateSchema.parse({ ...(identity?{providerIdentity:identity}:{}),...(listing?{listing}:{}),id: p.place_id, name: p.name, address: p.formatted ?? null, lat: p.lat, lon: p.lon, category, source: 'geoapify', sourceUrl:itemUrl||`https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`, retrievedAt, price, hours, city: p.city ?? p.town ?? p.village ?? p.municipality ?? null, state: p.state_code ?? p.state ?? null, timeZone });
+      candidates.push(listing?.issue ? withListingIssue(candidate, listing.issue) : candidate);
     }
     return candidates;
   }
@@ -279,17 +322,42 @@ function readAdmission(raw:Record<string,unknown>,category:PlaceCandidate['categ
   const match=raw.charge.match(/^(\d{1,5}(?:\.\d{1,2})?) ([A-Z]{3})\/person$/);
   return match&&listingAdmissionAllowed(category,Number(match[1]))?{amount:Number(match[1]),currency:match[2]}:null;
 }
-function readListingDetails(raw:Record<string,unknown>){
-  let website:string|undefined;
-  if(typeof raw.website==='string'&&sourceLinkSchema.safeParse(raw.website).success){
-    const url=new URL(raw.website);
-    if(url.protocol==='https:'&&!url.search&&!url.hash&&url.hostname.includes('.')&&!/^(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/i.test(url.hostname))website=url.toString();
-  }
+function publicWebsite(value: unknown){
+  if (typeof value !== 'string' || !sourceLinkSchema.safeParse(value).success) return undefined;
+  const url=new URL(value);
+  return url.protocol==='https:'&&!url.search&&!url.hash&&url.hostname.includes('.')&&!/^(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/i.test(url.hostname) ? url.toString() : undefined;
+}
+const venueUses = ['amenity','shop','tourism','leisure','office'];
+const retiredUses = ['disused','abandoned','closed','vacant','no'];
+const lifecyclePrefixes = ['disused','abandoned','demolished','removed','razed','destroyed','was'];
+function listedUse(value: unknown): value is string {
+  return typeof value === 'string' && !!value.trim() && !retiredUses.includes(value.trim().toLowerCase());
+}
+function inactiveListing(raw: Record<string, unknown>) {
+  const retired = (key: string) => lifecyclePrefixes.some(prefix => {
+    const former = raw[`${prefix}:${key}`];
+    return listedUse(former) && (!listedUse(raw[key]) || former === raw[key]);
+  });
+  return venueUses.some(retired) && venueUses.every(key => !listedUse(raw[key]) || retired(key));
+}
+function listedHours(value: unknown) {
+  return typeof value === 'string' && value.length <= 300 ? value.trim() || undefined : undefined;
+}
+function readListingDetails(properties: Properties,raw:Record<string,unknown>){
+  const rawWebsite=publicWebsite(raw.website), normalizedWebsite=publicWebsite(properties.website);
+  const rawHours=listedHours(raw.opening_hours), normalizedHours=listedHours(properties.opening_hours);
+  const conflicts = [];
+  if (rawWebsite && normalizedWebsite && rawWebsite !== normalizedWebsite) conflicts.push('website');
+  if (rawHours && normalizedHours && rawHours !== normalizedHours) conflicts.push('hours');
+  const website = conflicts.includes('website') ? undefined : normalizedWebsite ?? rawWebsite;
+  const openingHours = conflicts.includes('hours') ? undefined : normalizedHours ?? rawHours;
+  const closed = inactiveListing(raw) || !!openingHours && /^(?:Mo-Su\s+)?(?:off|closed)$/i.test(openingHours);
   const age=typeof raw.min_age==='number'&&Number.isInteger(raw.min_age)&&raw.min_age>=0?raw.min_age:typeof raw.min_age==='string'&&/^\d{1,3}$/.test(raw.min_age)?Number(raw.min_age):undefined;
   const parsed=venueListingSchema.safeParse({...(raw.indoor==='yes'||raw.indoor==='no'?{indoor:raw.indoor==='yes'}:{}),
     ...(raw.museum==='history'?{historyMuseum:true}:{}),...(age!==undefined&&age<=120?{minimumAge:age}:{}),
     ...(['required','recommended','yes','no'].includes(String(raw.reservation))?{reservation:raw.reservation}:{}),
     ...(website?{website}:{}),...(typeof raw.brand==='string'&&raw.brand.trim()&&raw.brand.length<=160?{brand:raw.brand}:{}),
+    ...(closed ? { issue: 'reported-closed' } : {}), ...(conflicts.length ? { conflicts } : {}),
   });
-  return parsed.success&&Object.keys(parsed.data).length?parsed.data:undefined;
+  return { listing: parsed.success&&Object.keys(parsed.data).length?parsed.data:undefined, openingHours };
 }

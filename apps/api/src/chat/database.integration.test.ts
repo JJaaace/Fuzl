@@ -517,6 +517,28 @@ test('native venue comparison uses real store boundaries for votes, private rout
   assert.equal(receipt.plan.venues.query.start,'20:00');
   assert.ok(receipt.plan.venues.options.length>1);
   const [first,second]=receipt.plan.venues.options.map(option=>option.candidate.id);
+  const withReviewedClosure = async (optionId: string, verify: () => Promise<void>) => {
+    const comparison = receipt.plan!.venues!;
+    if (comparison.kind !== 'venues') throw Error('Missing fixture comparison');
+    const { candidate } = comparison.options.find(option => option.candidate.id === optionId)!;
+    const previous = process.env.FUZL_VENUE_EVIDENCE_JSON;
+    process.env.FUZL_VENUE_EVIDENCE_JSON = JSON.stringify([{ id: candidate.id, name: candidate.name, address: candidate.address, lat: candidate.lat, lon: candidate.lon,
+      operating: { status: 'closed', checkedOn: new Date(now).toISOString().slice(0,10), url: 'https://example.invalid/checked-branch' },
+    }]);
+    try { await verify(); }
+    finally {
+      if (previous === undefined) delete process.env.FUZL_VENUE_EVIDENCE_JSON;
+      else process.env.FUZL_VENUE_EVIDENCE_JSON = previous;
+    }
+  };
+  await withReviewedClosure(first, async () => {
+    const displayed = (await store.thread(friend,id)).requests.find(request => request.id === receipt.id)?.plan?.venues;
+    assert.ok(displayed?.kind === 'venues');
+    assert.equal(displayed.options.find(option => option.candidate.id === first)?.status, 'does-not-fit');
+    await assert.rejects(store.voteVenue(friend,id,receipt.id,first),{code:'venue_vote_unavailable'});
+    await assert.rejects(store.apply(owner,id,receipt.id,{contentVersion:before.contentVersion,sharedVersion:before.sharedVersion,summary:receipt.plan!.summary,approved:true,venueId:first}),{code:'venue_firm_conflict'});
+    assert.equal((await store.thread(owner,id)).sharedVersion,before.sharedVersion);
+  });
   assert.equal((await planner.run(owner,id,request,abort)).id,receipt.id);
   assert.equal(searches,1);assert.equal(resolutions,1);assert.equal(extractions,1);
   await assert.rejects(store.voteVenue(stranger,id,receipt.id,first));
@@ -541,6 +563,9 @@ test('native venue comparison uses real store boundaries for votes, private rout
   const reopened=await store.thread(friend,id);
   assert.equal(reopened.confirmedVenue?.comparison.kind,'venues');
   assert.equal(reopened.confirmedVenue?.comparison.kind==='venues'&&reopened.confirmedVenue.comparison.selected,second);
+  await withReviewedClosure(second, async () => {
+    assert.deepEqual((await store.thread(friend,id)).confirmedVenue,reopened.confirmedVenue);
+  });
   assert.equal(await db.sharedPlan.count({where:{sessionId:reopened.sessionId}}),0,'native approval does not publish an external plan or RSVP');
   await assert.rejects(store.voteVenue(friend,id,receipt.id,first),{code:'chat_stale'});
   const clarifying=await planner.run(owner,id,{

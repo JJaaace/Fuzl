@@ -17,7 +17,7 @@ export function venueRouteTargets(venues:ChatVenueResults){
   const options=venues.selected?venues.options.filter(option=>option.candidate.id===venues.selected):venues.options;
   return options.flatMap(({candidate})=>{
     const details=placeEvidence(candidate),point=details.effective;
-    return details.evidence.listingChanged||details.addressConflict&&details.addressNeedsChecking||point.lat===null||point.lon===null
+    return candidate.listing?.issue||details.evidence.listingChanged||details.addressConflict&&details.addressNeedsChecking||point.lat===null||point.lon===null
       ?[]:[{id:candidate.id,lat:point.lat,lon:point.lon}];
   });
 }
@@ -45,6 +45,9 @@ const datedSource = z.strictObject({
     return url.protocol === 'https:' && ![...url.searchParams.keys()].some(key => /token|key|secret|invite|authorization/i.test(key));
   }),
 });
+const dayMs = 86400000;
+const operatingSource = datedSource.extend({ status:z.enum(['closed','relocated']), reviewOn:localDateSchema.optional() })
+  .refine(value => !value.reviewOn || value.reviewOn > value.checkedOn && Date.parse(value.reviewOn) - Date.parse(value.checkedOn) <= 90 * dayMs);
 const evidenceRegistry = z.array(z.strictObject({
   id: z.string().min(1).max(300), name: z.string().min(1).max(160), address: z.string().min(1).max(300),
   lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180),
@@ -52,6 +55,7 @@ const evidenceRegistry = z.array(z.strictObject({
   price: datedSource.extend({ amount: z.number().finite().min(0).max(1000000), currency: z.string().regex(/^[A-Z]{3}$/), coverage:z.enum(['total','admission-only']).default('total') }).optional(),
   visitor: datedSource.extend({address:z.string().min(1).max(300)}).optional(),
   historyMuseum: datedSource.optional(),
+  operating: operatingSource.optional(),
   hours: datedSource.extend({timeZone:zoneSchema,closedWeekdays:z.array(z.number().int().min(0).max(6)).max(7),date:localDateSchema.optional(),closed:z.boolean().optional(),start:clockSchema.optional(),end:clockSchema.optional()})
     .refine(value=>!value.start&&!value.end||!!value.start&&!!value.end&&value.start<value.end).optional(),
 })).max(100);
@@ -67,9 +71,13 @@ export function venueEvidence(candidate: PlaceCandidate, now: number, configured
       normalizePlaceName(row.address) === normalizePlaceName(candidate.address!) &&
       Math.abs(row.lat - candidate.lat!) < .0001 && Math.abs(row.lon - candidate.lon!) < .0001);
     if (matches.length !== 1) return null;
-    const { photo, price, visitor, hours, historyMuseum } = matches[0];
-    const recent = (source?: {checkedOn:string}) => !!source && now >= Date.parse(source.checkedOn) && now - Date.parse(source.checkedOn) < 7 * 86400000;
-    return { photo, price: recent(price)?price:undefined, visitor:recent(visitor)?visitor:undefined, hours:recent(hours)?hours:undefined, historyMuseum:recent(historyMuseum)?historyMuseum:undefined };
+    const { photo, price, visitor, hours, historyMuseum, operating } = matches[0];
+    const recent = (source?: {checkedOn:string}, reviewOn?: string) => {
+      if (!source) return false;
+      const checkedAt = Date.parse(source.checkedOn);
+      return now >= checkedAt && now < (reviewOn ? Date.parse(reviewOn) : checkedAt + 7 * dayMs);
+    };
+    return { photo, price: recent(price)?price:undefined, visitor:recent(visitor)?visitor:undefined, hours:recent(hours)?hours:undefined, historyMuseum:recent(historyMuseum)?historyMuseum:undefined, operating:recent(operating,operating?.reviewOn)?operating:undefined };
   } catch { return null; }
 }
 // The provider adapter only emits this exact amount for a matched OSM fee=no
@@ -106,7 +114,11 @@ export function reviewListingPrices(comparison:ChatVenueResults):ChatVenueResult
     })};
 }
 export function knownVenueClosure(candidate:PlaceCandidate, query:ChatVenueSearch, now:number, registry?:string){
-  const hours=venueEvidence(candidate,now,registry)?.hours;
+  return candidate.listing?.issue === 'reported-closed' || reviewedVenueClosesWindow(venueEvidence(candidate,now,registry),query);
+}
+function reviewedVenueClosesWindow(evidence: ReturnType<typeof venueEvidence> | undefined, query: ChatVenueSearch){
+  if (evidence?.operating) return true;
+  const hours=evidence?.hours;
   const at=query.timeZone&&localInstant(query.date,query.start,query.timeZone);
   if(!hours||typeof at!=='number')return false;
   const local=localParts(at,hours.timeZone),end=query.timeZone&&query.end?localInstant(query.date,query.end,query.timeZone):null;
@@ -115,6 +127,19 @@ export function knownVenueClosure(candidate:PlaceCandidate, query:ChatVenueSearc
   if(hours.date&&hours.closed)return true;
   return hours.closedWeekdays.includes(new Date(local.date+'T12:00:00Z').getUTCDay())||
     !!(hours.start&&hours.end&&(local.time<hours.start||local.time>=hours.end||until&&(until.date!==local.date||until.time>hours.end)));
+}
+
+export function reviewVenueAvailability(comparison: ChatVenueResults, now: number): ChatVenueResults {
+  if (comparison.selected) return comparison;
+  const unavailable = new Set(comparison.options.filter(({ candidate }) => candidate.listing?.issue || knownVenueClosure(candidate, comparison.query, now)));
+  if (!unavailable.size) return comparison;
+  return { ...comparison, evidenceLimited: true,
+    recommendedId: [...unavailable].some(option => option.candidate.id === comparison.recommendedId) ? undefined : comparison.recommendedId,
+    options: comparison.options.map(option => unavailable.has(option) ? { ...option, status: 'does-not-fit',
+      reason: option.candidate.listing?.issue === 'branch-conflict' ? 'Venue listings disagree on this branch’s location.' : 'Current venue evidence indicates this branch is unavailable for the proposed outing.',
+      nextStep: 'Choose another option or check current venue information.',
+    } : option),
+  };
 }
 
 // Only parse a narrow, unambiguous weekly opening-hours form for weak ranking
@@ -222,7 +247,7 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
   const result = assessPlaces(enriched, { ...area, timeZone: zone }, scopedQuery, checking, context.privateSpending, context.memories, context.visitHistory, context.participation, context.travel);
   const discovery = outingDiscoveryPreference(publicSummary, intent);
   const ordered=rankDiscovery(result.ranked??[],discovery??'balanced').ordered;
-  const eligible = ordered.filter(item => item.status !== 'does-not-fit' && !knownVenueClosure(item.candidate,scopedQuery,now,registry))
+  const eligible = ordered.filter(item => item.status !== 'does-not-fit' && !reviewedVenueClosesWindow(evidence.get(item.candidate.id),scopedQuery))
     .map(item => {
       const details = evidence.get(item.candidate.id);
       const price=details?.price;
@@ -278,7 +303,7 @@ export function compareVenues(area: PlaceArea, candidates: PlaceCandidate[], que
     'The firm activity requirements have no common supported category. Review the activity requirements in Plan before searching again.' :
     !candidates.length ? 'No venues were listed. Try a wider radius in Refine.' : intent.label&&!activityAvailable ?
     `No listed ${intent.label} matched this search. Try a wider radius in Refine; your requirements stay in place.` :
-    'No returned venue clears the current firm checks. Review the constraints or widen the radius in Refine without changing your limits.' : undefined;
+    'No returned venue clears both the firm checks and venue evidence checks. Review the constraints or widen the radius in Refine without changing your limits.' : undefined;
   const searchNote=intent.calm||intent.novelty?'Listing categories do not verify quietness, popularity or novelty. Check those details before deciding.':undefined;
   return {kind:'venues',area,query:scopedQuery,timeZone:zone,options,found:candidates.length,...(recommendedId?{recommendedId}:{}),...(intent.required.length&&!intent.categories.length?{review:'activity' as const}:{}),...(timing?{timing}:{}),message,searchNote,
     evidenceLimited:options.some(item=>!item.priceSource||!item.photo||item.status!=='fits')};

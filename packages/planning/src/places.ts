@@ -31,6 +31,7 @@ export type PlaceCorrection = z.infer<typeof correctionSchema>;
 export const placeSourceIdentitySchema=z.strictObject({type:z.enum(['n','w','r']),id:z.string().regex(/^[1-9]\d{0,15}$/),wikidata:z.string().regex(/^Q[1-9]\d{0,15}$/).optional()});
 // Exact POI listing metadata, never an organizer-entered or verified official claim.
 export const venueListingSchema = z.strictObject({
+  issue: z.enum(['reported-closed', 'branch-conflict']).optional(),
   indoor: z.boolean().optional(), historyMuseum: z.literal(true).optional(),
   minimumAge: z.number().int().min(0).max(120).optional(),
   reservation: z.enum(['required','recommended','yes','no']).optional(),

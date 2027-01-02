@@ -7,7 +7,7 @@ import { conversationDemo,demoThreadId } from './demo';
 import ChatApp from './ChatApp';
 import ChatEntry from './ChatEntry';
 import type {ComparisonView} from './demo';
-import type {VenueScenario} from '@fuzl/planning';
+import type {VenueScenario, chatVenueResponseSchema} from '@fuzl/planning';
 import { writeChatCredential } from './client';
 GlobalRegistrator.register({url:'http://127.0.0.1:5173/?design=chat',settings:{enableJavaScriptEvaluation:false,disableJavaScriptFileLoading:true,enableCSSFileLoading:false,enableImageFileLoading:false}});Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});window.confirm=()=>true;
 const {act}=await import('react'),{createRoot}=await import('react-dom/client');after(()=>GlobalRegistrator.unregister());
@@ -292,7 +292,8 @@ test('personal routes use separate origins, remain private, reuse valid results,
   const travelMode=document.querySelector<HTMLSelectElement>('.chat-route-options > label select')!;
   await act(async()=>{travelMode.value='walk';travelMode.dispatchEvent(new Event('change',{bubbles:true}));await settle();});
   assert.doesNotMatch(document.querySelector('.chat-venue-card')!.textContent!,/About 10 min driving/);
-  assert.match(document.querySelector('.chat-venue-card .chat-venue-details')!.textContent!,/You · Unknown/,'Changed private origins also invalidate the own-row in expanded group details');
+  assert.match(document.querySelector('.chat-venue-card .chat-venue-details:not(.chat-personal-fit)')!.textContent!,/You · Unknown/,'Changed private origins also invalidate the own-row in expanded group details');
+  assert.ok([...document.querySelectorAll('.chat-venue-card .chat-personal-fit [data-fit="unknown"]')].some(row=>row.textContent?.startsWith('Travel')));
   await click(button('Estimate from this starting point'));
   await wait(()=>document.querySelector('.chat-venue-card')!.textContent!.includes('About 30 min walking'));
   await act(async()=>{held.resolve();await settle();});
@@ -307,6 +308,35 @@ test('personal routes use separate origins, remain private, reuse valid results,
   fixture.setRouteMode('success');await click(button('Retry travel estimate'));
   await wait(()=>document.querySelector('.chat-venue-card')!.textContent!.includes('About 45 min walking'));
   assert.equal(fixture.routeCalls,5);
+});
+
+test('editing preferences refreshes an open fit without restoring a delayed copy or requesting plans or routes',async t=>{
+  const {client,fixture,calls}=await mount(t,'open');
+  await click(button('Make a plan'));
+  const firstFit=()=>document.querySelector('.chat-venue-card .chat-personal-fit')!;
+  await wait(()=>!!firstFit()?.querySelector('ul'));
+  await click(firstFit().querySelector('summary')!);
+  const original=client.call,hold=Promise.withResolvers<void>();
+  let reads=0,posts=0;
+  t.mock.method(client,'call',async function<T>(path:string,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
+    if(method!=='GET')posts++;
+    const value=await original<T>(path,method,body,signal);
+    if(method!=='GET'||!path.endsWith('/venues'))return value;
+    if(++reads===1){await hold.promise;return value;}
+    const status=value as ReturnType<typeof chatVenueResponseSchema.parse>;
+    for(const fit of status.personalFit??[])fit.rows=fit.rows.map(row=>row.kind==='activity'?{...row,status:'info',detail:'No saved activity choice to compare.'}:row);
+    return value;
+  });
+  await act(async()=>{window.dispatchEvent(new Event('focus'));await settle();});
+  await wait(()=>reads===1);
+  await act(async()=>{window.dispatchEvent(new Event('fuzl:preferences-changed'));await settle();});
+  await wait(()=>firstFit().textContent!.includes('No saved activity choice to compare.'));
+  await act(async()=>{hold.resolve();await settle();});
+  assert.ok(firstFit().hasAttribute('open'));
+  assert.match(firstFit().textContent!,/No saved activity choice to compare/);
+  assert.equal(posts,0);
+  assert.equal(fixture.routeCalls,0);
+  assert.equal(calls(),0);
 });
 
 test('location permission is requested only on click; denial opens manual entry and a granted approximate snapshot routes once',async t=>{
@@ -347,12 +377,13 @@ test('photo layout fixtures retain accessible attribution, neutral alt and votin
 });
 
 
-for(const [view,count] of [['one',1],['two',2],[undefined,3]] as const)test(`comparison keeps ${count} options compact with one shared time and one Details control per card`,async t=>{
+for(const [view,count] of [['one',1],['two',2],[undefined,3]] as const)test(`comparison keeps ${count} options compact with one shared time and collapsed fit and Details controls`,async t=>{
   await mount(t,'open',true,view);await click(button('Make a plan'));
   await wait(()=>document.querySelectorAll('.chat-venue-card').length===count);
   assert.equal(document.querySelectorAll('.chat-comparison-time').length,1);
-  assert.equal(document.querySelectorAll('.chat-venue-card details').length,count);
-  assert.ok([...document.querySelectorAll('.chat-venue-card summary')].every(summary=>summary.textContent==='Details'));
+  assert.equal(document.querySelectorAll('.chat-venue-card details:not([open])').length,count*2);
+  assert.ok([...document.querySelectorAll('.chat-venue-card')].every(card=>
+    [...card.querySelectorAll('summary')].map(summary=>summary.textContent).join('|')==='My fit|Details'));
   assert.ok([...document.querySelectorAll('.chat-venue-card dt')].every(label=>label.textContent!==' When'));
   assert.ok(document.querySelector('[aria-label="Change proposed date and time"]'));
   assert.doesNotMatch(document.querySelector('.chat-venue-compare')!.textContent!,/Matches the activity and search area|Still needs checking/);

@@ -107,6 +107,12 @@ export const chatVenueComparisonSchema = z.discriminatedUnion('kind', [
     availability:availabilityReviewSchema.optional(),
     alternative: z.strictObject({date:localDateSchema,start:clockSchema}).optional() }),
 ]);
+const personalFitRowSchema = z.strictObject({
+  kind: z.enum(['activity', 'spending', 'travel', 'discovery']),
+  status: z.enum(['match', 'conflict', 'unknown', 'info']),
+  detail: z.string().min(1).max(240),
+});
+export type PersonalFitRow = z.infer<typeof personalFitRowSchema>;
 export const chatVenueResponseSchema = z.strictObject({
   vote: chatVenueIdSchema.nullable(),
   counts: z.record(chatVenueIdSchema, z.number().int().min(0).max(20)),
@@ -128,6 +134,7 @@ export const chatVenueResponseSchema = z.strictObject({
   canVote: z.boolean(),
   timingIssue: z.string().max(1200).optional(),
   availability:availabilityReviewSchema.optional(),
+  personalFit: z.array(z.strictObject({ optionId: chatVenueIdSchema, rows: z.array(personalFitRowSchema).max(4) })).max(3).optional(),
 });
 export const personalRouteResponseSchema=z.union([
   chatVenueResponseSchema,

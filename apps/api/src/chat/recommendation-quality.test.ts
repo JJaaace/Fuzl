@@ -12,6 +12,7 @@ import {pool,qualityCases,tags} from './recommendation-quality-fixtures.js';
 import type {QualityCase} from './recommendation-quality-fixtures.js';
 import type {ChatSnapshot} from './store.js';
 import type {SearchContext} from '../places/store.js';
+import {personalVenueFit} from './personal-fit.js';
 
 type FactDetails={ [K in PlanningFact['kind']]:Omit<Extract<PlanningFact,{kind:K}>,'id'|'subject'|'sourceIds'|'status'|'strength'> }[PlanningFact['kind']];
 const now=Date.parse('2026-12-21T16:00:00Z');
@@ -200,6 +201,37 @@ test('new and familiar use exact group history and a one-time discovery request 
   assert.deepEqual(compare(defaultFamiliar,oneOff),compare([],oneOff));
   assert.equal(order(compare(defaultFamiliar))[0],'c');
   assert.ok(!JSON.stringify(compare(defaultFamiliar)).includes('Synthetic approved feedback'));
+});
+
+test('private fit applies only the viewer’s one-off instructions and keeps incomplete evidence unknown', async t=>{
+  const candidates=[listing('a','gallery'),listing('b','museum'),listing('c','park')];
+  const {summary}=fixture({id:'private-fit',city:rankingArea.label,caps:[25,20],preferences:[
+    {text:'I would prefer a museum this time.',activity:true,person:1},
+    {text:'Let’s find somewhere new this time.',person:1},
+  ]});
+  const rows = candidates.slice(0,2).map((candidate,i)=>({id:candidate.id,name:candidate.name,address:candidate.address,lat:candidate.lat,lon:candidate.lon,
+    price:{amount:[22,15][i],currency:'USD',coverage:i===0?'total':'admission-only',checkedOn:'2026-12-21',url:candidate.sourceUrl}}));
+  const original=process.env.FUZL_VENUE_EVIDENCE_JSON;
+  t.after(()=>{if(original===undefined)delete process.env.FUZL_VENUE_EVIDENCE_JSON;else process.env.FUZL_VENUE_EVIDENCE_JSON=original;});
+  process.env.FUZL_VENUE_EVIDENCE_JSON=JSON.stringify(rows);
+  // Use the unconstrained shared options to also exercise current requirements
+  // changing on a retained plan. Price coverage and venue IDs come from real comparison code.
+  const comparison=compareVenues(rankingArea,candidates,rankingQuery,{...rankingContext,visitHistory:{sourceUrls:[candidates[0].sourceUrl!],uncertain:false}},
+    {...summary,facts:[]},now);
+  const values=saved(0,{activities:['gallery'],spending:{minimum:5,maximum:10,currency:'USD'},travelLimitMinutes:5,discovery:'familiar'}).values;
+  const viewer=(person:number,mode:'drive'|'walk',at=now)=>personalVenueFit(comparison,summary,[memberIds[person]],values,
+    {memberId:memberIds[person],mode,shared:false,minutes:{a:21,b:null}},at,async()=>({sourceUrls:[candidates[0].sourceUrl!],uncertain:false}));
+  const statuses=(view:Awaited<ReturnType<typeof viewer>>,id:string)=>Object.fromEntries(view.find(option=>option.optionId===id)!.rows.map(row=>[row.kind,row.status]));
+  const organizer=await viewer(0,'drive'),member=await viewer(1,'drive');
+  assert.deepEqual(statuses(organizer,'a'),{activity:'match',spending:'match',travel:'match',discovery:'match'});
+  assert.deepEqual(statuses(member,'a'),{activity:'conflict',spending:'conflict',travel:'conflict',discovery:'conflict'});
+  assert.deepEqual(statuses(member,'b'),{activity:'match',spending:'unknown',travel:'unknown',discovery:'unknown'});
+  assert.equal(statuses(await viewer(1,'walk'),'a').travel,'unknown');
+  assert.equal(statuses(await viewer(0,'drive',now+8*86400000),'a').spending,'unknown');
+  assert.equal(statuses(organizer,'c').spending,'unknown');
+  assert.equal(comparison.options.find(option=>option.candidate.id==='a')!.candidate.hours.kind,'unknown');
+  assert.ok(!/22|25|minutes|prefer a museum/i.test(organizer.flatMap(option=>option.rows).map(row=>row.detail).join(' ')));
+  assert.ok(!JSON.stringify(comparison).includes('personalFit'));
 });
 
 test('usual travel affects comparable reviewed routes only, with no estimate or preference disclosed',()=>{

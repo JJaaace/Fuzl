@@ -154,11 +154,24 @@ export function conversationDemo(delay=450, venuesDemo=false, scenario?:VenueSce
             venueMinutes.set(request.id,routes);version++;notify();
           }
           const state=routeStates.get(routeKey);
+          const own=routes.get(ids[actor]);
+          const currentOptions=venues.selected?venues.options.filter(option=>option.candidate.id===venues.selected):venues.options;
           return chatVenueResponseSchema.parse({
             vote:votes.get(ids[actor])??null, canVote:request.state==='ready',canRoute:members[actor].identity==='account'&&['ready','applied'].includes(request.state),
             routeState:state?{id:state.id,state:state.state}:null,
             counts:Object.fromEntries(venues.options.map(option=>[option.candidate.id,[...votes.values()].filter(value=>value===option.candidate.id).length])),
             routes:[...routes].filter(([memberId,route])=>(memberId===ids[actor]||route.shared)&&(!route.expiresAt||Date.parse(route.expiresAt)>Date.now())).map(([memberId,route])=>memberId===ids[actor]?{memberId,...route}:{memberId,minutes:route.minutes,mode:route.mode}),
+            ...(members[actor].identity==='account'?{personalFit:currentOptions.map(option=>{
+              const id=option.candidate.id;
+              const matches=option.candidate.category===(actor===0?'museum':'park');
+              const minutes=own&&Date.parse(own.expiresAt??'')>Date.now()?own.minutes[id]:null;
+              return {optionId:id,rows:[
+                {kind:'activity',status:matches?'match':'conflict',detail:matches?'The listed activity matches one of your saved choices.':'The listed activity is outside your saved choices.'},
+                {kind:'spending',status:'unknown',detail:'A comparable all-in price is needed to check your usual range.'},
+                {kind:'travel',status:minutes==null?'unknown':minutes<=20?'match':'conflict',detail:minutes==null?'A current private route estimate is needed to check travel.':minutes<=20?'Your estimate is within your usual travel limit.':'Your estimate exceeds your usual travel limit.'},
+                {kind:'discovery',status:'unknown',detail:'There is too little matched group history to check this choice.'},
+              ]};
+            })}:{}),
           }) as T;
         }
         if(parts[4]==='cancel'){if(request&&request.memberId===ids[actor])request.state='cancelled';version++;notify();return{ok:true} as T;}

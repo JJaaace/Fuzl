@@ -43,6 +43,30 @@ test('closed details shows each real client stage and updates only the submitted
  await act(async()=>{resolve(result(post!));await tick();});assert.match(document.querySelector('.chat-travel-feedback')!.textContent!,/now on the venue cards/);assert.match(document.querySelector('output')!.textContent!,/d1111111-1111-4111-8111-111111111111.*venue.*12/);assert.equal(document.querySelector('output')!.getAttribute('data-dirty'),'false');assert.equal(document.querySelector<HTMLDetailsElement>('details')!.open,false);assert.equal(sessionStorage.length,0);
 });
 
+test('changing mode reuses only the viewer’s current starting point until explicitly recalculated',async t=>{
+  const root=await setup(t,success=>success(position()));
+  const submissions:PersonalRouteInput[]=[];
+  const api=client((async (_path,method,body)=>{
+    assert.equal(method,'POST');
+    const input=body as PersonalRouteInput;
+    submissions.push(input);
+    return result(input);
+  }) as ChatClient['call']);
+  await act(async()=>root.render(<Harness client={api}/>));
+  await click(button('Use my current location'));
+  assert.equal(submissions.length,1);
+  const mode=document.querySelector<HTMLSelectElement>('.chat-route-options select')!;
+  await act(async()=>{mode.value='walk';mode.dispatchEvent(new Event('change',{bubbles:true}));});
+  assert.equal(submissions.length,1);
+  assert.equal(document.querySelector('output')?.dataset.dirty,'true');
+  await click(button('Recalculate from this starting point'));
+  assert.equal(submissions.length,2);
+  assert.deepEqual(submissions[1].origin,submissions[0].origin);
+  assert.equal(submissions[1].mode,'walk');
+  assert.equal(submissions[1].previousId,submissions[0].submissionId);
+  assert.equal(document.querySelector('output')?.dataset.dirty,'false');
+});
+
 for(const [label,geo,expected] of [
  ['denied',(_next:PositionCallback,error?:PositionErrorCallback)=>error!({code:1} as GeolocationPositionError),/permission was denied/],
  ['timeout',(_next:PositionCallback,error?:PositionErrorCallback)=>error!({code:3} as GeolocationPositionError),/timed out/],

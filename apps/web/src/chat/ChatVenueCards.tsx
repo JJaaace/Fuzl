@@ -5,6 +5,7 @@ import { useShortlist } from '../ballots/context';
 import { localClock, zoneName } from './ChatDetails';
 import Icon from '../ui/Icon';
 import type { ChatClient } from './client';
+import { ChatFailure } from './client';
 import PersonalTravel from './PersonalTravel';
 import AvailabilityConflict from './AvailabilityConflict';
 import type {TravelPhase} from './PersonalTravel';
@@ -12,6 +13,8 @@ import VenuePhoto,{PhotoEvidence} from './VenuePhoto';
 import {activityLabels,costLabel,fitReason,shortAddress,visibleChecks,whenLabel,sharedWhenLabel} from './venue-presentation';
 
 const modeLabel = {drive:'driving',walk:'walking',bicycle:'cycling'};
+const fitLabels = {activity:'Activity',spending:'Spending',travel:'Travel',discovery:'Discovery'};
+const fitStatuses = {match:'Match',conflict:'May differ',unknown:'Unknown',info:'Context'};
 export default function ChatVenueCards({ comparison, thread, client, requestId, active = true, onChoose, onSearch, newOptions = false, demo = false, onPeople, onChat }: {
   comparison: ChatVenueResults; thread: ChatThread; client: ChatClient; requestId: string; active?: boolean;
   demo?:boolean;onPeople?:()=>void;onChat?:()=>void;onChoose?: (id: string) => void; onSearch?: () => void; newOptions?: boolean;
@@ -32,9 +35,28 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
     const controller = new AbortController(),revision=routeRevision.current;
     void client.call(path + '/venues', 'GET', undefined, controller.signal).then(raw => {
       if (!controller.signal.aborted&&revision===routeRevision.current) setStatus(chatVenueResponseSchema.parse(raw));
-    }).catch(() => { if (!controller.signal.aborted) setMessage('Couldn’t load votes or routes. Retry below.'); });
+    }).catch(error => {
+      if (controller.signal.aborted || revision !== routeRevision.current) return;
+      if (error instanceof ChatFailure && [401,403,404].includes(error.status)) setStatus(undefined);
+      else setStatus(value => value && { ...value, personalFit: undefined });
+      setMessage('Couldn’t load votes, travel or fit. Retry below.');
+    });
     return () => controller.abort();
   }, [client, thread.version, path, options.length, active, reload]);
+  useEffect(() => {
+    if (!active || thread.me.identity !== 'account') return;
+    const refresh = () => {
+      routeRevision.current++;
+      setStatus(value => value && { ...value, personalFit: undefined });
+      setReload(value => value + 1);
+    };
+    window.addEventListener('fuzl:preferences-changed', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('fuzl:preferences-changed', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [active, thread.me.identity]);
   useEffect(() => () => pending.current?.abort(), [client, path]);
   useEffect(()=>{
     const expiry=status?.routes.find(route=>route.memberId===thread.me.id)?.expiresAt;
@@ -64,7 +86,12 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
   const sharedTime=sharedWhenLabel(comparison);
   const leadingCount=Math.max(0,...Object.values(status?.counts??{}));
   const travel=!!options.length&&thread.me.identity==='account'&&status&&<PersonalTravel key={`${requestId}:${thread.me.id}`} client={client} path={path} memberId={thread.me.id} status={status} panel={travelPanel} dirty={routeDirty} onPhase={setTravelPhase}
-    onDirty={()=>{routeRevision.current++;setRouteDirty(true);}} onStatus={(value,fresh)=>{routeRevision.current++;setStatus(value);setRouteDirty(!fresh);}}/>;
+    onDirty={()=>{setRouteDirty(true);}} onStatus={(value,fresh)=>{
+      routeRevision.current++;
+      setStatus({ ...value, personalFit: undefined });
+      setRouteDirty(!fresh);
+      setReload(count => count + 1);
+    }}/>;
   return <section className="chat-venue-compare" aria-label={title} data-confirmed={Boolean(comparison.selected)} data-comparison-id={requestId}>
     <header className="chat-comparison-intro"><div className="chat-comparison-heading"><div><h2 tabIndex={-1}>{title}</h2><p className="note">{comparison.area.city&&comparison.area.state?`${comparison.area.city}, ${comparison.area.state}`:comparison.area.label}{comparison.selected?' · Nothing booked.':''}</p></div>
       {fixture&&<span className="badge">Demo · fictional venues & estimates</span>}</div>
@@ -114,6 +141,15 @@ export default function ChatVenueCards({ comparison, thread, client, requestId, 
               {!comparison.selected&&<button className="chat-vote-button" aria-pressed={voted} disabled={!canVote||busy||conflict} onClick={()=>void change('/vote',{optionId:id})}>{voted?'Your vote':'Vote for this'}</button>}
               {onChoose&&thread.me.role==='organizer'&&!comparison.selected&&<button className={voted?'primary':'quiet'} disabled={!canVote||busy||conflict} onClick={()=>onChoose(id)}>Review choice</button>}
             </div>
+            {thread.me.identity==='account'&&<details className="chat-venue-details chat-personal-fit">
+              <summary>My fit</summary>
+              {status?.personalFit?.some(fit=>fit.optionId===id) ? <ul aria-label={`Your private fit for ${candidate.name}`}>{status.personalFit.find(fit=>fit.optionId===id)?.rows.map(row => {
+                const updating = row.kind==='travel' && routeDirty;
+                const tone = updating ? 'unknown' : row.status;
+                return <li key={row.kind} data-fit={tone}><strong>{fitLabels[row.kind]} <small>{fitStatuses[tone]}</small></strong>
+                  <span>{updating ? 'A current private route estimate is needed to check travel.' : row.detail}</span></li>;
+              })}</ul> : <p className="note">Private fit is currently unavailable.</p>}
+            </details>}
             <details className="chat-venue-details"><summary>Details</summary>
               <h4>Venue & sources</h4><p>{address??'Address not provided'}</p>
               <PhotoEvidence photo={item.photo}/>

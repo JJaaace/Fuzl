@@ -28,6 +28,16 @@ export function outingDiscoveryPreference(summary: PlanningSummary, intent: Venu
   return preferences.size > 1 ? 'balanced' : preferences.values().next().value;
 }
 
+export function outingPreferenceFacts(summary: PlanningSummary) {
+  return summary.facts.filter(fact => proposalFactUsable(fact, summary)).map(fact => {
+    const id = participantForFact(fact, summary);
+    const activity = fact.kind === 'activity' || fact.kind === 'preference'
+      ? venueActivityIntent({ ...summary, facts: [fact] }, true) : null;
+    const overridesActivity = !!activity && (activity.preferred.length + activity.required.length + activity.avoided.length + activity.discouraged.length > 0 || activity.indoor !== null || activity.creative || activity.calm);
+    return { fact, id, overridesActivity };
+  });
+}
+
 export function accountPreferenceOrder<T extends RankingOption>(
   options: readonly T[], profiles: readonly ParticipantPreferences[], summary: PlanningSummary,
   query: ChatVenueSearch, context: SearchContext, explicitDiscovery: DiscoveryPreference | undefined,
@@ -35,13 +45,7 @@ export function accountPreferenceOrder<T extends RankingOption>(
   const selected = context.participation?.mode === 'available' ? new Set(context.participation.roster.filter(person => person.selected).map(person => person.id)) : null;
   const active = profiles.filter(profile => !selected || selected.has(profile.participantId));
   if (!active.length) return undefined;
-  const facts = summary.facts.filter(fact => proposalFactUsable(fact, summary)).map(fact => {
-    const id = participantForFact(fact, summary);
-    const activity = fact.kind === 'activity' || fact.kind === 'preference'
-      ? venueActivityIntent({ ...summary, facts: [fact] }, true) : null;
-    const overridesActivity = !!activity && (activity.preferred.length + activity.required.length + activity.avoided.length + activity.discouraged.length > 0 || activity.indoor !== null || activity.creative || activity.calm);
-    return { fact, id, overridesActivity };
-  });
+  const facts = outingPreferenceFacts(summary);
   const people = active.map(profile => {
     const owned = facts.filter(entry => entry.fact.subject.kind === 'group' || entry.id === profile.participantId);
     return {

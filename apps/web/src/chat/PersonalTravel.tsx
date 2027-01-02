@@ -20,6 +20,8 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
   const [manualKind,setManualKind]=useState<'zip'|'area'>(saved?.origin.kind==='area'?'area':'zip');
   const [text,setText]=useState(saved?.origin&&saved.origin.kind!=='location'&&saved.origin.kind!=='address'?saved.origin.text:'');
   const [address,setAddress]=useState(saved?.origin.kind==='address'?saved.origin.text:'');
+  const [originEdited,setOriginEdited]=useState(false);
+  const [submittedMode,setSubmittedMode]=useState<ChatTravelMode>();
   const [remember,setRemember]=useState(!!saved),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const [phase,setPhase]=useState<TravelPhase>('idle');
   useEffect(()=>{onPhase?.(phase);},[phase,onPhase]);
@@ -62,7 +64,7 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
     restoreFocus=restoreFocus||!!panel.current?.contains(document.activeElement);
     const controller=new AbortController();pending.current=controller;setBusy(true);setPhase('routing');setReference(undefined);setMessage('Starting point received. Calculating your travel…');onDirty();
     const input=resolutionId&&attempt.current?{...attempt.current,resolutionId}:{submissionId:newRecordId(),previousId:status?.routeState?.id??null,origin:value,mode};
-    attempt.current=input;setOrigin(value);rememberStartingPoint(memberId,value,mode,remember);setSaved(remember?{origin:value,mode}:null);
+    attempt.current=input;setSubmittedMode(input.mode);setOrigin(value);setOriginEdited(false);rememberStartingPoint(memberId,value,mode,remember);setSaved(remember?{origin:value,mode}:null);
     try{
       const response=personalRouteResponseSchema.parse(await client.call(path+'/routes','POST',input,controller.signal));
       if(controller.signal.aborted)return;
@@ -104,6 +106,8 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
     finally{setBusy(false);}
   }
   const edit=()=>{setChoices([]);onDirty();};
+  const editOrigin=()=>{setOriginEdited(true);edit();};
+  const previousMode=own?.mode??submittedMode??saved?.mode;
   const feedback=(terminal==='pending'||terminal==='expired')&&!busy?resultMessage(status!):message||(terminal?resultMessage(status!):!allowed?status?.routeUnavailableReason??'Checking whether travel is available for these options. Your plan is unchanged.':'');
   return <div className="chat-travel-setup" data-ready={!!own&&!dirty} data-travel-phase={phase}>
     <div className="chat-travel-topline"><button type="button" className="primary chat-location-action" aria-describedby={disclosureId} disabled={busy||!allowed||uncertain||terminal==='pending'} onClick={()=>void locate()}>{phase==='locating'?'Finding your location…':phase==='routing'?'Calculating travel…':origin?.kind==='location'?'Refresh current location':'Use my current location'}</button>
@@ -121,6 +125,7 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
     <summary>{own&&!dirty?`Your start · ${{drive:'Driving',walk:'Walking',bicycle:'Cycling'}[own.mode??'drive']} · Change`:'Where are you starting from?'}</summary>
     <p className="note">Approximate locations give approximate one-way times, without live traffic.</p>
     <label className="field">Travel mode<select value={mode} disabled={busy} onChange={event=>{setMode(event.target.value as ChatTravelMode);edit();}}><option value="drive">Driving</option><option value="walk">Walking</option><option value="bicycle">Cycling</option></select></label>
+    {origin&&!originEdited&&previousMode&&mode!==previousMode&&<button disabled={busy||!allowed||uncertain||terminal==='pending'} onClick={()=>void calculate(origin)}>Recalculate from this starting point</button>}
     {dirty&&<p className="note">Changes apply when you estimate again. Previous numbers are hidden here until recalculated.</p>}
     <p className="note">One snapshot, after you click. Your intended departure point may be somewhere else.</p>
     {origin?.kind==='location'&&<p className="note">Device accuracy: about {Math.round(origin.accuracy)} m. {origin.accuracy>250?'This location is approximate. Manual entry is available below.':''}</p>}
@@ -130,9 +135,9 @@ export default function PersonalTravel({client,path,memberId,status,panel,onStat
         if(!value.success){setMessage(manualKind==='zip'?'Enter all five ZIP digits, or choose neighborhood.':'Add a starting point with its city and state.');return;}
         void calculate(value.data);
       }}>
-        <label className="field">Starting area type<select value={manualKind} disabled={busy} onChange={event=>{setManualKind(event.target.value as 'zip'|'area');edit();}}><option value="zip">ZIP code</option><option value="area">Neighborhood or city</option></select></label>
-        <label className="field">{manualKind==='zip'?'Starting ZIP':'Neighborhood and city/state'}<input value={text} disabled={busy} inputMode={manualKind==='zip'?'numeric':'text'} maxLength={manualKind==='zip'?5:200} autoComplete="off" placeholder={manualKind==='zip'?'02108':'Back Bay, Boston, MA'} onChange={event=>{setText(event.target.value);edit();}}/></label>
-        <label className="field">Exact address · optional<input value={address} disabled={busy} maxLength={200} autoComplete="off" placeholder="For a more specific departure point" onChange={event=>{setAddress(event.target.value);edit();}}/></label>
+        <label className="field">Starting area type<select value={manualKind} disabled={busy} onChange={event=>{setManualKind(event.target.value as 'zip'|'area');editOrigin();}}><option value="zip">ZIP code</option><option value="area">Neighborhood or city</option></select></label>
+        <label className="field">{manualKind==='zip'?'Starting ZIP':'Neighborhood and city/state'}<input value={text} disabled={busy} inputMode={manualKind==='zip'?'numeric':'text'} maxLength={manualKind==='zip'?5:200} autoComplete="off" placeholder={manualKind==='zip'?'02108':'Back Bay, Boston, MA'} onChange={event=>{setText(event.target.value);editOrigin();}}/></label>
+        <label className="field">Exact address · optional<input value={address} disabled={busy} maxLength={200} autoComplete="off" placeholder="For a more specific departure point" onChange={event=>{setAddress(event.target.value);editOrigin();}}/></label>
         <button disabled={busy||!allowed||uncertain||terminal==='pending'}>Estimate from this starting point</button>
       </form>
     </details>

@@ -1,7 +1,8 @@
 import { normalizeChatImage } from './images.js';
-import { firmVenueActivityConflict, firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure, overMaximum, providerAdmissionSource, hasUnsupportedListingPrice, reviewListingPrices, reviewVenueAvailability, routeConflicts, venueEvidence, venueRouteTargets } from './venues.js';
+import { currentVenuePrice, firmVenueActivityConflict, firmBudgetConflict, firmStartConflict, futureWindow, knownVenueClosure, overMaximum, hasUnsupportedListingPrice, reviewListingPrices, reviewVenueAvailability, routeConflicts, venueEvidence, venueRouteTargets } from './venues.js';
 import type { ChatRoutes } from './venues.js';
 import { loadPlaceContext } from '../places/store.js';
+import { groupVisitHistory } from '../outings/store.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { ROUTE_TTL_MS, ROUTE_PENDING_MS, assessPlaces, chatVenueResponseSchema, nativeNames,planConflicts,normalizeNativeMeaning, emptySummary, savedSummarySchema, supportingSummary, chatThreadSchema, chatMessageSchema, chatPageSchema, chatRequestResultSchema, chatFailureSchema, chatDestinationSchema, summaryReferencesValid,suggestVenueTime,participantForFact,applyFields,editFields,factValue,kindLabels } from '@fuzl/planning';
 import type { ChatActor, ChatCreate, ChatJoin, ChatSend, ChatThread, ChatRequest, ChatPlan, ChatImageReply, PlanAnswer, ChatApply, ChatRequestInput, ChatRequestFailure, AnalysisResponse, ChatVenueResults, ChatTravelMode, PersonalRouteInput,PlanningFact } from '@fuzl/planning';
@@ -12,6 +13,7 @@ import type {ServerFailure} from '../extraction/provider-diagnostics.js';
 import { mergeNativeSummary, removeNativeSources } from './summary.js';
 import { readUsablePreferences } from '../accounts/preferences.js';
 import type { ParticipantPreferences } from './preference-ranking.js';
+import { personalVenueFit } from './personal-fit.js';
 export const digest=(text:string)=>createHash('sha256').update(text).digest('hex');
 const json=(value:unknown)=>JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 interface VenueReceipt {
@@ -434,6 +436,12 @@ export class ChatStore {
         if(!(error instanceof ExtractionError)||!['chat_stale','venue_time','route_venue_location'].includes(error.code))throw error;
         routeUnavailableReason=error.code==='route_venue_location'?error.message:'These options have been replaced or removed. Open the latest options before estimating travel.';
       }}
+      const confirmed = me.authSubject && job.state === 'applied' && (await this.confirmedVenue(tx, thread.id))?.requestId === job.id;
+      const personalFit = me.authSubject && (current || confirmed) ? await personalVenueFit(venues,
+        confirmed ? savedSummarySchema.parse(thread.sharedSummary) : result.plan.summary,
+        me.planningParticipantId ? [me.id, me.planningParticipantId] : [me.id],
+        (await readUsablePreferences(tx, [me.authSubject])).get(me.authSubject),
+        routes.find(route => route.memberId === me.id), this.now(), async () => (await groupVisitHistory(tx, thread.groupId)).history) : undefined;
       return chatVenueResponseSchema.parse({
         vote: votes.find(vote => vote.memberId === me.id)?.optionId ?? null, counts, canVote: current,
         ...(timingIssue ? { timingIssue } : {}),...(availability?{availability}:{}),
@@ -444,6 +452,7 @@ export class ChatStore {
         personalBlocked:venues.options.filter(option=>routeConflicts(option.candidate.id,result.plan.summary,
           routes.filter(route=>route.memberId===me.id),thread.members.filter(member=>active.has(member.id)))).map(option=>option.candidate.id),
         routes: visible.map(route=>route.memberId===me.id?route:{memberId:route.memberId,minutes:route.minutes,mode:route.mode}),
+        personalFit,
       });
     });
   }
@@ -581,15 +590,7 @@ export class ChatStore {
       const option = venues.options.find(option => option.candidate.id === input.venueId);
       if (!option) throw new ExtractionError(422, 'venue_choice_required', 'Choose a venue from these results before confirming the shared plan.');
       if(hasUnsupportedListingPrice(option))throw new ExtractionError(409,'chat_stale','This earlier price listing did not establish the activity cost. Refresh the comparison before confirming this venue. The current plan is unchanged.');
-      if (option.priceSource&&option.priceSource===providerAdmissionSource(option.candidate)) {
-        // Listing fee evidence expires; it never represents a total price.
-        const retrieved=Date.parse(option.candidate.retrievedAt);
-        if(!Number.isFinite(retrieved)||this.now()-retrieved>=86400000||retrieved>this.now())throw stale();
-      } else if (option.priceSource) {
-        const price=venueEvidence(option.candidate,this.now())?.price;
-        if(!price||price.amount!==option.candidate.price.amount||price.currency!==option.candidate.price.currency||
-          price.coverage!==option.candidate.price.coverage||price.url!==option.priceSource)throw stale();
-      }
+      if (option.priceSource && !currentVenuePrice(option, this.now())) throw stale();
       const latestContext = await loadPlaceContext(tx, t.group.owner.authSubject, t.sessionId,
         { summary: merged, sessionRevision: session.revision, query: venues.query }, this.now());
       const checking = latestContext.checkingSummary ?? merged;

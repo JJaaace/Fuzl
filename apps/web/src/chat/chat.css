@@ -516,6 +516,10 @@ main.chat-main {flex:1;min-width:0;margin:0;max-width:none;overflow:auto;min-hei
 .chat-venue-details > summary {justify-content:space-between;}
 .chat-venue-details h4 {font-size:.82rem;margin:14px 0 6px;}
 .chat-venue-details a {display:inline-flex;align-items:center;min-height:44px;overflow-wrap:anywhere;}
+.chat-personal-fit ul {display:grid;gap:8px;list-style:none;margin:0 0 8px;padding:5px 0 0;}
+.chat-personal-fit li {display:grid;gap:2px;line-height:1.4;}
+.chat-personal-fit li strong {display:flex;align-items:baseline;gap:8px;}
+.chat-personal-fit li small {font-weight:400;}
 .chat-vote-guidance {margin:16px 0 4px;font-size:.86rem;}
 .chat-vote-guidance small {display:block;margin-top:3px;color:var(--muted);font-size:.77rem;}
 .chat-travel-setup {position:relative;margin:10px 0 18px;padding:0;border-block:1px solid var(--border-soft);}

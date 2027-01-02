@@ -88,6 +88,18 @@ export function providerAdmissionSource(candidate:PlaceCandidate){
   const url=`https://www.openstreetmap.org/${({n:'node',w:'way',r:'relation'} as const)[identity.type]}/${identity.id}`;
   return candidate.sourceUrl===url?url:null;
 }
+
+export function currentVenuePrice(option: ChatVenueResults['options'][number], now: number, evidence = venueEvidence(option.candidate, now)) {
+  const { candidate, priceSource } = option;
+  if (!priceSource) return false;
+  if (priceSource === providerAdmissionSource(candidate)) {
+    const age = now - Date.parse(candidate.retrievedAt);
+    return age >= 0 && age < dayMs;
+  }
+  const price = evidence?.price;
+  return !!price && price.url === priceSource && price.amount === candidate.price.amount &&
+    price.currency === candidate.price.currency && price.coverage === candidate.price.coverage && candidate.price.basis === 'per-person';
+}
 // Old receipts are immutable. Project unsupported free-activity quotes as
 // unresolved for review, while retaining their original evidence in storage.
 const freeActivityPriceWarning='Free entry does not establish the price of this activity. Check the current activity price.';
@@ -175,6 +187,7 @@ export function futureWindow(query: ChatVenueSearch, zone: string, now: number) 
 export type ChatRoutes = { memberId: string; shared: boolean; minutes: Record<string, number | null>; mode?:ChatTravelMode;
   id?:string;originKind?:'zip'|'area'|'address'|'location';approximate?:boolean;accuracy?:number;checkedAt?:string;expiresAt?:string;meters?:Record<string,number|null> }[];
 const routeMode = {drive:/^(drive|driving|car)$/i,walk:/^(walk|walking|on foot)$/i,bicycle:/^(bike|biking|cycling|bicycle)$/i};
+export function routeModeMatches(mode: ChatTravelMode, reported: string) { return routeMode[mode].test(reported); }
 export function preferredVenueCategories(summary:PlanningSummary) { return venueActivityIntent(summary).categories; }
 // A common per-person ticket/activity price cannot satisfy contradictory
 // explicit bounds in the same currency. Public claims only; private limits
@@ -200,7 +213,7 @@ export function routeConflicts(optionId: string, summary: PlanningSummary, route
     const person = participantForFact(fact, summary);
     return routes.some(route => {
       const member = active.find(item => item.id === route.memberId);
-      if (!member || !routeMode[route.mode??'drive'].test(fact.mode??'') || fact.subject.kind !== 'group' && (person === null || person !== member.id && person !== member.planningParticipantId)) return false;
+      if (!member || !routeModeMatches(route.mode??'drive', fact.mode??'') || fact.subject.kind !== 'group' && (person === null || person !== member.id && person !== member.planningParticipantId)) return false;
       const minutes = route.minutes[optionId];
       return minutes != null && (fact.comparison === 'under' ? minutes >= fact.maxMinutes! : fact.comparison === 'at-most' && minutes > fact.maxMinutes!);
     });

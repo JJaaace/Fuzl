@@ -85,10 +85,12 @@ function PreferencesEditor({ client, onClose }: { client: Pick<ChatClient, 'call
       if (change?.action !== 'pause') setDraft(toDraft(updated.preferences));
       setNeedsReload(false);
       setConfirmForget(false);
+      if (change) window.dispatchEvent(new Event('fuzl:preferences-changed'));
       if (change) setMessage(change.action === 'forget' ? 'Saved preferences forgotten.' : change.action === 'pause'
         ? updated.paused ? 'Saved preferences paused.' : 'Saved preferences resumed.' : updated.savedAt ? 'Preferences saved.' : 'All preferences are unset.');
     }).catch(failure => {
       if (signal.aborted) return;
+      if (change) window.dispatchEvent(new Event('fuzl:preferences-changed'));
       if (change && (!(failure instanceof ChatFailure) || failure.status === 409 || failure.status >= 500)) setNeedsReload(true);
       setError(failure instanceof ChatFailure ? failure.message : change ? 'Could not confirm the change. Reload saved preferences to check.' : 'Could not load saved preferences.');
     }).finally(() => {

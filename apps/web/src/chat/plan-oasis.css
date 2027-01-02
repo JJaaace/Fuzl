@@ -63,6 +63,7 @@
 .plan-oasis .chat-common-checks summary {display:flex;align-items:center;gap:18px;min-height:44px;padding:7px 15px;cursor:pointer;font-size:.79rem;font-weight:600;}
 .plan-oasis .chat-common-checks ul {margin:0;padding:0 30px 12px;font-size:.8rem;line-height:1.6;}
 .plan-oasis .chat-venue-grid {gap:16px;align-items:stretch;}
+.plan-oasis .chat-venue-grid:has(.chat-personal-fit[open]) {align-items:start;}
 .plan-oasis .chat-venue-card {position:relative;background:linear-gradient(#292820ef,#171c1af5);border:1px solid #b1c4ac3b;border-radius:22px;box-shadow:0 8px 24px #061c202e;}
 .plan-oasis .chat-venue-card[data-pick=true] {border:1px solid transparent;background:linear-gradient(#24251f,#181b17) padding-box,var(--oasis-gradient) border-box;box-shadow:0 0 24px #f7c56826;}
 .plan-oasis .chat-venue-card[data-voted=true],.plan-oasis .chat-venue-card[data-leading=true] {box-shadow:0 0 0 1px #ffd371,0 0 26px #ffc95b29;}
